@@ -538,7 +538,7 @@ func startCloudQRSender(filePath string, textContent string, isText bool, forceT
 	}()
 
 	// Generate QR code pointing to the public web app
-	cloudURL := fmt.Sprintf("https://d36yyit6n9gsha.cloudfront.net/qr/index.html#%s", token)
+	cloudURL := fmt.Sprintf("https://jend.app/qr#%s", token)
 
 	// Print banner and QR
 	fmt.Println(ui.RenderBanner())
@@ -561,7 +561,7 @@ func startCloudQRSender(filePath string, textContent string, isText bool, forceT
 		MarginLeft(2)
 
 	fmt.Printf("  %s %s\n", hintStyle.Render("Mode:"), modeStyle.Render("Cloud (WebRTC)"))
-	fmt.Printf("  %s %s\n", hintStyle.Render("URL:"), urlStyle.Render("d36yyit6n9gsha.cloudfront.net/qr"))
+	fmt.Printf("  %s %s\n", hintStyle.Render("URL:"), urlStyle.Render("jend.app/qr"))
 	fmt.Printf("  %s %s\n", hintStyle.Render("File:"), nameStyle.Render(fileName)+" "+sizeStyle.Render("("+formatBytesLocal(fileSize)+")"))
 	fmt.Printf("  %s %s\n", hintStyle.Render("SHA-256:"), sizeStyle.Render(fileHash[:16]+"..."))
 	fmt.Println()
@@ -662,7 +662,7 @@ func startWebSender(filePath string, textContent string, isText bool, forceTar, 
 	}()
 
 	sender := transport.NewWebRTCWebSender(transport.WebRTCWebConfig{
-		SignalerURL: "ws://localhost:8080/ws", // Replace with wss://signaler.jend.app/ws later
+		SignalerURL: "wss://signaler.jend.app/ws",
 		Token:       token,
 		FilePath:    filePath,
 		FileName:    fileName,
@@ -685,7 +685,7 @@ func startWebSender(filePath string, textContent string, isText bool, forceTar, 
 
 	fmt.Println(ui.RenderBanner())
 	fmt.Println()
-	
+
 	hintStyle := lipgloss.NewStyle().Foreground(ui.ColorSubtext).Faint(true)
 	nameStyle := lipgloss.NewStyle().Foreground(ui.ColorText).Bold(true)
 	sizeStyle := lipgloss.NewStyle().Foreground(ui.ColorSubtext)
