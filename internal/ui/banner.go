@@ -20,6 +20,6 @@ func RenderBanner() string {
 func RenderBannerWithTagline() string {
 	return lipgloss.JoinVertical(lipgloss.Center,
 		RenderBanner(),
-		TaglineStyle.Render("Secure, direct file transfer"),
+		TaglineStyle.Render("Modern, secure, P2P file transfer"),
 	)
 }

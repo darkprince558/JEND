@@ -27,8 +27,8 @@ var (
 // RootCmd represents the base command when called without any subcommands
 var rootCmd = &cobra.Command{
 	Use:   "jend",
-	Short: "Secure, direct file transfer tool",
-	Long: `JEND is a secure, direct file transfer tool.
+	Short: "Modern, secure, P2P file transfer.",
+	Long: `JEND is a modern, secure, P2P file transfer tool.
 It allows you to send files, text, and directories directly between devices
 on the same network or over the internet using a simple code.`,
 	// PersistentPreRun runs before every command and its subcommands.
