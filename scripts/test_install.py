@@ -26,7 +26,7 @@ class InstallerTest(unittest.TestCase):
         for folder in (self.dest, self.tmp, self.tools):
             folder.mkdir()
 
-        for name in ("awk", "cp", "mktemp", "rm", "tar", "gzip", "unzip", "sha256sum", "shasum"):
+        for name in ("awk", "cp", "mkdir", "mktemp", "mv", "rm", "tar", "gzip", "unzip", "sha256sum", "shasum"):
             path = shutil.which(name)
             if path:
                 (self.tools / name).symlink_to(path)
@@ -41,7 +41,7 @@ class InstallerTest(unittest.TestCase):
         self.stub("install", """
             echo called > install-called
             [ "$1 $2" = "-m 0755" ]
-            [ "$4" = "$JEND_INSTALL_DIR/${3##*/}" ]
+            [ "$4" = "${3%/*}/executable" ]
             cp "$3" "$4"
         """)
 
@@ -50,15 +50,27 @@ class InstallerTest(unittest.TestCase):
         path.write_text("#!/bin/sh\nset -eu\n" + body + "\n")
         path.chmod(0o700)
 
-    def run_installer(self, os="Linux", arch="x86_64", success=False):
+    def run_installer(self, os="Linux", arch="x86_64", success=False, args=(), default=False):
+        marker = self.root / "install-called"
+        marker.unlink(missing_ok=True)
+        env = dict(PATH=str(self.tools), TMPDIR=str(self.tmp), OS=os, ARCH=arch,
+                   HOME=str(self.root))
+        if not default:
+            env["JEND_INSTALL_DIR"] = str(self.dest)
         result = subprocess.run(
-            ["/bin/sh", str(INSTALLER)], cwd=self.root, timeout=10,
-            env=dict(PATH=str(self.tools), TMPDIR=str(self.tmp), OS=os, ARCH=arch,
-                     JEND_INSTALL_DIR=str(self.dest)), capture_output=True, text=True,
+            ["/bin/sh", "-s", "--", *args], cwd=self.root, timeout=10,
+            env=env, input=INSTALLER.read_text(), capture_output=True, text=True,
         )
         self.assertEqual(result.returncode == 0, success, result.stderr)
-        self.assertEqual((self.root / "install-called").exists(), success)
+        self.assertEqual(marker.exists(), success and not args)
         self.assertEqual(list(self.tmp.iterdir()), [])
+        target = self.root / ".local/bin" if default else self.dest
+        self.assertFalse(any(f.is_dir() for f in target.glob(".jend.*")))
+        return result.stdout
+
+    def test_web_copy_matches(self):
+        self.assertEqual(INSTALLER.read_bytes(),
+                         (INSTALLER.parents[1] / "web/public/install.sh").read_bytes())
 
     def release(self, name="jend_Linux_x86_64.tar.gz", data=PAYLOAD):
         path = self.root / name
@@ -78,25 +90,72 @@ class InstallerTest(unittest.TestCase):
     def test_release_formats(self):
         for os, arch, name, binary in (
             ("Linux", "x86_64", "jend_Linux_x86_64.tar.gz", "jend"),
+            ("Linux", "aarch64", "jend_Linux_arm64.tar.gz", "jend"),
+            ("Darwin", "x86_64", "jend_Darwin_x86_64.tar.gz", "jend"),
             ("Darwin", "arm64", "jend_Darwin_arm64.tar.gz", "jend"),
+            ("MSYS_NT", "amd64", "jend_Windows_x86_64.zip", "jend.exe"),
             ("MINGW64_NT", "aarch64", "jend_Windows_arm64.zip", "jend.exe"),
         ):
             with self.subTest(name=name):
                 self.release(name)
                 self.run_installer(os, arch, success=True)
                 self.assertEqual((self.dest / binary).read_bytes(), PAYLOAD)
-                (self.dest / binary).unlink()
-                (self.root / "install-called").unlink()
+                self.run_installer(os, arch, success=True, args=("--uninstall",))
+                self.assertEqual(list(self.dest.iterdir()), [])
+
+    def test_default_user_directory_upgrade_and_offline_removal(self):
+        self.release()
+        target = self.root / ".local/bin/jend"
+        profile = self.root / ".profile"
+        profile.write_text("existing profile")
+        first = self.run_installer(success=True, default=True)
+        self.assertIn(str(target), first)
+        self.assertEqual(target.read_bytes(), PAYLOAD)
+        self.release(data=b"upgrade")
+        self.run_installer(success=True, default=True)
+        self.assertEqual(target.read_bytes(), b"upgrade")
+        (self.tools / "curl").unlink()
+        for _ in range(2):
+            self.run_installer(success=True, default=True, args=("--uninstall",))
+        self.assertFalse(target.exists())
+        self.assertEqual(profile.read_text(), "existing profile")
+
+    def test_preserve_unmanaged_and_changed_files(self):
+        self.release()
+        target = self.dest / "jend"
+        target.write_bytes(b"other")
+        for args in [(), ("--uninstall",)]:
+            self.run_installer(args=args)
+            self.assertEqual(target.read_bytes(), b"other")
+        target.unlink()
+        self.run_installer(success=True)
+        target.write_bytes(b"changed")
+        for args in [(), ("--uninstall",)]:
+            self.run_installer(args=args)
+            self.assertEqual(target.read_bytes(), b"changed")
+
+    def test_preserve_symlinks(self):
+        self.release()
+        target = self.dest / "jend"
+        target.symlink_to(self.root / "missing")
+        for args in [(), ("--uninstall",)]:
+            self.run_installer(args=args)
+            self.assertTrue(target.is_symlink())
+
+    def test_invalid_actions_do_nothing(self):
+        self.run_installer(args=("--uninstall", "other"))
+        self.run_installer(arch="i386")
+        self.assertEqual(list(self.dest.iterdir()), [])
 
     def test_invalid_manifests_leave_previous_binary_in_place(self):
         line = self.release()
-        (self.dest / "jend").write_bytes(b"previous")
+        self.run_installer(success=True)
         for manifest in ("", line * 2, line.replace(".tar.gz", ".tarXgz"),
                          "invalid" + line[64:], "0" * 64 + line[64:]):
             with self.subTest(manifest=manifest):
                 (self.root / "checksums.txt").write_text(manifest)
                 self.run_installer()
-                self.assertEqual((self.dest / "jend").read_bytes(), b"previous")
+                self.assertEqual((self.dest / "jend").read_bytes(), PAYLOAD)
 
     def test_missing_download(self):
         self.release()

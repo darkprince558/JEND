@@ -37,7 +37,8 @@ Keep both tabs open to send more photos over the same connection. You only need 
 <details>
 <summary>Limits for transfers by code or link</summary>
 
-- One file up to 512 MiB.
+- Browser-to-browser transfers up to 512 MiB use memory. For a larger single file, including files over 1 TB, receive in desktop Chrome or Edge. Choose a destination when prompted and keep both tabs open. JEND streams directly to disk over a direct connection. Browser transfers restart from the beginning after an interruption.
+- For resume support use [native transfers with the current CLI source](docs/LARGE_TRANSFERS.md). The published v2.8.1 packages predate these changes.
 - Folders and multiple files become one ZIP, up to 2,000 files and 128 MiB total. Folder paths are preserved. Empty folders are omitted.
 - Text up to 48,000 UTF-8 bytes.
 
@@ -45,41 +46,69 @@ Keep both tabs open to send more photos over the same connection. You only need 
 
 ## Installation
 
-Install the CLI to send from a terminal or share with a phone over local Wi-Fi. The [Get CLI](https://www.jend.app/install) page suggests a command for your computer. The published CLI version covered here is [v2.8.1](https://github.com/darkprince558/JEND/releases/tag/v2.8.1).
+[Get the CLI](https://www.jend.app/install) picks instructions for your computer. The published packages currently install [v2.8.1](https://github.com/darkprince558/JEND/releases/tag/v2.8.1). For browser transfers, simply [open JEND](https://www.jend.app/).
 
-### macOS and Linux
+### Linux
 
-With [Homebrew](https://brew.sh/) installed, run this in Terminal.
+Run this in Terminal. It also works on macOS without Homebrew.
+
+```sh
+curl -fsSL https://www.jend.app/install.sh | sh
+"$HOME/.local/bin/jend" send
+```
+
+The [installer](scripts/install.sh) selects x64 or ARM64, verifies the release SHA-256 checksum and installs to `~/.local/bin` without sudo or shell profile edits. Run the first command again to update. If your terminal cannot find `jend`, use `export PATH="$HOME/.local/bin:$PATH"` for the current session.
+
+### macOS
+
+With [Homebrew](https://brew.sh/) installed, run this in Terminal. Linux users with Homebrew can use the same command.
 
 ```sh
 brew install darkprince558/tap/jend
+jend send
 ```
 
 ### Windows
 
 Download the [Windows x64 ZIP](https://github.com/darkprince558/JEND/releases/download/v2.8.1/jend_Windows_x86_64.zip) or [Windows ARM64 ZIP](https://github.com/darkprince558/JEND/releases/download/v2.8.1/jend_Windows_arm64.zip). Check **Settings → System → About → System type** if unsure. Extract the ZIP, open PowerShell in that folder and run `.\jend.exe send`. Use `.\jend.exe` in place of `jend` below.
 
-With [Scoop](https://scoop.sh/) installed, run these commands in PowerShell.
+With [Scoop](https://scoop.sh/) installed, run these commands in PowerShell instead.
 
 ```powershell
 scoop bucket add darkprince558 https://github.com/darkprince558/homebrew-tap
 scoop install darkprince558/jend
+jend send
 ```
+
+### Update
+
+Use the same method you installed with. Updating a published package gives you the latest release. A new website deployment does not change the installed CLI.
+
+| Installation | Update |
+| --- | --- |
+| Linux or macOS installer | Run the installer again. It verifies the download before replacing a managed copy. |
+| Homebrew | `brew update && brew upgrade jend` |
+| Scoop | `scoop update jend` |
+| Downloaded archive | Download the correct [latest release](https://github.com/darkprince558/JEND/releases/latest), verify its checksum, extract into a new folder and run the new binary with `--help` before replacing the old one. |
+
+### Uninstall
+
+Close JEND first. Use the same method you installed with. Keep your transfers and settings.
+
+| Installation | Removal |
+| --- | --- |
+| Linux or macOS user installer | `curl -fsSL https://www.jend.app/install.sh \| sh -s -- --uninstall` |
+| Homebrew | `brew uninstall jend` |
+| Scoop | `scoop uninstall jend` |
+| ZIP or standalone binary | Delete only the extracted `jend.exe` or `jend` file. |
+| Linux package | Use `sudo apt remove jend`, `sudo dnf remove jend` or `sudo apk del jend` with the original package manager. |
 
 <details>
 <summary>Linux packages, local installer and Go</summary>
 
-[Release assets](https://github.com/darkprince558/JEND/releases/tag/v2.8.1) include `.deb` for Debian and Ubuntu, `.rpm` for Fedora and `.apk` for Alpine. Use `amd64` for Intel or AMD x64 and `arm64` for 64-bit ARM. Compare downloaded archives with the [release checksums](https://github.com/darkprince558/JEND/releases/download/v2.8.1/checksums.txt).
+[Release assets](https://github.com/darkprince558/JEND/releases/tag/v2.8.1) include `.deb` for Debian and Ubuntu, `.rpm` for Fedora and `.apk` for Alpine. Use `amd64` for Intel or AMD x64 and `arm64` for 64-bit ARM. Compare downloads with the [release checksums](https://github.com/darkprince558/JEND/releases/download/v2.8.1/checksums.txt).
 
-From a checkout on Linux or macOS, the [installer](scripts/install.sh) selects the latest release for your machine and checks its SHA-256 digest before extraction. It needs curl, tar, install and either sha256sum or shasum.
-
-```sh
-mkdir -p "$HOME/.local/bin"
-JEND_INSTALL_DIR="$HOME/.local/bin" sh scripts/install.sh
-"$HOME/.local/bin/jend" --help
-```
-
-Choose a writable directory on your PATH. Without `JEND_INSTALL_DIR`, the script targets `/usr/local/bin` and requests sudo if needed.
+To inspect the script before running it, open [scripts/install.sh](scripts/install.sh) in a checkout and run `sh scripts/install.sh`. It requires curl, tar, install and either sha256sum or shasum. For offline removal, run `sh scripts/install.sh --uninstall`. If you set `JEND_INSTALL_DIR` to a custom absolute path, use that same directory for removal. The script leaves unmanaged and modified binaries alone.
 
 To build the CLI from source, install [Go 1.24.2 or newer](go.mod), open a checkout of the version you want and run `go install ./cmd/jend` from the repository root. Make sure your Go binary directory is on PATH.
 

@@ -58,13 +58,31 @@ function CommandLine({ value }: { value: string }) {
 const brew = 'brew install darkprince558/tap/jend'
 const scoop =
   'scoop bucket add darkprince558 https://github.com/darkprince558/homebrew-tap\nscoop install darkprince558/jend'
+const shellInstall = 'curl -fsSL https://www.jend.app/install.sh | sh'
+const methods = {
+  macOS: ['Homebrew', 'Installer', 'Download'],
+  Windows: ['Download', 'Scoop'],
+  Linux: ['Installer', 'Homebrew', 'Download'],
+} as const
+type Action = 'Install' | 'Update' | 'Uninstall'
+type Method = (typeof methods)[System][number]
 const release = 'https://github.com/darkprince558/JEND/releases/latest/download/'
 
-function Setup({ system }: { system: System }) {
+function Setup({
+  system,
+  action,
+  onAction,
+}: {
+  system: System
+  action: Action
+  onAction: (action: Action) => void
+}) {
+  const remove = action === 'Uninstall'
   const windows = system === 'Windows'
   const mac = system === 'macOS'
-  const [direct, setDirect] = useState(windows)
-  const manager = windows ? 'Scoop' : 'Homebrew'
+  const [method, setMethod] = useState<Method>(methods[system][0])
+  const direct = method === 'Download'
+  const script = method === 'Installer'
   const terminal = windows ? 'PowerShell' : 'Terminal'
   const architectures = mac ? ['arm64', 'x86_64'] : ['x86_64', 'arm64']
   const processorHint = mac
@@ -72,73 +90,161 @@ function Setup({ system }: { system: System }) {
     : windows
       ? 'Check System type in Settings → System → About.'
       : 'Run uname -m in Terminal. Choose ARM64 for aarch64.'
-  const executable = direct ? (windows ? '.\\jend.exe' : './jend') : 'jend'
+  const downloads = (
+    <div className="actions">
+      {architectures.map((arch) => (
+        <a
+          key={arch}
+          className="secondary"
+          href={
+            release +
+            'jend_' +
+            (mac ? 'Darwin' : system) +
+            '_' +
+            arch +
+            (windows ? '.zip' : '.tar.gz')
+          }
+        >
+          <Download />
+          {arch === 'arm64' ? (mac ? 'Apple silicon' : 'ARM64') : mac ? 'Intel' : 'x64'}
+        </a>
+      ))}
+    </div>
+  )
+  const executable = direct
+    ? windows
+      ? '.\\jend.exe'
+      : './jend'
+    : script
+      ? '"$HOME/.local/bin/jend"'
+      : 'jend'
   return (
     <>
-      <div className="setup-step">
-        <h2>
-          <span>1</span>
-          {direct ? 'Download for your chip' : 'Run in ' + terminal + ' with ' + manager}
-        </h2>
-        {direct ? (
-          <>
-            <div className="actions">
-              {architectures.map((arch) => (
-                <a
-                  key={arch}
-                  className="secondary"
-                  href={
-                    release +
-                    'jend_' +
-                    (mac ? 'Darwin' : system) +
-                    '_' +
-                    arch +
-                    (windows ? '.zip' : '.tar.gz')
-                  }
-                >
-                  <Download />
-                  {arch === 'arm64' ? (mac ? 'Apple silicon' : 'ARM64') : mac ? 'Intel' : 'x64'}
-                </a>
-              ))}
+      {action !== 'Install' ? (
+        <>
+          {!windows && (
+            <>
+              <div className="setup-step">
+                <h2>Installer</h2>
+                <Command value={remove ? shellInstall + ' -s -- --uninstall' : shellInstall} />
+              </div>
+              <div className="setup-step">
+                <h2>Homebrew</h2>
+                <Command value={remove ? 'brew uninstall jend' : 'brew upgrade jend'} />
+              </div>
+            </>
+          )}
+          {windows && (
+            <div className="setup-step">
+              <h2>Scoop</h2>
+              <Command value={remove ? 'scoop uninstall jend' : 'scoop update jend'} />
             </div>
-            <small>{processorHint}</small>
+          )}
+          <div className="setup-step">
+            <h2>Direct download</h2>
+            {remove ? (
+              <p>
+                Delete <b>{windows ? 'jend.exe' : 'jend'}</b> from the extracted folder.
+              </p>
+            ) : (
+              <>
+                {downloads}
+                <p>
+                  Extract to a new folder and run{' '}
+                  <b>{windows ? '.\\jend.exe' : './jend'} version</b> there. Close JEND and replace
+                  only the old executable.
+                </p>
+              </>
+            )}
+          </div>
+        </>
+      ) : (
+        <>
+          <div className="setup-step">
+            <h2>
+              <span>1</span>
+              {direct
+                ? 'Download for your chip'
+                : script
+                  ? 'Run in Terminal'
+                  : 'Run in ' + terminal + ' with ' + method}
+            </h2>
+            {direct ? (
+              <>
+                {downloads}
+                <small>{processorHint}</small>
+              </>
+            ) : (
+              <Command value={windows ? scoop : script ? shellInstall : brew} />
+            )}
+          </div>
+          <div className="setup-step">
+            <h2>
+              <span>2</span>
+              {direct ? 'Open ' + terminal + ' in the extracted folder' : 'Send your first file'}
+            </h2>
+            <Command value={executable + ' send'} />
+            <p>
+              Select <b>File</b> and press <b>Enter</b> to browse.
+            </p>
+          </div>
+        </>
+      )}
+      <div className="install-methods">
+        {action === 'Install' &&
+          methods[system].map(
+            (choice) =>
+              choice !== method && (
+                <button
+                  key={choice}
+                  type="button"
+                  className="plain"
+                  onClick={() => setMethod(choice)}
+                >
+                  {choice}
+                </button>
+              ),
+          )}
+        {action === 'Install' ? (
+          <>
+            <button type="button" className="plain" onClick={() => onAction('Update')}>
+              Update
+            </button>
+            <button type="button" className="plain" onClick={() => onAction('Uninstall')}>
+              Uninstall
+            </button>
           </>
         ) : (
-          <Command value={windows ? scoop : brew} />
+          <button type="button" className="plain" onClick={() => onAction('Install')}>
+            Back to install
+          </button>
         )}
       </div>
-      <div className="setup-step">
-        <h2>
-          <span>2</span>
-          {direct ? 'Open ' + terminal + ' in the extracted folder' : 'Send your first file'}
-        </h2>
-        <Command value={executable + ' send'} />
-        <p>
-          Choose <b>File</b> with the arrow keys, then press <b>Enter</b> to browse.
-        </p>
-      </div>
-      <button className="plain alternate" onClick={() => setDirect(!direct)}>
-        {direct ? 'Install with ' + manager : 'Download without ' + manager}
-      </button>
     </>
   )
 }
 
 export default function Install() {
   const [system, setSystem] = useState(computer)
+  const [action, setAction] = useState<Action>('Install')
   return (
     <Shell>
       <section className="window install">
-        <h1>Install JEND CLI</h1>
+        <h1 aria-live="polite">{action} JEND CLI</h1>
         <div className="platforms" role="group" aria-label="Computer operating system">
           {systems.map((os) => (
-            <button key={os} type="button" aria-pressed={system === os} onClick={() => setSystem(os)}>
+            <button
+              key={os}
+              type="button"
+              aria-pressed={system === os}
+              onClick={() => setSystem(os)}
+            >
               {os}
             </button>
           ))}
         </div>
         {system ? (
-          <Setup key={system} system={system} />
+          <Setup key={system} system={system} action={action} onAction={setAction} />
         ) : (
           <p>Choose your computer’s operating system.</p>
         )}

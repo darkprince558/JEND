@@ -82,17 +82,42 @@
 .cli-command span:empty {
   display: none;
 }
-.window.install .alternate {
-  align-self: center;
-  font-size: 14px;
-  margin: -7px 0 -10px;
+.install-methods {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 0 8px;
+  margin: -7px -8px -10px;
 }
-@media (max-width: 370px) {
+.window.install .install-methods button {
+  font-size: 14px;
+  padding-inline: 8px;
+}
+.window.install .install-methods button:not(:only-child):last-child {
+  color: var(--muted);
+}
+@media (max-width: 410px) {
+  .install-methods {
+    column-gap: 0;
+    justify-content: space-evenly;
+  }
+  .window.install .install-methods button {
+    padding-inline: 5px;
+  }
+}
+@media (max-width: 350px) {
+  .install-methods:has(button:nth-child(4)) {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 412px) {
   .install .platforms button,
   .install .actions a.secondary {
     font-size: 14px;
   }
-  .window .cli-command code {
+  .window.install .cli-command code {
     font-size: 13px;
   }
 }
