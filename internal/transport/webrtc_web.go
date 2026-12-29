@@ -74,7 +74,7 @@ func (s *WebRTCWebSender) writeSignal(msg wsPayload) error {
 
 func (s *WebRTCWebSender) Run(ctx context.Context) error {
 	var err error
-	s.ws, _, err = websocket.DefaultDialer.Dial(s.wsURL, nil)
+	s.ws, _, err = websocket.DefaultDialer.DialContext(ctx, s.wsURL, nil)
 	if err != nil {
 		return fmt.Errorf("failed to connect to signaler: %w", err)
 	}
@@ -102,16 +102,23 @@ func (s *WebRTCWebSender) Run(ctx context.Context) error {
 		return err
 	}
 	defer s.pc.Close()
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
 
 	s.pc.OnICECandidate(func(c *webrtc.ICECandidate) {
 		if c == nil {
 			return
 		}
-		s.writeSignal(wsPayload{
+		if err := s.writeSignal(wsPayload{
 			Room:    s.token,
 			Type:    "candidate",
 			Payload: c.ToJSON(),
-		})
+		}); err != nil {
+			select {
+			case done <- err:
+			default:
+			}
+		}
 	})
 
 	s.pc.OnConnectionStateChange(func(state webrtc.PeerConnectionState) {
@@ -126,8 +133,25 @@ func (s *WebRTCWebSender) Run(ctx context.Context) error {
 		return err
 	}
 
+	sentAll := make(chan struct{})
+	dc.OnMessage(func(msg webrtc.DataChannelMessage) {
+		var receipt struct {
+			Type string `json:"type"`
+			Size *int64 `json:"size"`
+		}
+		if msg.IsString && json.Unmarshal(msg.Data, &receipt) == nil && receipt.Type == "received" && receipt.Size != nil && *receipt.Size == s.fileSize {
+			select {
+			case <-sentAll:
+				select {
+				case done <- nil:
+				default:
+				}
+			default:
+			}
+		}
+	})
 	dc.OnOpen(func() {
-		go s.sendMetaAndWait(dc, done)
+		go s.sendMetaAndWait(ctx, dc, done, sentAll)
 	})
 
 	// 3. Listen for WebSocket messages (wait for peer-joined)
@@ -152,11 +176,14 @@ func (s *WebRTCWebSender) Run(ctx context.Context) error {
 					done <- err
 					return
 				}
-				s.writeSignal(wsPayload{
+				if err := s.writeSignal(wsPayload{
 					Room:    s.token,
 					Type:    "offer",
 					Payload: offer,
-				})
+				}); err != nil {
+					done <- err
+					return
+				}
 
 			case "answer":
 				payloadBytes, _ := json.Marshal(msg.Payload)
@@ -192,15 +219,18 @@ func (s *WebRTCWebSender) Run(ctx context.Context) error {
 	case <-ctx.Done():
 		return ctx.Err()
 	case err := <-done:
+		if err == nil && s.onComplete != nil {
+			s.onComplete(1)
+		}
 		return err
 	}
 }
 
-func (s *WebRTCWebSender) sendMetaAndWait(dc *webrtc.DataChannel, done chan error) {
-	// Hack: to match the new React JS behavior, we embed 'totalChunks' in the JSON instead of just emitting raw sizes.
+func (s *WebRTCWebSender) sendMetaAndWait(ctx context.Context, dc *webrtc.DataChannel, done chan error, sentAll chan struct{}) {
+	// Web peers validate the exact chunk count before offering a download.
 	const chunkSize = 16 * 1024
 	if s.isText {
-		s.streamFile(dc, int64(chunkSize), done)
+		s.streamFile(ctx, dc, int64(chunkSize), done, sentAll)
 		return
 	}
 	totalChunks := (s.fileSize + int64(chunkSize) - 1) / int64(chunkSize)
@@ -220,6 +250,9 @@ func (s *WebRTCWebSender) sendMetaAndWait(dc *webrtc.DataChannel, done chan erro
 	}
 
 	metaJSON, _ := json.Marshal(reactMeta)
+	if s.fileSize == 0 {
+		close(sentAll)
+	}
 	if err := dc.SendText(string(metaJSON)); err != nil {
 		done <- err
 		return
@@ -228,10 +261,10 @@ func (s *WebRTCWebSender) sendMetaAndWait(dc *webrtc.DataChannel, done chan erro
 	// In the new React Receiver, we don't send "ready", it just accepts chunks directly.
 	// So we can stream the file immediately after meta.
 	time.Sleep(100 * time.Millisecond)
-	s.streamFile(dc, int64(chunkSize), done)
+	s.streamFile(ctx, dc, int64(chunkSize), done, sentAll)
 }
 
-func (s *WebRTCWebSender) streamFile(dc *webrtc.DataChannel, chunkSize int64, done chan error) {
+func (s *WebRTCWebSender) streamFile(ctx context.Context, dc *webrtc.DataChannel, chunkSize int64, done chan error, sentAll chan struct{}) {
 	if s.isText {
 		// New React receiver expects text natively as JS strings with "text" type
 		type textMsg struct {
@@ -240,17 +273,12 @@ func (s *WebRTCWebSender) streamFile(dc *webrtc.DataChannel, chunkSize int64, do
 		}
 		tm := textMsg{Type: "text", Payload: s.textData}
 		b, _ := json.Marshal(tm)
+		close(sentAll)
 		if err := dc.SendText(string(b)); err != nil {
 			done <- err
 			return
 		}
 
-		if s.onComplete != nil {
-			s.onComplete(1)
-		}
-
-		time.Sleep(500 * time.Millisecond) // buffer timeout so react app receives it before closing
-		done <- nil
 		return
 	}
 
@@ -266,6 +294,20 @@ func (s *WebRTCWebSender) streamFile(dc *webrtc.DataChannel, chunkSize int64, do
 	for {
 		n, err := f.Read(buf)
 		if n > 0 {
+			if sent+int64(n) > s.fileSize {
+				done <- fmt.Errorf("file changed during transfer")
+				return
+			}
+			for dc.BufferedAmount() > 4<<20 {
+				select {
+				case <-ctx.Done():
+					return
+				case <-time.After(5 * time.Millisecond):
+				}
+			}
+			if sent+int64(n) == s.fileSize {
+				close(sentAll)
+			}
 			if sendErr := dc.Send(buf[:n]); sendErr != nil {
 				done <- sendErr
 				return
@@ -274,7 +316,6 @@ func (s *WebRTCWebSender) streamFile(dc *webrtc.DataChannel, chunkSize int64, do
 			if s.onProgress != nil {
 				s.onProgress(sent, s.fileSize)
 			}
-			time.Sleep(1 * time.Millisecond)
 		}
 		if err == io.EOF {
 			break
@@ -285,9 +326,8 @@ func (s *WebRTCWebSender) streamFile(dc *webrtc.DataChannel, chunkSize int64, do
 		}
 	}
 
-	if s.onComplete != nil {
-		s.onComplete(1)
+	if sent != s.fileSize {
+		done <- io.ErrUnexpectedEOF
 	}
-	time.Sleep(500 * time.Millisecond)
-	done <- nil
+	// Wait for the browser's byte-count receipt in Run.
 }

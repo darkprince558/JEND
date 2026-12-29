@@ -1,0 +1,34 @@
+# Checking a JEND build
+
+Run the following from the repository root with Go, Node 24, Playwright and Chromium available. Use a disposable output directory for test files.
+
+```sh
+go vet ./...
+go test -race -count=1 ./...
+go test -tags=e2e -count=1 -timeout=3m ./e2e
+go test -tags=e2e -count=1 -run TestLocalMulticast ./internal/discovery
+(cd web && npm ci && npm run lint && npm run build && diff -qr dist ../internal/web/dist)
+node --test web/test/*.mjs web/tests/*.mjs e2e/offline/ice.test.mjs e2e/offline/qr.test.cjs
+```
+
+## Local browser pair
+
+Run these in separate terminals. CHROMIUM_PATH can point to a system browser.
+
+```sh
+JEND_BIND=127.0.0.1 PORT=8080 go run ./cmd/signaler
+(cd web && npm run dev -- --host 127.0.0.1 --port 5173 --strictPort)
+JEND_TEST_URL=http://127.0.0.1:5173 node --test e2e/offline/browser.test.cjs
+JEND_SIGNAL_URL=ws://127.0.0.1:8080/ws go run ./cmd/jend send --web --text 'Sample'
+```
+
+Open Receive and enter the printed code. Save the result separately. Verify timeout by starting a second transfer with `--timeout 2s` and leaving it unclaimed. It must exit unsuccessfully.
+
+Set VITE_SIGNAL_URL at web build time to use a different signaler. For a relay test set VITE_TURN_AUTH_URL to the short-lived credential endpoint, VITE_RELAY_ONLY=true on the web process and JEND_EXPECT_RELAY=1 on the test. Check the selected ICE candidates. Only a successful run against the deployed service from independent networks qualifies the public relay. The older MQTT cloud QR paths require separate validation.
+
+## Before publishing
+
+- Repeat Mac and Windows in both directions on the same LAN with automatic discovery, and on the tailnet with explicit addresses. Compare hashes for a Unicode filename and a file above 100 MiB.
+- On physical iOS Safari scan local QR links from send and receive, accept, save, return the sample, and compare bytes. Verify cancel and retry.
+- Use a dedicated test bucket and configured identity pool. Review access, retention and cleanup before opting in to `JEND_LIVE_S3=1 go test -count=1 -tags=e2e -run '^TestAWSS3Transfer$' ./e2e`. The local SDK fixture covers a simulated service. The receipt establishes possession of the shared code. It does not identify a person.
+- Review the signaler deployment, origin and room limits, TURN credentials, S3 protocol and compatibility, package signing and installer checks before tagging. Keep the experimental offline ledger and native host adapter isolated.

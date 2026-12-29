@@ -31,13 +31,12 @@ var connectCmd = &cobra.Command{
 	Long: `Establish a persistent connection to chat and share files freely.
 If no code is provided, JEND generates one and waits for a peer.
 If a code is provided, JEND connects to the peer.
-Use --qr to open a local or cloud web interface for bidirectional sharing with a phone.
+For browser chat, open /connect on both devices in the JEND web app.
 
 Example:
   jend connect
   jend connect confident-blue-eagle
-  jend connect --qr
-  jend connect --qr --qr-mode=cloud`,
+  jend send --qr file.txt`,
 	Args: cobra.MaximumNArgs(1),
 	Run: func(cmd *cobra.Command, args []string) {
 		code := ""
@@ -143,8 +142,7 @@ func startConnect(code string, headless bool, port string, timeout time.Duration
 }
 
 func startQRConnect() {
-	fmt.Println("Local QR Connect mode is currently disabled in favor of Cloud WebRTC.")
-	fmt.Println("Please run: jend connect --qr --qr-mode=cloud")
+	fmt.Println("Local QR chat is unavailable. Open /connect in the JEND web app on both devices for chat, or use jend send --qr FILE for a local transfer.")
 }
 
 func startCloudQRConnect() {
@@ -178,7 +176,10 @@ func startCloudQRConnect() {
 
 	if headless {
 		fmt.Println("Running in headless mode. Waiting for connections...")
-		server.Run(ctx)
+		if err := server.Run(ctx); err != nil && ctx.Err() == nil {
+			fmt.Fprintln(os.Stderr, "Connect failed:", err)
+			os.Exit(1)
+		}
 		return
 	}
 

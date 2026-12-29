@@ -164,7 +164,7 @@ func RunConnectCLI(ctx context.Context, p *tea.Program, isHost bool, code string
 	if err != nil {
 		sendMsg(ui.DetailedErrorMsg{Err: fmt.Errorf("authentication failed: %v", err), Level: ui.LevelFatal})
 		// Fast-fail connection
-		conn.CloseWithError(1, "auth failed")
+		_ = conn.CloseWithError(1, "auth failed")
 		return
 	}
 
@@ -192,7 +192,7 @@ func RunConnectCLI(ctx context.Context, p *tea.Program, isHost bool, code string
 
 	// Wait until context done
 	<-ctx.Done()
-	conn.CloseWithError(0, "disconnected")
+	_ = conn.CloseWithError(0, "disconnected")
 }
 
 // ConnectSession manages the bidirectional multiplexed transfer streams.

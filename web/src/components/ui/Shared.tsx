@@ -36,7 +36,7 @@ export type StatusType = 'IDLE' | 'CONNECTING' | 'TRANSFERRING' | 'DISCONNECTED'
 
 export function StatusPill({ status }: { status: StatusType }) {
   const isBlinking = status === 'CONNECTING' || status === 'TRANSFERRING';
-  
+
   return (
     <div className="flex items-center space-x-2 text-sm border-2 border-jend-fg px-2 py-0.5 bg-jend-bg">
       <div className={cn(
@@ -60,8 +60,8 @@ export function ScreenHeader({ title, status }: { title: string; status?: Status
 
 export function BackButton({ onClick }: { onClick: () => void }) {
   return (
-    <button 
-      onClick={onClick} 
+    <button
+      onClick={onClick}
       className="mb-6 inline-flex self-start items-center space-x-2 text-jend-fg opacity-70 hover:opacity-100 transition-opacity uppercase tracking-widest"
     >
       <span className="text-xl leading-none">&lt;</span>
@@ -74,8 +74,8 @@ export function ProgressBar({ progress, speed, current, total, timeRemaining }: 
   return (
     <div className="w-full space-y-2 mt-4">
       <div className="w-full h-6 border-2 border-jend-fg p-[2px]">
-        <div 
-          className="h-full bg-jend-fg transition-all duration-300" 
+        <div
+          className="h-full bg-jend-fg transition-all duration-300"
           style={{ width: `${progress}%` }}
         />
       </div>

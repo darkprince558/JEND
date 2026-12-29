@@ -36,11 +36,11 @@ When both clients are on the same local network, JEND broadcasts an `mDNS` (Mult
 
 ### Cloud Registry & Signaling
 
-The registry Lambda stores the transfer code, IP, port and optional metadata in DynamoDB. The CLI uses the base64 `public_key` field for S3 pickup metadata. Base64 provides no confidentiality. Treat codes as sensitive since lookup and deletion require only the code.
+The registry Lambda stores the transfer code, IP, port and optional metadata in DynamoDB. S3 v1 bypasses registry publication and discovery. Its private code derives the object address, the encryption key and a separate receipt key. Treat codes as sensitive since lookup and deletion require only the code.
 
 - `POST /register` accepts up to 16 KiB of JSON, 32 optional endpoints, a port from 1 through 65535 and a literal IP address (defaults to the request source). Codes contain 1–128 ASCII letters, digits, underscores or hyphens. The server reserves each code for ten minutes. Reusing a live code returns 409. Invalid input returns 400 and oversized bodies return 413.
 - `GET /lookup/{code}` returns 404 for expired or missing records, including while DynamoDB TTL cleanup is pending. A missing record alone does not confirm delivery.
-- `DELETE /lookup/{code}` removes the record. The receiver currently uses this after S3 download.
+- `DELETE /lookup/{code}` removes the record.
 - ICE candidate exchange uses separate MQTT topics under `jend/signal/`. The registry lease does not limit MQTT access.
 
 ### NAT Hole Punching (STUN)

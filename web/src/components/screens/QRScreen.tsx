@@ -89,9 +89,9 @@ export function QRScreen() {
      );
   }
 
-  const fileInfo = { 
-    name: info?.name || 'Loading...', 
-    size: info?.size ? formatBytes(info.size) : '0 B' 
+  const fileInfo = {
+    name: info?.name || 'Loading...',
+    size: info?.size ? formatBytes(info.size) : '0 B'
   };
   const localIpUrl = info?.local_url || window.location.origin;
   const cloudCode = info?.cloud_code || '';
@@ -122,18 +122,18 @@ export function QRScreen() {
           SELECTED: {fileInfo.name} ({fileInfo.size})
         </div>
 
-        <motion.div 
+        <motion.div
           key={mode}
           initial={{ opacity: 0, scale: 0.95 }}
           animate={{ opacity: 1, scale: 1 }}
           className="bg-jend-fg p-4 border-4 border-jend-fg"
         >
-          <QRCodeSVG 
-            value={mode === 'LOCAL' ? localIpUrl : `https://jend.app/receive?code=${cloudCode}`} 
-            size={200} 
-            bgColor="#2a3b2a" 
-            fgColor="#e0e8e0" 
-            level="L" 
+          <QRCodeSVG
+            value={mode === 'LOCAL' ? localIpUrl : `https://jend.app/receive?code=${cloudCode}`}
+            size={200}
+            bgColor="#2a3b2a"
+            fgColor="#e0e8e0"
+            level="L"
           />
         </motion.div>
 
@@ -141,7 +141,7 @@ export function QRScreen() {
           {mode === 'LOCAL' ? (
             <>
               <div className="text-xl">SCAN ON SAME WIFI NETWORK</div>
-              <div 
+              <div
                 className="text-lg font-bold tracking-widest cursor-pointer hover:opacity-80 transition-opacity"
                 onClick={() => navigator.clipboard.writeText(localIpUrl)}
                 title="Click to copy"

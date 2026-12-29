@@ -60,9 +60,9 @@ export function LoadingScreen({ onComplete }: { onComplete: () => void }) {
           />
         </div>
       </div>
-      
+
       <div className="mt-auto border-2 border-jend-fg p-1">
-        <div 
+        <div
           className="h-4 bg-jend-fg transition-all duration-100 ease-out"
           style={{ width: `${progress}%` }}
         />

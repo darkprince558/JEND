@@ -102,7 +102,7 @@ The easiest way to share a file with someone who does not have JEND installed, s
   jend send --qr --qr-mode cloud report.pdf
   ```
 
-  Instead of a local server, JEND establishes an encrypted WebRTC connection directly to the receiver's browser anywhere in the world. It provides a 6-character transfer code (e.g. `Af38HJ`) that they can enter at the pairing website, or they can simply scan the QR code.
+  Cloud QR depends on a compatible hosted client and signaling services. Use local QR on the same Wi-Fi. For the WebSocket browser flow, use `jend send --web FILE` with a matching web deployment.
 
 ### Send from a phone to your computer
 
@@ -135,7 +135,7 @@ Interactive direct file transfers ask for approval. Use `--yes` or `-y` to autom
   git log --oneline -10 | jend send
   ```
 
-* **Cloud Storage (S3 Mode):** Upload files to temporary cloud storage for the receiver to download later if they are not currently online to accept a direct P2P transfer.
+* **Cloud Storage (S3 Mode):** Send one file with an encrypted upload and a receipt after save. Both peers need the updated client and working cloud configuration. Share the private `s3v1-` code only with the recipient. Clients allow 10 minutes for pickup. See [release checks](docs/RELEASE_CHECKS.md).
 
   ```bash
   jend send --s3 data.tar.gz

@@ -101,7 +101,7 @@ func (m ReceivePromptModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				return m, nil
 			}
 			for _, c := range value {
-				if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == ' ') {
+				if (c < 'a' || c > 'z') && (c < 'A' || c > 'Z') && (c < '0' || c > '9') && c != '-' && c != ' ' {
 					m.errCodeValid = "Paste only the code, without a link or command."
 					return m, nil
 				}

@@ -68,8 +68,14 @@ jend receive happy-delta-seven --dir "$HOME/Downloads"
 - `--dir` names a directory, defaulting to the current directory.
   `--concurrency` sets the parallel stream count for large direct downloads
   and defaults to 4.
-- `--s3` uses a temporary upload with a 200 MiB limit. Use the sender's
-  three-word code to receive it. `--web` requires a local development signaler.
+- `--s3` buffers one file up to 200 MiB. Both peers must use the new
+  `s3v1-` code. Keep it private. Anyone holding it can read the file or
+  authenticate a receipt. The receiver writes the receipt after saving.
+  Clients enforce a 10-minute pickup window. Configure bucket lifecycle
+  cleanup separately for both objects. Use `JEND_S3_BUCKET` to select a bucket.
+- `--web` uses a six-character case-sensitive code and a WebSocket signaler.
+  The browser acknowledges receipt in memory before you choose Save file.
+  See [local checks](RELEASE_CHECKS.md) for the signaler settings.
   Choose at most one of `--qr`, `--web` and `--s3`.
 
 ## QR options

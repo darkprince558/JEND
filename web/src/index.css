@@ -19,9 +19,9 @@
 
   /* Dark mode casing colors — deep premium purple */
   --casing-bg: radial-gradient(
-      circle at 50% 50%, 
-      rgba(80, 30, 140, 0.55) 0%, 
-      rgba(55, 15, 110, 0.75) 60%, 
+      circle at 50% 50%,
+      rgba(80, 30, 140, 0.55) 0%,
+      rgba(55, 15, 110, 0.75) 60%,
       rgba(30, 5, 70, 0.90) 100%
     );
   --casing-border: rgba(160, 100, 255, 0.25);
@@ -41,9 +41,9 @@ html.light-mode {
 
   /* Light mode casing colors — original soft lilac */
   --casing-bg: radial-gradient(
-      circle at 50% 50%, 
-      rgba(216, 180, 254, 0.20) 0%, 
-      rgba(167, 139, 250, 0.40) 60%, 
+      circle at 50% 50%,
+      rgba(216, 180, 254, 0.20) 0%,
+      rgba(167, 139, 250, 0.40) 60%,
       rgba(124, 58, 237, 0.60) 100%
     );
   --casing-border: rgba(200, 255, 200, 0.4);
@@ -64,7 +64,7 @@ html.light-mode body {
     backdrop-filter: blur(6px);
     -webkit-backdrop-filter: blur(6px);
     border: 2px solid var(--casing-border);
-    box-shadow: 
+    box-shadow:
       var(--casing-shadow-outer),
       /* Thick plastic highlights and shadows - REALISTIC */
       inset 1.5px 1.5px 2px var(--casing-inset-highlight-sharp), /* Sharp specular edge highlight */
@@ -94,7 +94,7 @@ html.light-mode body {
     opacity: 0.9;
     filter: blur(2px);
     transform: scale(1.02);
-    box-shadow: 
+    box-shadow:
       inset 0 0 30px rgba(0,0,0,0.5),
       0 4px 15px rgba(0,0,0,0.2);
     border: 1px solid rgba(0, 0, 0, 0.2);
@@ -140,7 +140,7 @@ html.light-mode body {
         0 0 42px var(--led-glow-wide);
     }
   }
-  
+
   .power-led::after {
     content: '';
     position: absolute;
@@ -155,7 +155,7 @@ html.light-mode body {
   .ic-chip {
     background: #111;
     border: 1px solid #000;
-    box-shadow: 
+    box-shadow:
       inset 1px 1px 1px rgba(255,255,255,0.1),
       2px 2px 4px rgba(0,0,0,0.8);
     position: relative;
@@ -187,13 +187,13 @@ html.light-mode body {
   .capacitor {
     background: linear-gradient(90deg, #1e3a8a 0%, #1e40af 30%, #3b82f6 50%, #1e40af 70%, #1e3a8a 100%);
     border-radius: 50%;
-    box-shadow: 
+    box-shadow:
       inset -2px -2px 4px rgba(0,0,0,0.6),
       2px 2px 4px rgba(0,0,0,0.5);
     position: relative;
     border: 1px solid #0f172a;
   }
-  
+
   .capacitor::after {
     content: '';
     position: absolute;
@@ -225,14 +225,14 @@ html.light-mode body {
     background: radial-gradient(circle at 30% 30%, #d4d4d8, #71717a);
     border: 2px solid #3f3f46;
     border-radius: 50%;
-    box-shadow: 
-      inset 1px 1px 3px rgba(255,255,255,0.6), 
+    box-shadow:
+      inset 1px 1px 3px rgba(255,255,255,0.6),
       2px 2px 5px rgba(0,0,0,0.8);
   }
 
   .recessed-hole {
     background: rgba(0, 0, 0, 0.4);
-    box-shadow: 
+    box-shadow:
       inset 6px 6px 12px rgba(0, 0, 0, 0.9),
       inset -2px -2px 6px rgba(255, 255, 255, 0.15),
       0 1px 2px rgba(255, 255, 255, 0.3);
@@ -241,7 +241,7 @@ html.light-mode body {
 
   .btn-3d {
     background: linear-gradient(135deg, #444 0%, #1a1a1a 100%);
-    box-shadow: 
+    box-shadow:
       inset 2px 2px 4px rgba(255, 255, 255, 0.5),
       inset -3px -3px 8px rgba(0, 0, 0, 0.9),
       3px 3px 8px rgba(0, 0, 0, 0.8);
@@ -263,7 +263,7 @@ html.light-mode body {
   }
 
   .btn-3d:active {
-    box-shadow: 
+    box-shadow:
       inset 4px 4px 10px rgba(0, 0, 0, 0.95),
       inset -1px -1px 3px rgba(255, 255, 255, 0.2),
       0 0 2px rgba(0, 0, 0, 0.6);
@@ -273,15 +273,15 @@ html.light-mode body {
   /* Etched text effect */
   .etched-text {
     color: rgba(255, 255, 255, 0.8);
-    text-shadow: 
+    text-shadow:
       -1px -1px 1px rgba(0, 0, 0, 0.8),
       1px 1px 1px rgba(255, 255, 255, 0.2);
   }
 
   .led-strip {
     background: #050505;
-    box-shadow: 
-      inset 3px 3px 8px rgba(0,0,0,0.95), 
+    box-shadow:
+      inset 3px 3px 8px rgba(0,0,0,0.95),
       0 1px 2px rgba(255,255,255,0.2);
     border: 1px solid #000;
   }
@@ -291,15 +291,15 @@ html.light-mode body {
   }
   .led-pixel.active {
     background: #ff003c;
-    box-shadow: 
-      0 0 12px #ff003c, 
+    box-shadow:
+      0 0 12px #ff003c,
       inset 0 0 4px #fff;
   }
 
   /* Screen outer bezel (black plastic) */
   .screen-bezel {
     background: #111;
-    box-shadow: 
+    box-shadow:
       inset 4px 4px 10px rgba(0, 0, 0, 0.9),
       inset -2px -2px 5px rgba(255, 255, 255, 0.1),
       0 2px 4px rgba(255, 255, 255, 0.2);
@@ -310,7 +310,7 @@ html.light-mode body {
   .screen-inner {
     background-color: var(--color-jend-bg);
     color: var(--color-jend-fg);
-    box-shadow: 
+    box-shadow:
       inset 0 0 20px rgba(0, 0, 0, 0.8),
       inset 2px 2px 5px rgba(0, 0, 0, 0.5);
     position: relative;
@@ -371,7 +371,7 @@ html.light-mode body {
     background-color: #222;
     background-image: radial-gradient(#000 45%, transparent 50%);
     background-size: 3px 3px;
-    box-shadow: 
+    box-shadow:
       inset 2px 2px 5px rgba(0, 0, 0, 0.9),
       0 1px 1px rgba(255, 255, 255, 0.2);
     border: 1px solid #0a0a0a;
@@ -380,21 +380,21 @@ html.light-mode body {
   /* Screw Effects */
   .screw-hole {
     background-color: #050505;
-    box-shadow: 
+    box-shadow:
       inset 2px 2px 4px rgba(0, 0, 0, 0.9),
       inset -1px -1px 2px rgba(255, 255, 255, 0.05),
       0 1px 1px rgba(255, 255, 255, 0.2);
   }
   .screw-head {
     background: linear-gradient(135deg, #3a3a3a 0%, #111 100%);
-    box-shadow: 
+    box-shadow:
       inset 1px 1px 1px rgba(255, 255, 255, 0.3),
       inset -1px -1px 1px rgba(0, 0, 0, 0.8),
       1px 1px 3px rgba(0, 0, 0, 0.9);
   }
   .screw-slot {
     background: #000;
-    box-shadow: 
+    box-shadow:
       inset 0px 1px 2px rgba(0, 0, 0, 1),
       0px 1px 0px rgba(255, 255, 255, 0.2);
   }

@@ -101,7 +101,7 @@ func (s *QRUploadServer) handleUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	defer r.MultipartForm.RemoveAll()
+	defer func() { _ = r.MultipartForm.RemoveAll() }()
 	if s.config.MaxUploads > 0 && len(files) > s.config.MaxUploads-s.getUploadCount() {
 		http.Error(w, `{"error":"Batch exceeds remaining upload limit"}`, http.StatusGone)
 		return

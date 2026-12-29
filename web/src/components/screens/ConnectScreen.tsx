@@ -19,7 +19,7 @@ export function ConnectScreen() {
   const cliInputRefs = useRef<(HTMLInputElement | null)[]>([]);
   const [token, setToken] = useState<string>('');
   const [isInitiator, setIsInitiator] = useState<boolean>(false);
-  
+
   const { messages: webrtcMessages, status: connection, sendText, sendFile } = useWebRTCConnect(token, isInitiator);
 
   const displayMessages = token ? webrtcMessages.map(m => ({
@@ -121,7 +121,7 @@ export function ConnectScreen() {
   const handleSend = (e: React.FormEvent) => {
     e.preventDefault();
     if (!input.trim()) return;
-    
+
     if (connection !== 'connected') return;
     sendText(input.trim());
     setInput('');
@@ -151,17 +151,17 @@ export function ConnectScreen() {
       {status === 'SETUP' && (
         <div className="flex-1 flex flex-col items-center justify-center space-y-8">
           <CodeModeToggle mode={mode} setMode={setMode} />
-          
+
           <div className="w-full max-w-md space-y-6">
-            <button 
+            <button
               onClick={handleStartSession}
               className="btn-pixel w-full text-2xl py-4"
             >
               [ START SESSION ]
             </button>
-            
+
             <div className="text-center opacity-70">OR JOIN EXISTING</div>
-            
+
             <div className="flex flex-col space-y-4">
               {mode === 'WEB' ? (
                 <div className="flex justify-between space-x-2" onPaste={handlePaste}>
@@ -196,7 +196,7 @@ export function ConnectScreen() {
                   ))}
                 </div>
               )}
-              <button 
+              <button
                 onClick={handleJoinSession}
                 disabled={mode === 'WEB' ? !isWebCode(code) : !cliWords.every(Boolean)}
                 className="btn-pixel w-full text-2xl py-4 disabled:opacity-50"
@@ -209,7 +209,7 @@ export function ConnectScreen() {
       )}
 
       {status === 'ACTIVE' && (
-        <div 
+        <div
           className="flex-1 flex flex-col relative"
           onDragOver={handleDragOver}
           onDragLeave={handleDragLeave}
@@ -217,7 +217,7 @@ export function ConnectScreen() {
         >
           <div className="sticky top-0 bg-jend-bg border-b-2 border-jend-fg pb-2 mb-4 flex justify-between items-center z-10">
             <div className="text-xl font-bold tracking-widest text-glow">SESSION: {sessionCode}</div>
-            <button 
+            <button
               onClick={() => { setToken(''); setStatus('ENDED') }}
               className="btn-pixel text-sm"
             >
@@ -227,7 +227,7 @@ export function ConnectScreen() {
 
           <div className="flex-1 overflow-y-auto space-y-4 pr-2 pb-4">
             {displayMessages.map((msg) => (
-              <motion.div 
+              <motion.div
                 key={msg.id}
                 initial={{ opacity: 0, y: 10 }}
                 animate={{ opacity: 1, y: 0 }}
@@ -296,7 +296,7 @@ export function ConnectScreen() {
       {status === 'ENDED' && (
         <div className="flex-1 flex flex-col items-center justify-center space-y-6">
           <div className="text-4xl text-glow-strong">SESSION ENDED</div>
-          <button 
+          <button
             onClick={() => { setStatus('SETUP'); setSessionCode(null); setToken(''); setCode(''); setCliWords(['', '', '']); setToken(''); }}
             className="btn-pixel mt-8"
           >

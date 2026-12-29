@@ -35,17 +35,17 @@ const PixelExpandIcon = () => (
     <rect x="4" y="4" width="2" height="2"/>
     <rect x="6" y="6" width="2" height="2"/>
     <rect x="8" y="8" width="2" height="2"/>
-    
+
     <path d="M22 2 h -8 v 2 h 6 v 6 h 2 z"/>
     <rect x="18" y="4" width="2" height="2"/>
     <rect x="16" y="6" width="2" height="2"/>
     <rect x="14" y="8" width="2" height="2"/>
-    
+
     <path d="M2 22 h 8 v -2 h -6 v -6 h -2 z"/>
     <rect x="4" y="18" width="2" height="2"/>
     <rect x="6" y="16" width="2" height="2"/>
     <rect x="8" y="14" width="2" height="2"/>
-    
+
     <path d="M22 22 h -8 v -2 h 6 v -6 h 2 z"/>
     <rect x="18" y="18" width="2" height="2"/>
     <rect x="16" y="16" width="2" height="2"/>
@@ -58,15 +58,15 @@ const PixelCollapseIcon = () => (
     <path d="M10 10 h -8 v -2 h 6 v -6 h 2 z"/>
     <rect x="8" y="8" width="2" height="2"/>
     <rect x="6" y="6" width="2" height="2"/>
-    
+
     <path d="M14 10 h 8 v -2 h -6 v -6 h -2 z"/>
     <rect x="14" y="8" width="2" height="2"/>
     <rect x="16" y="6" width="2" height="2"/>
-    
+
     <path d="M10 14 h -8 v 2 h 6 v 6 h 2 z"/>
     <rect x="8" y="14" width="2" height="2"/>
     <rect x="6" y="16" width="2" height="2"/>
-    
+
     <path d="M14 14 h 8 v 2 h -6 v 6 h -2 z"/>
     <rect x="14" y="14" width="2" height="2"/>
     <rect x="16" y="16" width="2" height="2"/>
@@ -190,8 +190,8 @@ export default function Device() {
   return (
     <div className="relative w-full min-h-screen flex items-center justify-center bg-[#0a0a0a] p-4 sm:p-8 overflow-hidden">
       {/* RetroRays background — subtle idle, intense during loading/transfer */}
-      <RetroRays 
-        rayCount={!hasLoaded ? 10 : isTransferring ? 10 : 4} 
+      <RetroRays
+        rayCount={!hasLoaded ? 10 : isTransferring ? 10 : 4}
         angle={-45}
         className="opacity-30"
       />
@@ -339,7 +339,7 @@ export default function Device() {
               whiteSpace: 'pre',
               userSelect: 'none',
             }}
-          >{`     ██╗███████╗███╗   ██╗██████╗ 
+          >{`     ██╗███████╗███╗   ██╗██████╗
      ██║██╔════╝████╗  ██║██╔══██╗
      ██║█████╗  ██╔██╗ ██║██║  ██║
 ██   ██║██╔══╝  ██║╚██╗██║██║  ██║
@@ -426,7 +426,7 @@ export default function Device() {
                         <h1 className="text-4xl uppercase tracking-widest leading-none m-0 pt-1">
                           {activeTab}
                         </h1>
-                        <button 
+                        <button
                           onClick={(e) => {
                             e.stopPropagation();
                             setIsExpanded(!isExpanded);
@@ -452,7 +452,7 @@ export default function Device() {
                           className="absolute inset-0"
                         >
                           {activeTab === 'TERMINAL' && (
-                            <TerminalScreen 
+                            <TerminalScreen
                               history={history}
                               command={command}
                               setCommand={setCommand}

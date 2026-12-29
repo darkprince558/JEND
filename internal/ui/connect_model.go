@@ -40,7 +40,6 @@ type ConnectModel struct {
 	textarea textarea.Model
 	messages []ChatMsg
 	Sender   func(string, bool) error
-	err      error
 	width    int
 	height   int
 }
@@ -178,12 +177,13 @@ func (m ConnectModel) renderedMessages() string {
 	peerStyle := lipgloss.NewStyle().Foreground(ColorSecondary).Bold(true)
 
 	for _, msg := range m.messages {
-		if msg.Sender == "System" {
+		switch msg.Sender {
+		case "System":
 			b.WriteString(systemStyle.Render(fmt.Sprintf("-- %s --", msg.Content)) + "\n")
-		} else if msg.Sender == "You" {
-			b.WriteString(fmt.Sprintf("%s: %s\n", youStyle.Render("You"), msg.Content))
-		} else {
-			b.WriteString(fmt.Sprintf("%s: %s\n", peerStyle.Render("Peer"), msg.Content))
+		case "You":
+			fmt.Fprintf(&b, "%s: %s\n", youStyle.Render("You"), msg.Content)
+		default:
+			fmt.Fprintf(&b, "%s: %s\n", peerStyle.Render("Peer"), msg.Content)
 		}
 	}
 	return b.String()

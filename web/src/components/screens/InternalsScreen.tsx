@@ -72,7 +72,7 @@ export function InternalsScreen() {
       <ScreenHeader title="SYSTEM INTERNALS" />
 
       <div className="flex-1 flex flex-col space-y-6 mt-4">
-        
+
         {/* Network Health Section */}
         <div className="border-2 border-jend-fg p-4 bg-jend-fg/5">
           <div className="flex justify-between items-center mb-4 border-b-2 border-jend-fg/30 pb-2">
@@ -82,7 +82,7 @@ export function InternalsScreen() {
               <span className="text-sm">RELAY ONLINE</span>
             </div>
           </div>
-          
+
           <div className="grid grid-cols-2 gap-4 mb-4">
             <div>
               <div className="text-xs opacity-70">CURRENT PING</div>
@@ -143,7 +143,7 @@ export function InternalsScreen() {
           <h2 className="text-sm opacity-70 mb-2">LIVE SYSTEM LOGS</h2>
           <div className="flex-1 overflow-hidden flex flex-col justify-end space-y-1 text-xs md:text-sm">
             {logs.map((log, i) => (
-              <motion.div 
+              <motion.div
                 key={`${log}-${i}`}
                 initial={{ opacity: 0, x: -10 }}
                 animate={{ opacity: 1, x: 0 }}

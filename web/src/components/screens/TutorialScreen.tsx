@@ -12,14 +12,14 @@ export function TutorialScreen() {
             Navigate to the <span className="text-jend-fg font-bold">SEND</span> tab. Drop your files into the dropzone or type text directly into the text area. Jend will instantly generate a unique 6-digit code or a 3-word phrase.
           </p>
         </div>
-        
+
         <div className="border-l-4 border-jend-fg pl-6 py-2">
           <h3 className="text-2xl text-glow mb-2">2. SHARE CODE</h3>
           <p className="opacity-70 leading-relaxed">
             Share the generated code with the receiver. The code acts as a secure handshake and will expire in 10 minutes. You can also share the direct link or QR code.
           </p>
         </div>
-        
+
         <div className="border-l-4 border-jend-fg pl-6 py-2">
           <h3 className="text-2xl text-glow mb-2">3. RECEIVE</h3>
           <p className="opacity-70 leading-relaxed">

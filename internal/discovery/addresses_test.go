@@ -8,10 +8,10 @@ import (
 
 func TestExplicitAddress(t *testing.T) {
 	for host, want := range map[string]string{
-		"127.0.0.1":            "127.0.0.1:9123",
-		"100.70.1.2":           "100.70.1.2:9123",
-		"known-peer.test":      "known-peer.test:9123",
-		"fd7a:115c:a1e0::123":  "[fd7a:115c:a1e0::123]:9123",
+		"127.0.0.1":           "127.0.0.1:9123",
+		"100.70.1.2":          "100.70.1.2:9123",
+		"known-peer.test":     "known-peer.test:9123",
+		"fd7a:115c:a1e0::123": "[fd7a:115c:a1e0::123]:9123",
 		"[fd7a:115c:a1e0::1]": "[fd7a:115c:a1e0::1]:9123",
 		"fe80::1%12":          "[fe80::1%12]:9123",
 	} {

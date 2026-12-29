@@ -60,7 +60,7 @@ func (o *objects) put(ctx context.Context, key string, data []byte) error {
 	return err
 }
 
-var missing = errors.New("object unavailable")
+var errMissing = errors.New("object unavailable")
 
 func (o *objects) get(ctx context.Context, key string, max int64) ([]byte, error) {
 	out, err := o.client.GetObject(ctx, &s3.GetObjectInput{Bucket: aws.String(o.bucket), Key: &key})
@@ -68,7 +68,7 @@ func (o *objects) get(ctx context.Context, key string, max int64) ([]byte, error
 		var api smithy.APIError
 		// Buckets without ListBucket permission can return AccessDenied for a missing key.
 		if errors.As(err, &api) && (api.ErrorCode() == "NoSuchKey" || api.ErrorCode() == "AccessDenied") {
-			return nil, missing
+			return nil, errMissing
 		}
 		return nil, err
 	}
@@ -154,7 +154,7 @@ func Send(ctx context.Context, s store, code, path string, interval time.Duratio
 			return fmt.Errorf("S3 upload succeeded, pickup unconfirmed: %w", ctx.Err())
 		case <-tick.C:
 			got, e := s.get(ctx, m.key+".receipt", sha256.Size)
-			if errors.Is(e, missing) {
+			if errors.Is(e, errMissing) {
 				continue
 			}
 			if ctx.Err() != nil {

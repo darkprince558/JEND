@@ -25,7 +25,7 @@ Editing web/src alone does not update the embedded UI.
 - Direct QR upload checks the multipart field, Unicode names, binary and empty
   content, a synthetic HTTP 403 refusal, reselection and an independent text send.
   This tests how the UI responds to HTTP errors. It does not verify server approval.
-- The separate useWebRTC hook receives fake TURN responses, including denial,
+- The browser ICE configuration helper receives fake TURN responses, including denial,
   malformed JSON and recovery. Only credential handling and ICE server options
   are checked. No live peer or AWS SDK is loaded.
 - Go covers direct and ICE listener availability, TURN config forwarding, failure

@@ -9,16 +9,16 @@ interface SidePanelProps {
   onShowGuide: () => void;
 }
 
-function SideBtn({ 
-  onClick, 
-  title, 
-  children, 
-  isExpanded, 
-  href 
-}: { 
-  onClick?: () => void; 
-  title: string; 
-  children: React.ReactNode; 
+function SideBtn({
+  onClick,
+  title,
+  children,
+  isExpanded,
+  href
+}: {
+  onClick?: () => void;
+  title: string;
+  children: React.ReactNode;
   isExpanded: boolean;
   href?: string;
 }) {
@@ -65,8 +65,8 @@ export function SidePanel({ isDarkMode, onToggleDark, isAppMode, onToggleAppMode
   return (
     <motion.div
       initial={{ opacity: 0, x: -20 }}
-      animate={{ 
-        opacity: 1, 
+      animate={{
+        opacity: 1,
         x: 0,
         width: isHovered ? '160px' : '48px'
       }}
@@ -97,9 +97,9 @@ export function SidePanel({ isDarkMode, onToggleDark, isAppMode, onToggleAppMode
       <div className="w-full h-px bg-white/10 my-1 px-1" />
 
       {/* App Mode */}
-      <SideBtn 
-        onClick={onToggleAppMode} 
-        title={isAppMode ? "Show Console" : "Focus Mode"} 
+      <SideBtn
+        onClick={onToggleAppMode}
+        title={isAppMode ? "Show Console" : "Focus Mode"}
         isExpanded={isHovered}
       >
         {isAppMode ? (
@@ -114,9 +114,9 @@ export function SidePanel({ isDarkMode, onToggleDark, isAppMode, onToggleAppMode
       </SideBtn>
 
       {/* Dark Mode */}
-      <SideBtn 
-        onClick={onToggleDark} 
-        title={isDarkMode ? "Light Mode" : "Dark Mode"} 
+      <SideBtn
+        onClick={onToggleDark}
+        title={isDarkMode ? "Light Mode" : "Dark Mode"}
         isExpanded={isHovered}
       >
         {isDarkMode ? (
@@ -140,9 +140,9 @@ export function SidePanel({ isDarkMode, onToggleDark, isAppMode, onToggleAppMode
       </SideBtn>
 
       {/* FAQ */}
-      <SideBtn 
-        title="FAQ" 
-        isExpanded={isHovered} 
+      <SideBtn
+        title="FAQ"
+        isExpanded={isHovered}
         href="https://jend.app/faq"
       >
         <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
@@ -151,9 +151,9 @@ export function SidePanel({ isDarkMode, onToggleDark, isAppMode, onToggleAppMode
       </SideBtn>
 
       {/* GitHub */}
-      <SideBtn 
-        title="GitHub" 
-        isExpanded={isHovered} 
+      <SideBtn
+        title="GitHub"
+        isExpanded={isHovered}
         href="https://github.com/darkprince558/JEND"
       >
         <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">

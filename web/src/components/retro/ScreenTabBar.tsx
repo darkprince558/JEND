@@ -5,13 +5,13 @@ import { cn } from '../../lib/cn';
 export type Tab = 'TERMINAL' | 'SEND' | 'RECV' | 'QR' | 'CONNECT' | 'INSTALL' | 'GUIDE' | 'SYSTEM';
 const TABS: Tab[] = ['TERMINAL', 'SEND', 'RECV', 'QR', 'CONNECT', 'INSTALL', 'GUIDE', 'SYSTEM'];
 
-export function ScreenTabBar({ 
-  activeTab, 
+export function ScreenTabBar({
+  activeTab,
   setTab,
   isFullScreen,
   setIsFullScreen
-}: { 
-  activeTab: Tab; 
+}: {
+  activeTab: Tab;
   setTab: (t: Tab) => void;
   isFullScreen: boolean;
   setIsFullScreen: (v: boolean) => void;
@@ -20,7 +20,7 @@ export function ScreenTabBar({
     <div className="sticky top-0 z-50 bg-jend-bg border-b-2 border-jend-fg flex items-center justify-between px-2 py-1">
       <div className="flex items-center overflow-x-auto whitespace-nowrap scrollbar-hide space-x-2 flex-1">
         {activeTab !== 'TERMINAL' && (
-          <button 
+          <button
             onClick={() => setTab('TERMINAL')}
             className="mr-2 flex items-center space-x-1 text-jend-fg opacity-70 hover:opacity-100 transition-opacity uppercase tracking-widest shrink-0"
           >
@@ -55,7 +55,7 @@ export function ScreenTabBar({
         )}
       </div>
 
-      <button 
+      <button
         onClick={() => setIsFullScreen(!isFullScreen)}
         className="p-1 ml-2 text-jend-fg opacity-70 hover:opacity-100 transition-opacity shrink-0"
         title="Toggle Full Screen"

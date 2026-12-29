@@ -28,7 +28,7 @@ export default function TerminalScreen({
 }: TerminalScreenProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
-  
+
   // Toggle between 6-Digit Web Mode and 3-Word Secure Mode
   const [codeMode, setCodeMode] = useState<'WEB' | 'CLI'>('WEB');
 
@@ -45,11 +45,11 @@ export default function TerminalScreen({
   };
 
   return (
-    <div 
+    <div
       className="flex flex-col h-full w-full pt-6 px-6 pb-2 font-pixel text-xl"
       onClick={handleTerminalClick}
     >
-      <div 
+      <div
         ref={scrollRef}
         className="overflow-y-auto screen-scroll pr-4 flex-1 pb-4"
         style={{ scrollBehavior: 'smooth' }}
@@ -61,7 +61,7 @@ export default function TerminalScreen({
           <br />
           Welcome to JEND. The modern P2P file transfer tool.
         </p>
-        
+
         {history.length > 0 && (
           <div className="flex flex-col gap-1 mt-4">
             {history.map((entry, i) => (
@@ -87,20 +87,20 @@ export default function TerminalScreen({
       <div className="shrink-0 flex items-center pt-3 pb-1 border-t-2 border-current/20 font-pixel text-xl z-10 text-[var(--color-screen-text)] relative flex-col items-start gap-2">
         <div className="flex gap-4 text-sm opacity-80 cursor-pointer mb-2" onClick={(e) => e.stopPropagation()}>
           <span className="opacity-50">CODE MODE:</span>
-          <span 
+          <span
             className={`transition-opacity ${codeMode === 'WEB' ? 'font-bold opacity-100 underline decoration-2 underline-offset-4' : 'opacity-40 hover:opacity-100'}`}
             onClick={() => setCodeMode('WEB')}
           >
             [WEB: 6-DIGIT]
           </span>
-          <span 
+          <span
             className={`transition-opacity ${codeMode === 'CLI' ? 'font-bold opacity-100 underline decoration-2 underline-offset-4' : 'opacity-40 hover:opacity-100'}`}
             onClick={() => setCodeMode('CLI')}
           >
             [CLI: 3-WORD]
           </span>
         </div>
-        
+
         <div className="flex items-center w-full">
           <span className="mr-3 text-[var(--color-screen-text)]">&gt;</span>
         <div className="relative flex-1 flex items-center h-full overflow-hidden">

@@ -164,8 +164,7 @@ Use -- before a filename starting with a dash. Keep the code or URL private.`,
 		}
 
 		if useWeb {
-			startWebSender(filePath, textContent, isText, forceTar, forceZip)
-			return nil
+			return startWebSender(filePath, textContent, isText, forceTar, forceZip)
 		}
 
 		if directBind != "" {
@@ -222,7 +221,7 @@ func init() {
 	sendCmd.Flags().StringVar(&flagPort, "port", "9000", "UDP port for direct sends or TCP port for local QR")
 	sendCmd.Flags().BoolVar(&useS3, "s3", false, "Use S3 for file transfer (limit 200MB)")
 	sendCmd.Flags().BoolVar(&useQR, "qr", false, "Generate a QR code for browser-based download (no JEND needed on receiver)")
-	sendCmd.Flags().BoolVar(&useWeb, "web", false, "Experimental web sender (requires a local signaling server)")
+	sendCmd.Flags().BoolVar(&useWeb, "web", false, "Send to the web app using a WebSocket signaler (JEND_SIGNAL_URL)")
 	sendCmd.Flags().StringVar(&qrIP, "qr-ip", "", "Advertise this computer's LAN or Tailscale IP in a local QR link")
 	sendCmd.Flags().IntVar(&qrLimit, "qr-limit", 0, "Local QR download limit (0 = unlimited)")
 	sendCmd.Flags().DurationVar(&qrExpire, "qr-expire", 0, "Auto-expire the QR server after duration (e.g. 15m, 1h)")
@@ -600,7 +599,7 @@ func formatBytesLocal(b int64) string {
 }
 
 // startWebSender handles the --web mode to stream a file natively to the P2P jend.app website.
-func startWebSender(filePath string, textContent string, isText bool, forceTar, forceZip bool) {
+func startWebSender(filePath string, textContent string, isText bool, forceTar, forceZip bool) error {
 	var fileName string
 	var fileSize int64
 	var fileHash string
@@ -613,16 +612,14 @@ func startWebSender(filePath string, textContent string, isText bool, forceTar, 
 	} else {
 		info, err := os.Stat(filePath)
 		if err != nil {
-			fmt.Printf("Error: %v\n", err)
-			os.Exit(1)
+			return err
 		}
 
 		if info.IsDir() || forceTar {
 			fmt.Println("Compressing to .tar.gz...")
 			tempPath, err := core.CompressPath(filePath, "tar.gz")
 			if err != nil {
-				fmt.Printf("Error compressing: %v\n", err)
-				os.Exit(1)
+				return err
 			}
 			defer func() { _ = os.Remove(tempPath) }()
 			fileName = filepath.Base(filePath) + ".tar.gz"
@@ -631,8 +628,7 @@ func startWebSender(filePath string, textContent string, isText bool, forceTar, 
 			fmt.Println("Compressing to .zip...")
 			tempPath, err := core.CompressPath(filePath, "zip")
 			if err != nil {
-				fmt.Printf("Error compressing: %v\n", err)
-				os.Exit(1)
+				return err
 			}
 			defer func() { _ = os.Remove(tempPath) }()
 			fileName = filepath.Base(filePath) + ".zip"
@@ -643,34 +639,32 @@ func startWebSender(filePath string, textContent string, isText bool, forceTar, 
 
 		info, err = os.Stat(filePath)
 		if err != nil {
-			fmt.Printf("Error: %v\n", err)
-			os.Exit(1)
+			return err
 		}
 		fileSize = info.Size()
 
 		fileHash, err = core.HashFile(filePath)
 		if err != nil {
-			fmt.Printf("Error hashing file: %v\n", err)
-			os.Exit(1)
+			return err
 		}
 	}
 
 	// Generate a 6-character code
 	token := generateTransferCode()
 
-	ctx, cancel := context.WithCancel(context.Background())
+	if fileSize > 512<<20 || (isText && fileSize > 48000) {
+		return fmt.Errorf("browser limit is 512 MiB for files or 48 KB for text")
+	}
+	parent, stop := signal.NotifyContext(context.Background(), osutils.ShutdownSignals...)
+	defer stop()
+	ctx, cancel := context.WithTimeout(parent, timeout)
 	defer cancel()
-
-	sigChan := make(chan os.Signal, 1)
-	signal.Notify(sigChan, osutils.ShutdownSignals...)
-	go func() {
-		<-sigChan
-		fmt.Println("\nShutting down...")
-		cancel()
-	}()
-
+	endpoint := os.Getenv("JEND_SIGNAL_URL")
+	if endpoint == "" {
+		endpoint = "wss://signaler.jend.app/ws"
+	}
 	sender := transport.NewWebRTCWebSender(transport.WebRTCWebConfig{
-		SignalerURL: "wss://signaler.jend.app/ws",
+		SignalerURL: endpoint,
 		Token:       token,
 		FilePath:    filePath,
 		FileName:    fileName,
@@ -686,11 +680,7 @@ func startWebSender(filePath string, textContent string, isText bool, forceTar, 
 			fmt.Printf("\r  Sending... %.0f%%", pct)
 		},
 		OnComplete: func(downloadCount int) {
-			fmt.Printf("\n\n  Transfer complete!\n")
-			go func() {
-				time.Sleep(1 * time.Second)
-				cancel()
-			}()
+			fmt.Println("The other browser confirmed receipt. Saving is a separate step.")
 		},
 	})
 
@@ -711,15 +701,18 @@ func startWebSender(filePath string, textContent string, isText bool, forceTar, 
 
 	fmt.Printf("  %s %s\n", hintStyle.Render("File:"), nameStyle.Render(terminalText(fileName))+" "+sizeStyle.Render("("+formatBytesLocal(fileSize)+")"))
 	fmt.Println()
-	fmt.Printf("  %s\n", hintStyle.Render("Go to jend.app and enter this code:"))
-	fmt.Println(codeStyle.Render(token))
-	fmt.Println()
-	fmt.Println(hintStyle.Render("  Waiting for receiver to join... (Ctrl+C to cancel)"))
-	fmt.Println()
-
-	if err := sender.Run(ctx); err != nil && err.Error() != "context canceled" {
-		fmt.Printf("WebRTC error: %v\n", err)
+	if os.Getenv("JEND_SIGNAL_URL") != "" {
+		fmt.Println("Open Receive in the web app using the same signaler.")
+	} else {
+		fmt.Println("Open Receive on jend.app and enter this code.")
 	}
+	if headless {
+		fmt.Printf("Code: %s\n", token)
+	} else {
+		fmt.Println(codeStyle.Render(token))
+	}
+	fmt.Println("Waiting for a browser… Press Ctrl+C to cancel.")
+	return sender.Run(ctx)
 }
 
 // generateTransferCode creates a 6-character alphanumeric code (e.g. "Af38HJ").

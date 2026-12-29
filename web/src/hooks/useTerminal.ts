@@ -25,7 +25,7 @@ export function useTerminal() {
 
   const executeCommand = useCallback(async (commandLine: string, mode: 'WEB' | 'CLI' = 'WEB') => {
     if (!commandLine.trim()) return;
-    
+
     setIsProcessing(true);
     const cmd = commandLine.trim().toLowerCase();
     let output: string | React.ReactNode = '';
@@ -71,7 +71,7 @@ export function useTerminal() {
         if (cmd.startsWith('jend send')) {
           output = `Waiting for file selection...\n`;
           setHistory(prev => [...prev, { command: commandLine, output }]);
-          
+
           const file = await triggerFilePicker();
           if (!file) {
             printRaw(`\x1b[31m[error]\x1b[0m File selection cancelled.`);
@@ -80,17 +80,17 @@ export function useTerminal() {
           }
 
           printRaw(`Selected: ${file.name} (${(file.size / 1024).toFixed(2)} KB)`);
-          
+
           // Generate a 6 character alphanumeric code
-          
+
           const rtc = new JendWebRTC();
           webrtcRef.current = rtc;
-          
+
           rtc.onSignalDebug = (msg ) => printRaw(`\x1b[90m[debug]\x1b[0m ${msg}`);
           rtc.onError = (err ) => printRaw(`\x1b[31m[error]\x1b[0m ${err}`);
           rtc.onDataChannelOpen = async () => {
              printRaw(`\x1b[32m[success]\x1b[0m Connected to receiver! Starting transfer...`);
-             
+
              try { await rtc.sendFile(file, () => {}); printRaw('Data sent. Waiting for browser receipt.'); }
              catch { printRaw('Transfer interrupted. Check both devices.'); }
           };
@@ -105,17 +105,17 @@ export function useTerminal() {
             printRaw(`Connecting to signaling server...`);
             const code = mode === 'CLI' ? generate3WordCode() : makeWebCode();
             await rtc.connectSignalingServer(code, true);
-            
+
             printRaw(`Waiting for receiver... (Code: \x1b[32m${code}\x1b[0m)`);
             await rtc.startAsSender();
           } catch (e ) {
             printRaw(`\x1b[31m[error]\x1b[0m ${e instanceof Error ? e.message : 'Connection failed'}`);
           }
-          
+
           setIsProcessing(false);
           return true;
-          
-        } 
+
+        }
         else if (cmd.startsWith('jend receive')) {
            const code = receiveArgument(commandLine);
            if (!code) {
@@ -126,7 +126,7 @@ export function useTerminal() {
 
              const rtc = new JendWebRTC();
              webrtcRef.current = rtc;
-             
+
              rtc.onSignalDebug = (msg ) => printRaw(`\x1b[90m[debug]\x1b[0m ${msg}`);
              rtc.onError = (err ) => printRaw(`\x1b[31m[error]\x1b[0m ${err}`);
              receiveOne(rtc, () => {}, item => {
@@ -139,7 +139,7 @@ export function useTerminal() {
              }
 
              setIsProcessing(false);
-             return true; 
+             return true;
            }
         } else {
           output = `Command not found: ${commandLine.split(' ')[0]}\nType 'help' for a list of commands.`;

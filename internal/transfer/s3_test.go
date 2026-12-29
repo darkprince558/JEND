@@ -31,7 +31,7 @@ func (s *mockStore) get(_ context.Context, key string, max int64) ([]byte, error
 	defer s.mu.Unlock()
 	b := s.m[key]
 	if b == nil {
-		return nil, missing
+		return nil, errMissing
 	}
 	if int64(len(b)) > max {
 		return nil, errors.New("size")
@@ -74,7 +74,9 @@ func TestPickupNeedsReceipt(t *testing.T) {
 			}
 			switch tc {
 			case "forged":
-				s.put(ctx, m.key+".receipt", make([]byte, 32))
+				if err := s.put(ctx, m.key+".receipt", make([]byte, 32)); err != nil {
+					t.Fatal(err)
+				}
 			case "cancel":
 				cancel()
 			default:
@@ -87,7 +89,9 @@ func TestPickupNeedsReceipt(t *testing.T) {
 					s.mu.Unlock()
 				}
 				if tc == "receipt-failure" {
-					s.put(ctx, m.key+".receipt", []byte("x"))
+					if err := s.put(ctx, m.key+".receipt", []byte("x")); err != nil {
+						t.Fatal(err)
+					}
 				}
 				out := dir
 				if tc == "write-failure" {

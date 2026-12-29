@@ -169,7 +169,7 @@ func TestSenderConnectedDeadline(t *testing.T) {
 		conn, err := pair.Dial(attempt, addr)
 		stop()
 		if err == nil {
-			defer conn.CloseWithError(0, "test ended")
+			defer func() { _ = conn.CloseWithError(0, "test ended") }()
 			break
 		}
 		select {
@@ -209,7 +209,7 @@ func TestReceiverConnectedDeadline(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer conn.CloseWithError(0, "test ended")
+	defer func() { _ = conn.CloseWithError(0, "test ended") }()
 	// Leave the receiver blocked in authentication, then cancel the session.
 	cancel()
 	select {

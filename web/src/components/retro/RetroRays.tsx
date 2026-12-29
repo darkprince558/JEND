@@ -49,9 +49,9 @@ export function RetroRays({ className = '', rayCount = 6, angle = -45 }: RetroRa
     <div className={`absolute inset-0 overflow-hidden ${className}`}>
       {/* Subtle grid for retro feel */}
       <div className="absolute inset-0 bg-[linear-gradient(rgba(255,255,255,0.03)_1px,transparent_1px),linear-gradient(90deg,rgba(255,255,255,0.03)_1px,transparent_1px)] bg-[size:30px_30px] pointer-events-none" />
-      
+
       {/* Rotated container for rays — CSS-only animations for performance */}
-      <div 
+      <div
         className="absolute top-1/2 left-1/2 w-[200%] h-[200%] pointer-events-none"
         style={{ transform: `translate(-50%, -50%) rotate(${angle}deg)` }}
       >
@@ -72,7 +72,7 @@ export function RetroRays({ className = '', rayCount = 6, angle = -45 }: RetroRa
           />
         ))}
       </div>
-      
+
       {/* Vignette effect to darken edges */}
       <div className="absolute inset-0 bg-[radial-gradient(circle_at_center,transparent_0%,rgba(10,10,26,0.9)_100%)] pointer-events-none" />
     </div>

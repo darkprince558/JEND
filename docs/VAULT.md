@@ -2,7 +2,13 @@
 
 **Draft integration contract.** The public project has no Vault specification.
 This package tests the permission boundary for a single item handoff. It ships
-no CLI command, network endpoint, storage engine, credential or wire format.
+no CLI command, network endpoint, credential or production wire format.
+The isolated [revision ledger](../internal/vault/ledger.go) can append and restore
+opaque test envelopes using a separate owner checkpoint. It provides no encryption,
+enrollment, account recovery or sync. Never put secrets in this test ledger.
+The [direct file adapter](../integrations/slave-os/JendDirect.swift) is independent
+of Vault. It needs a native host, reviewed tool digest, a live authenticated pair,
+explicit confirmation and cancellation on lock or revocation. It is uninstalled.
 Keep it disconnected until the owner confirms which items and operations
 Vault supports, who can receive them, and how recovery should work.
 
