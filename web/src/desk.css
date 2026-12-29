@@ -252,10 +252,6 @@
   width: 144px;
   height: auto;
   margin-bottom: 8px;
-  transition: transform 0.2s;
-}
-.dropzone:hover .parcel {
-  transform: translateY(-4px);
 }
 .jend .headline,
 .window h1 {
@@ -692,6 +688,14 @@
   }
 }
 @media (prefers-reduced-motion: reduce) {
+  .jend button:enabled:active,
+  .jend a:active,
+  .jend summary:active {
+    scale: none;
+  }
+  .window .primary:active:enabled {
+    transform: none;
+  }
   .jend * {
     transition: none !important;
     animation: none !important;

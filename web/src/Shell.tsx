@@ -17,6 +17,7 @@ import {
 import { QRCodeSVG } from 'qrcode.react'
 import { Landscape } from './Landscape'
 import './desk.css'
+import './motion.css'
 
 const pages = [
   { name: 'Transfer', path: '/', Icon: ArrowLeftRight },

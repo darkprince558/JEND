@@ -1,0 +1,196 @@
+/* Keep controls in their final positions while their artwork moves. */
+@media (prefers-reduced-motion: no-preference) {
+  .jend {
+    --settle: cubic-bezier(0.2, 0.8, 0.2, 1);
+    --spring: cubic-bezier(0.2, 0.95, 0.34, 1.23);
+  }
+  .jend :is(a, button, summary) {
+    transition:
+      scale 160ms var(--spring),
+      transform 150ms var(--settle),
+      background-color 150ms,
+      border-color 150ms,
+      box-shadow 150ms,
+      color 150ms;
+  }
+  .jend :is(a, button:enabled, summary):active {
+    transition-duration: 70ms;
+  }
+
+  /* The selected pill travels behind both labels without moving the buttons. */
+  @supports selector(:has(*)) {
+    .jend .modes {
+      position: relative;
+      isolation: isolate;
+    }
+    .jend .modes::before {
+      content: '';
+      position: absolute;
+      inset: 4px auto 4px 4px;
+      width: calc(50% - 4px);
+      background: var(--paper);
+      border-radius: 13px;
+      box-shadow: 0 1px 4px #30185322;
+      z-index: -1;
+      transition: transform 270ms var(--settle);
+    }
+    .jend .modes:has(button:last-child[aria-pressed='true'])::before {
+      transform: translateX(100%);
+    }
+    .jend .modes button[aria-pressed='true'] {
+      background: transparent;
+      box-shadow: none;
+    }
+  }
+
+  .jend .parcel {
+    transform-origin: 50% 85%;
+    animation: jend-land 440ms var(--settle);
+  }
+  .jend .parcel-pages,
+  .jend .parcel-eye {
+    transform-box: fill-box;
+    transform-origin: center;
+  }
+  .jend .parcel-pages {
+    transition: transform 300ms var(--spring);
+  }
+  .jend .parcel-stars {
+    animation: jend-twinkle 450ms 90ms both;
+  }
+  .jend .overlay svg {
+    animation: jend-pop 300ms var(--spring);
+  }
+
+  .jend .utilities details[open] > div {
+    transform-origin: top right;
+    animation: jend-pop 170ms var(--settle);
+  }
+  .jend .archive-editor dialog[open],
+  .jend .photo-preview img,
+  .jend .feed > div {
+    animation: jend-pop 210ms var(--settle);
+  }
+  .jend .feed > .mine {
+    transform-origin: bottom right;
+  }
+  .jend .feed > .theirs {
+    transform-origin: bottom left;
+  }
+  .jend .pair strong,
+  .jend .phone-invite h2,
+  .jend .window h1[role='status'],
+  .jend .window pre,
+  .jend .queue li:nth-child(-n + 6) > span {
+    animation: jend-rise 210ms var(--settle);
+  }
+  .jend .window progress {
+    height: 10px;
+    border-radius: 8px;
+    border: none;
+    background: var(--tint);
+    overflow: hidden;
+    appearance: none;
+  }
+  .jend .window progress::-webkit-progress-bar {
+    background: var(--tint);
+  }
+  .jend .window progress::-webkit-progress-value {
+    background: var(--accent);
+    border-radius: 8px;
+    transition: width 110ms linear;
+  }
+  .jend .window progress::-moz-progress-bar {
+    background: var(--accent);
+    border-radius: 8px;
+    transition: transform 110ms linear;
+  }
+
+  .jend svg.success {
+    animation: jend-celebrate 490ms var(--settle);
+  }
+  .jend .lucide-check path {
+    stroke-dasharray: 28;
+    animation: jend-check 260ms var(--settle);
+  }
+}
+@media (prefers-reduced-motion: no-preference) and (hover: hover) and (pointer: fine) {
+  .jend .dropzone:hover .parcel-pages {
+    transform: translateY(-4px) rotate(-5deg);
+  }
+  .jend .dropzone:hover .parcel-eye {
+    animation: jend-wink 350ms ease-in-out;
+  }
+  .jend .shortcuts svg,
+  .jend .brand svg,
+  .jend .primary .lucide-arrow-right {
+    transition: transform 220ms var(--spring);
+  }
+  .jend .shortcuts button:hover svg {
+    transform: translateY(-2px) rotate(-6deg);
+  }
+  .jend .brand:hover svg {
+    transform: translate(2px, -2px);
+  }
+  .jend .primary:enabled:hover .lucide-arrow-right {
+    transform: translateX(3px);
+  }
+}
+
+@keyframes jend-land {
+  from {
+    transform: translateY(-9px) rotate(-5deg);
+  }
+  43% {
+    transform: scale(1.04, 0.93);
+  }
+  72% {
+    transform: translateY(-2px) rotate(1deg);
+  }
+}
+@keyframes jend-wink {
+  35%, 54% {
+    transform: scaleY(0.2);
+  }
+}
+@keyframes jend-twinkle {
+  from, 56% {
+    opacity: 0.25;
+  }
+  33%, to {
+    opacity: 1;
+  }
+}
+@keyframes jend-rise {
+  from {
+    opacity: 0.4;
+    transform: translateY(5px);
+  }
+}
+@keyframes jend-pop {
+  from {
+    opacity: 0.35;
+    transform: scale(0.94);
+  }
+}
+@keyframes jend-celebrate {
+  from {
+    transform: scale(0.62) rotate(-12deg);
+    box-shadow: 0 0 0 0 var(--dash);
+  }
+  50% {
+    transform: scale(1.12) rotate(3deg);
+  }
+  to {
+    transform: scale(1);
+    box-shadow: 0 0 0 12px transparent;
+  }
+}
+@keyframes jend-check {
+  from {
+    stroke-dashoffset: 28;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
