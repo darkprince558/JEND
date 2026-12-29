@@ -10,7 +10,7 @@ Send files, folders and text between devices. **[Open jend.app](https://www.jend
 
 ## Browser transfers
 
-These steps describe the local web preview. Some features are still in development and may be missing from the live site.
+Open [JEND](https://www.jend.app/) in a recent browser on each device.
 
 ### Send with a code or link
 
@@ -20,7 +20,9 @@ These steps describe the local web preview. Some features are still in developme
 
 Share the code privately and keep both tabs open. Unclaimed codes expire after four minutes. Ask for a fresh code if a transfer ended.
 
-On a computer, **Camera** captures a photo and **Scan document** creates a JPEG or a multi-page PDF. Supported browsers can also extract text or read a QR code from a photo. For folders, choose ZIP compression and rename the archive before sharing.
+School or work Wi-Fi can allow the website while blocking WebRTC. If the devices find each other but cannot connect, try an approved network or ask your administrator. The public site currently requires a direct connection.
+
+**Camera** captures a photo and **Scan document** creates a JPEG or a multi-page PDF. Supported browsers can also extract text or read a QR code from a photo. For folders, choose ZIP compression and rename the archive before sharing.
 
 For a conversation, choose **Chat → Start chat**. Share the invite link, QR or chat code with the other person. You can both send messages and files.
 
@@ -43,7 +45,7 @@ Keep both tabs open to send more photos over the same connection. You only need 
 
 ## Installation
 
-Install the CLI to send from a terminal or share with a phone over local Wi-Fi. The web preview’s **Get CLI** page (`/install`) suggests a command for your computer. The published CLI version covered here is [v2.8.1](https://github.com/darkprince558/JEND/releases/tag/v2.8.1).
+Install the CLI to send from a terminal or share with a phone over local Wi-Fi. The [Get CLI](https://www.jend.app/install) page suggests a command for your computer. The published CLI version covered here is [v2.8.1](https://github.com/darkprince558/JEND/releases/tag/v2.8.1).
 
 ### macOS and Linux
 

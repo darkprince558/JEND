@@ -132,13 +132,17 @@ export class JendWebRTC {
           resolve()
         }
 
+        let matched = false
         let signals = Promise.resolve()
         this.signalingSocket.onmessage = (event) => {
           // Older signalers could send several newline-separated objects.
           signals = signals
             .then(async () => {
               for (const line of String(event.data).split('\n')) {
-                if (line.trim()) await this.handleSignalingMessage(JSON.parse(line))
+                if (!line.trim()) continue
+                const message = JSON.parse(line)
+                if (message.type === 'peer-joined' || message.type === 'offer') matched = true
+                await this.handleSignalingMessage(message)
               }
             })
             .catch(() => this.onError?.('Invalid signaling response.'))
@@ -164,7 +168,9 @@ export class JendWebRTC {
                       : 'This is a chat code. Open Chat to join.'
                     : event.code === 4009
                       ? 'Code already in use. Try again.'
-                      : 'Room unavailable. Check the code or create a new one.'
+                      : matched
+                        ? 'Connection ended. Check the other device and your network.'
+                        : 'Room unavailable. Check the code or create a new one.'
             this.onError?.(error)
             reject(Error(error))
           }

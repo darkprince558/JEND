@@ -211,9 +211,7 @@ export function TransferDesk({ embedded }: { embedded?: 'send' | 'receive' }) {
       return
     }
     rtc.current = peer
-    peer.onPeerFound = () => {
-      if (rtc.current === peer) setNegotiating(true)
-    }
+    let matched = false
     const active = () => rtc.current === peer
     const fail = (message: string) => {
       if (active()) {
@@ -227,6 +225,16 @@ export function TransferDesk({ embedded }: { embedded?: 'send' | 'receive' }) {
       () => fail('Connection timed out. Check your network and try again.'),
       15000,
     )
+    peer.onPeerFound = () => {
+      if (!active() || matched) return
+      matched = true
+      setNegotiating(true)
+      clearTimeout(deadline)
+      deadline = setTimeout(
+        () => fail('Devices found, but the connection failed. Try another permitted network.'),
+        15000,
+      )
+    }
     const countdown = setInterval(() => {
       const left = Math.ceil((expires - Date.now()) / 1000)
       setSeconds(Math.max(0, left))
@@ -308,9 +316,11 @@ export function TransferDesk({ embedded }: { embedded?: 'send' | 'receive' }) {
       if (!active()) return
       await peer.connectSignalingServer(code, sending, 'transfer')
       if (!active()) return
-      clearTimeout(deadline)
-      if (!sending)
-        deadline = setTimeout(() => fail('Could not connect. Ask for a fresh code.'), 15000)
+      if (!matched) {
+        clearTimeout(deadline)
+        if (!sending)
+          deadline = setTimeout(() => fail('Could not connect. Ask for a fresh code.'), 15000)
+      }
       setPhase((prev) => (prev === 'opening' ? 'waiting' : prev))
     } catch {
       fail('Could not open the transfer room. Check your connection and try again.')
@@ -536,7 +546,7 @@ export function TransferDesk({ embedded }: { embedded?: 'send' | 'receive' }) {
               </>
             )}
             {phase === 'waiting' &&
-              (sending ? (
+              (sending && !negotiating ? (
                 <>
                   <h1 role="status">Scan or share this code</h1>
 
