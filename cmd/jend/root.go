@@ -41,7 +41,7 @@ Run send or receive without arguments for the interactive menus.`,
 	// PersistentPreRun runs before every command and its subcommands.
 	// It resolves the theme: --theme flag > config file > auto-detect.
 	PersistentPreRun: func(cmd *cobra.Command, args []string) {
-		if directBind != "" || recHost != "" {
+		if loopbackOnly || directBind != "" || recHost != "" {
 			return
 		}
 		// Launch update checker in the background (debounced to 24h).
@@ -67,7 +67,7 @@ Run send or receive without arguments for the interactive menus.`,
 	// PersistentPostRun runs after every command completes.
 	// It prints an update notice if one is cached from a previous background check.
 	PersistentPostRun: func(cmd *cobra.Command, args []string) {
-		if directBind != "" || recHost != "" {
+		if loopbackOnly || directBind != "" || recHost != "" {
 			return
 		}
 		if notice := update.GetUpdateNotice(version); notice != "" {
@@ -89,7 +89,7 @@ Run send or receive without arguments for the interactive menus.`,
 		usage := lipgloss.NewStyle().
 			Foreground(ui.ColorText).
 			Align(lipgloss.Left).
-			Render("> jend send <file>     Send a file\n> jend receive <code>  Receive a file\n> jend --help          Show all commands")
+			Render("jend send              Choose a file or type a note\njend receive           Enter a transfer code\njend receive --qr      Get files from a phone\njend send --qr FILE    Let a phone download a file\njend --help            See all commands")
 
 		output := lipgloss.JoinVertical(lipgloss.Center,
 			banner,

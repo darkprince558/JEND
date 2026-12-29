@@ -62,6 +62,9 @@ func validateDownloadLimit(mode string, limit int) error {
 }
 
 func validateSend(cmd *cobra.Command, args []string) error {
+	if loopbackOnly && (!headless || useQR || useWeb || useS3 || directBind != "" || relayURL != "") {
+		return fmt.Errorf("--loopback requires a native headless send without a relay or direct bind")
+	}
 	if err := checkPair(cmd, args); err != nil {
 		return err
 	}

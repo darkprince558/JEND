@@ -41,7 +41,7 @@ jobs:
       run: |
         mkdir -p e2e_output
         echo "Hello from JEND E2E Loopback on $RUNNER_OS!" > test_payload.txt
-        ./jend send test_payload.txt --headless --no-history --no-clipboard > sender.log 2>&1 &
+        ./jend send test_payload.txt --loopback --headless --no-history --no-clipboard > sender.log 2>&1 &
         sender=$!
         trap 'kill "$sender" 2>/dev/null || true' EXIT
 
@@ -54,4 +54,6 @@ jobs:
         fi
         echo "::add-mask::$code"
         ./jend receive "$code" --host 127.0.0.1 --dir ./e2e_output --headless --no-history --no-clipboard
+        wait "$sender"
+        trap - EXIT
         cmp test_payload.txt e2e_output/test_payload.txt

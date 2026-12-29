@@ -28,6 +28,7 @@ import (
 )
 
 var (
+	loopbackOnly bool
 	// Flags for Send
 	forceTar        bool
 	forceZip        bool
@@ -203,6 +204,7 @@ Use -- before a filename starting with a dash. Keep the code or URL private.`,
 
 func init() {
 	rootCmd.AddCommand(sendCmd)
+	sendCmd.Flags().BoolVar(&loopbackOnly, "loopback", false, "Listen on 127.0.0.1 only, without advertising or cloud services")
 
 	sendCmd.Flags().StringVar(&directBind, "direct-bind", "", "Bind only to this Tailscale IP or test loopback. Requires --headless and a peer IP. No discovery or cloud.")
 	sendCmd.Flags().StringVar(&sendPeer, "peer", "", "Only accept this peer IP with --direct-bind")
@@ -238,6 +240,9 @@ func startSender(filePath string, textContent string, isText bool, headless bool
 	}
 
 	// Copy to Clipboard
+	if loopbackOnly {
+		noClipboard = true
+	}
 	if !noClipboard {
 		_ = clipboard.WriteAll(code) // Ignore error, just try best effort
 	}
@@ -245,6 +250,9 @@ func startSender(filePath string, textContent string, isText bool, headless bool
 	ctx, cancel := signal.NotifyContext(context.Background(), osutils.ShutdownSignals...)
 	defer cancel()
 
+	if loopbackOnly {
+		ctx = core.Loopback(ctx)
+	}
 	if headless {
 		fmt.Printf("Code: %s\n", code)
 		return core.RunSender(ctx, nil, ui.RoleSender, filePath, textContent, isText, code, port, timeout, forceTar, forceZip, noHistory, turnCfg, useS3, pair)

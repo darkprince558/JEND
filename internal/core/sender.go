@@ -33,6 +33,13 @@ import (
 	"github.com/gofrs/flock"
 )
 
+type loopbackKey struct{}
+
+// Loopback restricts a native sender to this computer and disables advertising.
+func Loopback(ctx context.Context) context.Context {
+	return context.WithValue(ctx, loopbackKey{}, true)
+}
+
 // RunSender starts the sender process. It handles:
 // 1. Signaling (MQTT)
 // 2. Accepting Connections (P2P/Direct)
@@ -285,7 +292,11 @@ func RunSender(ctx context.Context, p *tea.Program, role ui.Role, filePath, text
 
 	// 1. Direct Listener
 	var directListener transport.QUICListener
-	if pair != nil {
+	localOnly, _ := ctx.Value(loopbackKey{}).(bool)
+	if localOnly {
+		local, _ := transport.NewDirectPair("127.0.0.1", "127.0.0.1")
+		directListener, err = local.Listen(port)
+	} else if pair != nil {
 		directListener, err = pair.Listen(port)
 	} else {
 		directListener, err = tr.Listen(port)
@@ -298,7 +309,7 @@ func RunSender(ctx context.Context, p *tea.Program, role ui.Role, filePath, text
 	multiListener.Add(directListener)
 
 	var webDone chan struct{}
-	if pair == nil {
+	if pair == nil && !localOnly {
 		// Start Advertising
 		portInt := 9000
 		_, _ = fmt.Sscanf(port, "%d", &portInt)
