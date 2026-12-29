@@ -92,6 +92,8 @@ ws.on('connection', (socket) => {
             if (group.mode && group.mode !== msg.mode) return socket.close(4005)
             group.mode = msg.mode
           }
+          if (msg.intent === 'create' && msg.mode === 'transfer' && msg.directOnly === true)
+            group.directOnly = true
           if (group.size >= 2) return socket.close(1008)
           room = msg.room
           peers = group
@@ -100,7 +102,9 @@ ws.on('connection', (socket) => {
           clearTimeout(timeout)
           expiry = setTimeout(() => socket.close(1000), 270000)
           if (msg.ready === true && msg.intent === 'create') socket.send('{"type":"room-ready"}')
-          if (peers.size === 2) for (const peer of peers) peer.send('{"type":"peer-joined"}')
+          if (peers.size === 2)
+            for (const peer of peers)
+              peer.send(JSON.stringify({ type: 'peer-joined', directOnly: group.directOnly }))
           return
         }
         if (

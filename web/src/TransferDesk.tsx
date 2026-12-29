@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import {
   ArrowDownLeft,
+  Download,
   ArrowRight,
   ArrowUpRight,
   Check,
@@ -14,6 +15,15 @@ import {
   ScanLine,
 } from 'lucide-react'
 import { Capture, ReceivedItem, ReadPhoto } from './capture/Media'
+import {
+  directHelp,
+  diskHelp,
+  fileSize as bytes,
+  memoryLimit,
+  receiveOnDisk,
+  savePicker,
+  sendToDisk,
+} from './lib/diskTransfer'
 import { Photo, isPhoto } from './capture/Photo'
 import { PhoneInbox } from './capture/PhoneLink'
 import { FileQueue } from './FileQueue'
@@ -30,13 +40,7 @@ import {
   type BundleOptions,
 } from './lib/bundle'
 
-type Phase = 'idle' | 'opening' | 'waiting' | 'moving' | 'received' | 'sent' | 'error'
-const bytes = (n: number) =>
-  n < 1024
-    ? n + ' B'
-    : n < 1048576
-      ? (n / 1024).toFixed(1) + ' KiB'
-      : (n / 1048576).toFixed(1) + ' MiB'
+type Phase = 'idle' | 'opening' | 'waiting' | 'moving' | 'choosing' | 'received' | 'sent' | 'error'
 const parse = (s: string) => roomInput(s, '/receive', location.origin)
 
 export function TransferDesk({ embedded }: { embedded?: 'send' | 'receive' }) {
@@ -55,6 +59,7 @@ export function TransferDesk({ embedded }: { embedded?: 'send' | 'receive' }) {
   const [paired, setPaired] = useState(false)
   const [pairID, setPairID] = useState(0)
   const [options, setOptions] = useState<BundleOptions>({})
+  const [disk, setDisk] = useState<{ size: number; written?: number; choose?: () => void }>()
   const [saved, setSaved] = useState(false)
   const [packed, setPacked] = useState(0)
   const [progress, setProgress] = useState(0)
@@ -66,7 +71,8 @@ export function TransferDesk({ embedded }: { embedded?: 'send' | 'receive' }) {
   const rtc = useRef<JendWebRTC | null>(null)
   const stop = useRef<() => void>(() => {})
   const idle = phase === 'idle' || phase === 'error'
-  const busy = phase === 'opening' || phase === 'waiting' || phase === 'moving'
+  const busy =
+    phase === 'opening' || phase === 'waiting' || phase === 'moving' || phase === 'choosing'
   const zipped = files.length > 1 || !!files[0]?.webkitRelativePath
   const photo = files.length === 1 && !zipped && isPhoto(files[0])
   const textBytes = new TextEncoder().encode(text).length
@@ -87,6 +93,7 @@ export function TransferDesk({ embedded }: { embedded?: 'send' | 'receive' }) {
     setError('')
     setResult(undefined)
     setSaved(false)
+    setDisk(undefined)
     setProgress(0)
     setDrag(false)
   }
@@ -94,7 +101,7 @@ export function TransferDesk({ embedded }: { embedded?: 'send' | 'receive' }) {
     if (!list?.length) return
     const next = [...files, ...list]
     try {
-      validateSelection(next)
+      validateSelection(next, true)
       if (!files.length) setOptions({})
       setFiles(next)
       setTextMode(false)
@@ -189,7 +196,7 @@ export function TransferDesk({ embedded }: { embedded?: 'send' | 'receive' }) {
       const controller = new AbortController()
       stop.current = () => controller.abort()
       try {
-        file = await bundle(files, options, controller.signal)
+        file = await bundle(files, options, controller.signal, true)
         if (!controller.signal.aborted) setPacked(file.size)
       } catch (e) {
         if (!controller.signal.aborted) {
@@ -210,6 +217,10 @@ export function TransferDesk({ embedded }: { embedded?: 'send' | 'receive' }) {
       setError('This browser cannot start WebRTC. Try a recent browser.')
       return
     }
+    const large = file && file.size > memoryLimit ? file : undefined
+    if (large) peer.directOnly = true
+    let stopDisk: (() => void) | undefined
+    let stopWatching: (() => void) | undefined
     rtc.current = peer
     let matched = false
     const active = () => rtc.current === peer
@@ -231,7 +242,12 @@ export function TransferDesk({ embedded }: { embedded?: 'send' | 'receive' }) {
       setNegotiating(true)
       clearTimeout(deadline)
       deadline = setTimeout(
-        () => fail('Devices found, but the connection failed. Try another permitted network.'),
+        () =>
+          fail(
+            peer.directOnly
+              ? directHelp
+              : 'Devices found, but the connection failed. Try another permitted network.',
+          ),
         15000,
       )
     }
@@ -242,6 +258,8 @@ export function TransferDesk({ embedded }: { embedded?: 'send' | 'receive' }) {
     }, 1000)
     stop.current = () => {
       rtc.current = null
+      stopWatching?.()
+      stopDisk?.()
       clearInterval(countdown)
       clearTimeout(deadline)
       peer.onPeerFound = undefined
@@ -251,6 +269,21 @@ export function TransferDesk({ embedded }: { embedded?: 'send' | 'receive' }) {
         peer.onError =
           undefined
       peer.disconnect()
+    }
+    let lastPaint = 0
+    function activity(written: number, total: number) {
+      if (!active()) return
+      const now = performance.now()
+      if (written && written < total && now - lastPaint < 250) return
+      lastPaint = now
+      clearTimeout(deadline)
+      deadline = setTimeout(
+        () => fail('Transfer stalled. Check both devices and try again.'),
+        120000,
+      )
+      setDisk({ size: total, written })
+      setProgress(Math.min(99, Math.floor((100 * written) / total)))
+      setPhase('moving')
     }
     const opened = () => {
       clearInterval(countdown)
@@ -284,6 +317,20 @@ export function TransferDesk({ embedded }: { embedded?: 'send' | 'receive' }) {
           if (textMode) {
             peer.sendData(JSON.stringify({ type: 'text', payload: text }))
             setProgress(99)
+          } else if (large) {
+            stopWatching = peer.watchDirectRoute(() => fail(directHelp))
+            setDisk({ size: large.size })
+            stopDisk = sendToDisk(
+              peer,
+              large,
+              activity,
+              () => {
+                if (!active()) return
+                stop.current()
+                setPhase('sent')
+              },
+              fail,
+            )
           } else if (file)
             await peer.sendFile(file, (n) => {
               if (active()) setProgress(n)
@@ -309,6 +356,42 @@ export function TransferDesk({ embedded }: { embedded?: 'send' | 'receive' }) {
         },
         fail,
         (n) => peer.sendData(JSON.stringify({ type: 'received', size: n })),
+        undefined,
+        (offer) => {
+          peer.onError = fail
+          peer.onDataChannelClose = () =>
+            fail('Connection lost. Start a new transfer or use the JEND CLI.')
+          const pick = savePicker()
+          if (!pick) {
+            peer.sendData(JSON.stringify({ type: 'disk-declined' }))
+            return fail(diskHelp)
+          }
+          stopWatching = peer.watchDirectRoute(() => fail(directHelp))
+          const sink = receiveOnDisk(
+            peer,
+            offer,
+            activity,
+            (target) => {
+              if (!active()) return
+              stop.current()
+              setName(target)
+              setSaved(true)
+              setPhase('received')
+            },
+            fail,
+          )
+          stopDisk = sink.stop
+          void peer
+            .isDirect()
+            .then((direct) => {
+              if (!active()) return
+              if (!direct) return fail(directHelp)
+              setName(offer.name)
+              setDisk({ size: offer.size, choose: () => void sink.choose(pick) })
+              setPhase('choosing')
+            })
+            .catch(() => fail(directHelp))
+        },
       )
     }
     try {
@@ -487,7 +570,14 @@ export function TransferDesk({ embedded }: { embedded?: 'send' | 'receive' }) {
                     )}
                   </>
                 )}
-                {fileActions}
+                {files.length === 1 && files[0].size > memoryLimit ? (
+                  <small>
+                    Receive in desktop Chrome or Edge over a direct connection. For resume, use the
+                    JEND CLI.
+                  </small>
+                ) : (
+                  fileActions
+                )}
               </>
             )}
             {(textMode || files.length > 0) && (
@@ -571,15 +661,49 @@ export function TransferDesk({ embedded }: { embedded?: 'send' | 'receive' }) {
                   </p>
                 </>
               ))}
-            {phase === 'moving' && (
+            {phase === 'choosing' && disk && (
+              <>
+                <h1>Save large file</h1>
+                <p>
+                  {name} · {bytes(disk.size)}
+                </p>
+                <button className="primary" onClick={disk.choose}>
+                  <Download /> Choose where to save
+                </button>
+                <small>
+                  Keep both tabs open. Interrupted transfers restart from the beginning.
+                </small>
+              </>
+            )}
+            {phase === 'moving' && disk && disk.written === undefined && (
+              <>
+                <LoaderCircle className="spin" />
+                <h1 role="status">Waiting for a save location…</h1>
+                <p>
+                  {name} · {bytes(disk.size)}
+                </p>
+              </>
+            )}
+            {phase === 'moving' && (!disk || disk.written !== undefined) && (
               <>
                 <h1 role="status">
-                  {progress >= 99 && sending
+                  {progress >= 99 && sending && !disk
                     ? 'Confirming receipt…'
                     : (sending ? 'Sending' : 'Receiving') + ' · ' + progress + '%'}
                 </h1>
                 <progress aria-label="Transfer progress" value={progress} max={100} />
-                <p>{name} · Keep both tabs open.</p>
+                <p>
+                  {name}
+                  {disk && ' · ' + bytes(disk.written ?? 0) + ' of ' + bytes(disk.size)} · Keep both
+                  tabs open.
+                </p>
+              </>
+            )}
+            {phase === 'received' && !result && saved && (
+              <>
+                <Check className="success" />
+                <h1 role="status">File saved</h1>
+                <p>{name}</p>
               </>
             )}
             {phase === 'received' && result && (
@@ -593,7 +717,9 @@ export function TransferDesk({ embedded }: { embedded?: 'send' | 'receive' }) {
             {phase === 'sent' && (
               <>
                 <Check className="success" />
-                <h1 role="status">Received in the other browser</h1>
+                <h1 role="status">
+                  {disk ? 'Saved on the other device' : 'Received in the other browser'}
+                </h1>
                 <p>{name}</p>
               </>
             )}

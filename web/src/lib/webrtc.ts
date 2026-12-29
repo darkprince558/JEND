@@ -15,6 +15,7 @@ export class JendWebRTC {
   private pendingCandidates: RTCIceCandidateInit[] = []
   private roomCode: string = ''
   public isInitiator: boolean = false
+  public directOnly = false
 
   // Callbacks
   public onConnectionStateChange?: (state: RTCIceConnectionState) => void
@@ -112,7 +113,9 @@ export class JendWebRTC {
       (!env?.VITE_SIGNAL_URL && !local && !preview && window.location.protocol === 'https:'
         ? '/api/turn'
         : '')
-    if (endpoint) {
+    if (this.directOnly && env?.VITE_RELAY_ONLY === 'true')
+      throw Error('Large files require a direct connection.')
+    if (endpoint && !this.directOnly) {
       const config = await iceConfiguration(endpoint, env?.VITE_RELAY_ONLY === 'true')
       if (!this.closed) applyIceConfiguration(this.peerConnection, config)
     } else if (env?.VITE_RELAY_ONLY === 'true') throw Error('Relay unavailable.')
@@ -143,6 +146,7 @@ export class JendWebRTC {
                 type: 'join',
                 ...(mode ? { mode, intent: isSender ? 'create' : 'join' } : {}),
                 ...(waitForRoom ? { ready: true } : {}),
+                ...(this.directOnly && isSender && mode === 'transfer' ? { directOnly: true } : {}),
                 payload: null,
               }),
             )
@@ -159,6 +163,21 @@ export class JendWebRTC {
                 for (const line of String(event.data).split('\n')) {
                   if (!line.trim()) continue
                   const message = JSON.parse(line)
+                  if (
+                    message.type === 'peer-joined' &&
+                    message.directOnly === true &&
+                    !isSender &&
+                    mode === 'transfer'
+                  ) {
+                    if (env?.VITE_RELAY_ONLY === 'true') {
+                      this.onError?.('Large files require a direct connection.')
+                      return
+                    }
+                    this.directOnly = true
+                    this.peerConnection.setConfiguration({
+                      iceServers: [{ urls: 'stun:stun.l.google.com:19302' }],
+                    })
+                  }
                   if (message.type === 'room-ready') {
                     resolve()
                     continue
@@ -171,6 +190,7 @@ export class JendWebRTC {
           }
 
           this.signalingSocket.onerror = (e) => {
+            if (this.closed || this.dataChannel?.readyState === 'open') return
             this.onError?.('Cannot connect. Check your network and try again.')
             reject(e)
           }
@@ -222,6 +242,14 @@ export class JendWebRTC {
 
   private async handleSignalingMessage(msg: SignalingMessage) {
     try {
+      if (this.directOnly && msg.payload && typeof msg.payload === 'object') {
+        const { candidate, sdp } = msg.payload as { candidate?: string; sdp?: string }
+        if (msg.type === 'candidate' && /\btyp\s+relay\b/i.test(candidate || '')) return
+        if (/^a=candidate:.*\btyp\s+relay\b/im.test(sdp || '')) {
+          this.onError?.('Large files require a direct connection.')
+          return
+        }
+      }
       if (msg.type === 'peer-joined' || msg.type === 'offer') this.onPeerFound?.()
       if (msg.type === 'peer-joined' && this.isInitiator) {
         this.onSignalDebug?.('Receiver joined! Creating SDP Offer...')
@@ -266,6 +294,29 @@ export class JendWebRTC {
     }
   }
 
+  // Require a positive route identification before streaming large files.
+  public async isDirect(): Promise<boolean> {
+    try {
+      const report = await this.peerConnection.getStats()
+      const stats = Array.from(report.values())
+      const selected = stats.find((row) => row.type === 'transport' && row.selectedCandidatePairId)
+      const pair = selected
+        ? report.get(selected.selectedCandidatePairId)
+        : stats.find(
+            (row) =>
+              row.type === 'candidate-pair' &&
+              row.state === 'succeeded' &&
+              (row.selected || row.nominated),
+          )
+      if (!pair) return false
+      return [pair.localCandidateId, pair.remoteCandidateId].every((id) =>
+        ['host', 'srflx', 'prflx'].includes(report.get(id)?.candidateType),
+      )
+    } catch {
+      return false
+    }
+  }
+
   // Send textual or binary data across the P2P pipe
   public sendData(data: string | ArrayBuffer) {
     if (this.dataChannel && this.dataChannel.readyState === 'open') {
@@ -279,7 +330,11 @@ export class JendWebRTC {
     }
   }
 
-  async sendFile(file: File, progress: (n: number) => void) {
+  async sendFile(
+    file: File,
+    progress: (n: number) => void,
+    disk?: { permit(end: number): Promise<void>; queued(end: number): void },
+  ) {
     if (!this.dataChannel) throw Error('Peer disconnected.')
     const channel = this.dataChannel
     const frameSize = 16384
@@ -321,15 +376,18 @@ export class JendWebRTC {
       })
 
     const totalChunks = Math.ceil(file.size / frameSize)
-    channel.send(
-      JSON.stringify({ type: 'file-meta', name: file.name, size: file.size, totalChunks }),
-    )
+    if (!disk)
+      channel.send(
+        JSON.stringify({ type: 'file-meta', name: file.name, size: file.size, totalChunks }),
+      )
     let last = 0
     // One bounded read supplies up to 32 wire frames without copying each slice.
     for (let pos = 0; pos < file.size; pos += blockSize) {
       if (closed()) throw Error('Peer disconnected.')
       if (channel.bufferedAmount >= highWater) await waitForBuffer()
       const end = Math.min(pos + blockSize, file.size)
+      if (disk) await disk.permit(end)
+      if (closed()) throw Error('Peer disconnected.')
       const block = await file.slice(pos, end).arrayBuffer()
       if (block.byteLength !== end - pos) throw Error('File changed while reading.')
       for (let offset = 0; offset < block.byteLength; offset += frameSize) {
@@ -340,6 +398,24 @@ export class JendWebRTC {
         const n = Math.floor((99 * (pos + offset + length)) / file.size)
         if (n !== last) progress((last = n))
       }
+      disk?.queued(end)
+    }
+  }
+
+  // Large sends exclude TURN candidates during negotiation. Guard against
+  // subsequent ICE route changes before continuing disk transfers.
+  public watchDirectRoute(lost: () => void) {
+    const transport = this.peerConnection.sctp?.transport.iceTransport
+    let active = true
+    const check = () => {
+      void this.isDirect().then((direct) => {
+        if (active && !direct) lost()
+      })
+    }
+    transport?.addEventListener('selectedcandidatepairchange', check)
+    return () => {
+      active = false
+      transport?.removeEventListener('selectedcandidatepairchange', check)
     }
   }
 

@@ -10,6 +10,7 @@ import {
   X,
 } from 'lucide-react'
 import { archiveName, pathOf, renameSelection, type BundleOptions } from './lib/bundle'
+import { fileSize as size } from './lib/diskTransfer'
 import './queue.css'
 
 type Props = {
@@ -53,13 +54,6 @@ function fileTree(files: File[]) {
   visit('')
   return result
 }
-
-const size = (n: number) =>
-  n < 1024
-    ? n + ' B'
-    : n < 1048576
-      ? (n / 1024).toFixed(1) + ' KiB'
-      : (n / 1048576).toFixed(1) + ' MiB'
 
 export function FileQueue({ files, onChange, options, onOptions }: Props) {
   const zipped = files.length > 1 || !!files[0]?.webkitRelativePath

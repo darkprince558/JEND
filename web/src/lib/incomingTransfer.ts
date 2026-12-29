@@ -1,3 +1,4 @@
+import { memoryLimit, validOffer, type DiskOffer } from './diskTransfer.ts'
 import type { JendWebRTC } from './webrtc'
 
 export type Incoming = { name: string; blob: Blob; text?: string }
@@ -11,6 +12,7 @@ export function receiveOne(
   failed: (message: string) => void,
   acknowledge?: (bytes: number) => void,
   session?: { remainingBytes: number; remainingItems: number },
+  diskOffer?: (offer: DiskOffer) => void,
 ) {
   let meta: { name: string; size: number; totalChunks: number } | undefined
   let chunks: ArrayBuffer[] = []
@@ -48,6 +50,12 @@ export function receiveOne(
     try {
       if (typeof data === 'string') {
         const m = JSON.parse(data)
+        if (!session && !meta && diskOffer && m.type === 'disk-offer') {
+          if (!validOffer(m)) return fail('Invalid file details.')
+          diskOffer({ name: m.name, size: m.size })
+          ended = true
+          return
+        }
         // Older native web senders precede text with an unused file header.
         if (m.type === 'text' && typeof m.payload === 'string' && !received) {
           if (session && (meta || m.payload.length > 48000 || new Blob([m.payload]).size > 48000))
@@ -65,7 +73,7 @@ export function receiveOne(
           !m.name ||
           /[\\/]/.test(m.name) ||
           Array.from(String(m.name)).some((c) => c.charCodeAt(0) < 32) ||
-          m.size > 512 * 1024 * 1024 ||
+          m.size > memoryLimit ||
           !Number.isSafeInteger(m.size) ||
           m.size < 0 ||
           m.totalChunks !== Math.ceil(m.size / 16384)

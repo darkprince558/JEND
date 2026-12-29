@@ -1,3 +1,5 @@
+import { memoryLimit, validOffer } from './diskTransfer.ts'
+
 export type BundleOptions = {
   name?: string
   level?: 0 | 1 | 6 | 9
@@ -23,10 +25,14 @@ function checkName(name: string) {
 
 // Check both file names and folder prefixes to prevent ambiguous extraction
 // on case-insensitive filesystems. Never silently replace an existing entry.
-export function validateSelection(files: File[]) {
+export function validateSelection(files: File[], allowDisk = false) {
   if (!files.length) throw Error('Choose at least one file.')
   if (files.length === 1 && !files[0].webkitRelativePath) {
-    if (files[0].size > 512 * 1024 * 1024)
+    if (!Number.isSafeInteger(files[0].size) || files[0].size < 0)
+      throw Error('Unsupported file size. Try the JEND CLI.')
+    if (allowDisk && files[0].size > memoryLimit && !validOffer(files[0]))
+      throw Error('Choose a valid file name or use the JEND CLI.')
+    if (!allowDisk && files[0].size > memoryLimit)
       throw Error('Choose a file under 512 MiB or use the terminal.')
     return false
   }
@@ -83,7 +89,7 @@ export function renameSelection(files: File[], path: string, name: string) {
     const previous = pathOf(file)
     return matches(previous) ? relativeFile(file, next + previous.slice(path.length)) : file
   })
-  validateSelection(edited)
+  validateSelection(edited, true)
   return edited
 }
 
@@ -102,8 +108,13 @@ export function archiveName(files: File[], options: BundleOptions) {
   return name + '.zip'
 }
 
-export async function bundle(files: File[], options: BundleOptions = {}, signal?: AbortSignal): Promise<File> {
-  if (!validateSelection(files)) return files[0]
+export async function bundle(
+  files: File[],
+  options: BundleOptions = {},
+  signal?: AbortSignal,
+  allowDisk = false,
+): Promise<File> {
+  if (!validateSelection(files, allowDisk)) return files[0]
   const name = archiveName(files, options)
   const { Zip, ZipDeflate, ZipPassThrough } = await import('fflate')
   // Chunk input to let the browser paint and keep memory bounded even for
@@ -123,7 +134,7 @@ export async function bundle(files: File[], options: BundleOptions = {}, signal?
         : new ZipDeflate(path, { level: options.level ?? 6 })
     zip.add(entry)
     for (let start = 0; start < file.size || start === 0; start += chunk) {
-      if(signal?.aborted)throw new DOMException('Cancelled','AbortError')
+      if (signal?.aborted) throw new DOMException('Cancelled', 'AbortError')
       const end = Math.min(start + chunk, file.size)
       const data = new Uint8Array(await file.slice(start, end).arrayBuffer())
       if (data.length !== end - start) throw Error('File changed. Select it again.')

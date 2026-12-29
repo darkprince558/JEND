@@ -32,14 +32,27 @@ test(
       const mode = i % 2 ? 'chat' : 'transfer'
       const [a, b, c] = await Promise.all([open(0), open(1), open(2)])
       function join(socket, intent, kind = mode) {
-        socket.send(JSON.stringify({ type: 'join', room, mode: kind, intent, ready: true }))
+        socket.send(
+          JSON.stringify({
+            type: 'join',
+            room,
+            mode: kind,
+            intent,
+            ready: true,
+            directOnly: i % 3 === 0,
+          }),
+        )
       }
       const ready = once(a, 'message')
       join(a, 'create')
       assert.equal(JSON.parse((await ready)[0]).type, 'room-ready')
       const paired = Promise.all([once(a, 'message'), once(b, 'message')])
       join(b, 'join')
-      for (const [json] of await paired) assert.equal(JSON.parse(json).type, 'peer-joined')
+      for (const [json] of await paired) {
+        const notice = JSON.parse(json)
+        assert.equal(notice.type, 'peer-joined')
+        assert.equal(!!notice.directOnly, mode === 'transfer' && i % 3 === 0)
+      }
       const closed = once(c, 'close')
       join(c, 'join')
       assert.equal((await closed)[0], 1008)
