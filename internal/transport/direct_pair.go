@@ -37,7 +37,9 @@ func NewDirectPair(local, peer string) (*DirectPair, error) {
 	tail := func(ip netip.Addr) bool {
 		return netip.MustParsePrefix("100.64.0.0/10").Contains(ip) || netip.MustParsePrefix("fd7a:115c:a1e0::/48").Contains(ip)
 	}
-	if l.BitLen() != r.BitLen() || !((tail(l) && tail(r) && l != r) || (l.IsLoopback() && r.IsLoopback())) {
+	tailPair := tail(l) && tail(r) && l != r
+	loopPair := l.IsLoopback() && r.IsLoopback()
+	if l.BitLen() != r.BitLen() || (!tailPair && !loopPair) {
 		return nil, errors.New("use distinct Tailscale IPs in the same address family or two loopback addresses for local tests")
 	}
 	return &DirectPair{l, r}, nil
