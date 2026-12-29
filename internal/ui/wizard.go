@@ -646,7 +646,7 @@ func (m SendWizardModel) viewStepOptions() string {
 	s.WriteString("\n")
 
 	s.WriteString(m.renderRadio("Direct (P2P)", "Fastest · real-time · both online", m.optCursor == 0, m.modeChoice == 0))
-	s.WriteString(m.renderRadio("Cloud (S3)  ", "Async · pick up later · ≤200MB", m.optCursor == 1, m.modeChoice == 1))
+	s.WriteString(m.renderRadio("Cloud (S3)  ", "10-minute code · up to 200 MiB", m.optCursor == 1, m.modeChoice == 1))
 	s.WriteString(m.renderRadio("QR / Browser", "Share via browser · no JEND needed", m.optCursor == 2, m.modeChoice == 2))
 
 	if m.modeChoice == 2 {
@@ -794,7 +794,7 @@ func (m SendWizardModel) getConfirmItems() []confirmItem {
 	modeDesc := "Fastest · real-time · both online"
 	if m.result.UseS3 {
 		modeVal = "Cloud (S3)"
-		modeDesc = "Async · pick up later · ≤200MB"
+		modeDesc = "10-minute code · up to 200 MiB"
 	}
 	items = append(items, confirmItem{label: "Mode", value: modeVal, desc: modeDesc})
 

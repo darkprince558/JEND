@@ -62,3 +62,33 @@ test('browser transfer over the actual signaler', {skip:!base, timeout:115000}, 
  await b.getByRole('alert').waitFor()
  assert.deepEqual(errors,[])
 })
+
+test('two-way chat, file save and disconnect', {skip:!base, timeout:70000},async t=>{
+ const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH || undefined})
+ t.after(()=>browser.close())
+ const a=await browser.newPage()
+ const b=await browser.newPage({viewport:{width:390,height:844},hasTouch:true})
+ for(const p of [a,b]){
+  p.setDefaultTimeout(12000)
+  await p.goto(base+'/connect')
+  await p.getByText(/START SESSION/).waitFor()
+ }
+ await a.getByText(/START SESSION/).click()
+ const code=(await a.getByText(/SESSION:/).innerText()).split(': ')[1]
+ for(const [i,c] of [...code].entries())await b.locator('input[type=text]').nth(i).fill(c)
+ await b.getByRole('button',{name:/JOIN/}).click()
+ for(const p of [a,b])await p.getByText('[CONNECTED]',{exact:true}).waitFor()
+ for(const [from,to,note] of [[a,b,'Hi from desktop'],[b,a,'Hi from phone']]){
+  await from.getByPlaceholder('MESSAGE...').fill(note)
+  await from.getByPlaceholder('MESSAGE...').press('Enter')
+  await to.getByText(note,{exact:false}).waitFor()
+ }
+ for(const size of [0,64003]){
+  const name='test-'+size+'.bin',buffer=Buffer.alloc(size,93)
+  await b.locator('input[type=file]').setInputFiles({name,buffer,mimeType:'application/octet-stream'})
+  const [download]=await Promise.all([a.waitForEvent('download'),a.locator('a[download="'+name+'"]').click()])
+  assert.deepEqual(await readFile(await download.path()),buffer)
+ }
+ await b.getByRole('button',{name:/END \]/}).first().click()
+ await a.getByText('Peer disconnected.',{exact:false}).waitFor()
+})

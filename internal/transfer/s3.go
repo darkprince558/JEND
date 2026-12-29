@@ -38,7 +38,10 @@ type store interface {
 	put(context.Context, string, []byte) error
 	get(context.Context, string, int64) ([]byte, error)
 }
-type objects struct{ client *s3.Client }
+type objects struct {
+	client *s3.Client
+	bucket string
+}
 
 func Client(ctx context.Context) (*objects, error) {
 	c, err := config.LoadDefaultConfig(ctx, config.WithRegion(cfg.DefaultRegion))
@@ -46,17 +49,21 @@ func Client(ctx context.Context) (*objects, error) {
 		return nil, err
 	}
 	c.Credentials = aws.NewCredentialsCache(auth.NewCognitoProvider(c, cfg.IdentityPoolID()))
-	return &objects{s3.NewFromConfig(c)}, nil
+	bucket := os.Getenv("JEND_S3_BUCKET")
+	if bucket == "" {
+		bucket = cfg.DefaultS3Bucket
+	}
+	return &objects{s3.NewFromConfig(c), bucket}, nil
 }
 func (o *objects) put(ctx context.Context, key string, data []byte) error {
-	_, err := o.client.PutObject(ctx, &s3.PutObjectInput{Bucket: aws.String(cfg.DefaultS3Bucket), Key: &key, Body: bytes.NewReader(data), IfNoneMatch: aws.String("*")})
+	_, err := o.client.PutObject(ctx, &s3.PutObjectInput{Bucket: aws.String(o.bucket), Key: &key, Body: bytes.NewReader(data), IfNoneMatch: aws.String("*")})
 	return err
 }
 
 var missing = errors.New("object unavailable")
 
 func (o *objects) get(ctx context.Context, key string, max int64) ([]byte, error) {
-	out, err := o.client.GetObject(ctx, &s3.GetObjectInput{Bucket: aws.String(cfg.DefaultS3Bucket), Key: &key})
+	out, err := o.client.GetObject(ctx, &s3.GetObjectInput{Bucket: aws.String(o.bucket), Key: &key})
 	if err != nil {
 		var api smithy.APIError
 		// Buckets without ListBucket permission can return AccessDenied for a missing key.

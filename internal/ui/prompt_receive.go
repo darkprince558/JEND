@@ -48,7 +48,7 @@ func (m ReceivePromptModel) Init() tea.Cmd {
 	return m.qrModel.Init()
 }
 
-// normalizeCode converts spaces to hyphens and lowercases the input
+// normalizeCode converts spaces to hyphens, preserving case-sensitive tokens
 // so users can type "apple brave cat" and it becomes "apple-brave-cat".
 func normalizeCode(raw string) string {
 	trimmed := strings.TrimSpace(raw)
@@ -88,6 +88,28 @@ func (m ReceivePromptModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	switch msg := msg.(type) {
 	case tea.KeyMsg:
+		if m.phase == phaseEnterCode && (msg.Type == tea.KeyRunes || msg.Type == tea.KeySpace) {
+			value := string(msg.Runes)
+			if msg.Type == tea.KeySpace {
+				value = " "
+			}
+			if msg.Paste {
+				value = strings.TrimSpace(value)
+			}
+			if len(m.code)+len(value) > 60 {
+				m.errCodeValid = "Code is too long. Paste only the transfer code."
+				return m, nil
+			}
+			for _, c := range value {
+				if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == ' ') {
+					m.errCodeValid = "Paste only the code, without a link or command."
+					return m, nil
+				}
+			}
+			m.code += value
+			m.errCodeValid = ""
+			return m, nil
+		}
 		switch msg.String() {
 		case "ctrl+c", "esc":
 			if m.phase == phaseEnterCode {
@@ -132,7 +154,7 @@ func (m ReceivePromptModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					}
 					return m, tea.Quit
 				}
-				m.errCodeValid = "Enter 3 words (e.g. apple brave cat) or a 6-char code (e.g. A1b2C3)"
+				m.errCodeValid = "Enter three words, a six-character code or a complete S3 code."
 				return m, nil
 			}
 
@@ -144,18 +166,6 @@ func (m ReceivePromptModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				}
 			}
 
-		default:
-			if m.phase == phaseEnterCode {
-				s := msg.String()
-				if len(s) == 1 && len(m.code) < 60 {
-					c := s[0]
-					// Accept letters, digits, hyphens, and spaces
-					if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == ' ' {
-						m.code += s
-						m.errCodeValid = ""
-					}
-				}
-			}
 		}
 	}
 
@@ -243,7 +253,7 @@ func (m ReceivePromptModel) View() string {
 		s += helpStyle.Render("  Examples: ") +
 			exampleStyle.Render("apple brave cat") +
 			helpStyle.Render("  or  ") +
-			exampleStyle.Render("A1b2C3") + "\n"
+			exampleStyle.Render("A1b2C3") + helpStyle.Render("  ·  Paste supported") + "\n"
 		s += helpStyle.Render("  enter confirm · esc back") + "\n"
 	}
 
