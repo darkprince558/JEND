@@ -152,7 +152,7 @@ test('touch upload preserves two files, handles refusal, then sends text indepen
     return route.fulfill({ json: { ok: true, files: files.map(f => f.name), total_uploads: 2 } });
   }, true);
   const choose = page.locator('input[type=file][multiple]');
-  const submit = page.getByRole('button', { name: /execute transfer/i });
+  const submit = page.getByRole('button', { name: /send files/i });
   await choose.setInputFiles(files);
   await page.getByText(files[0].name, { exact: true }).waitFor();
   assert.equal(attempts, 0);
