@@ -1,0 +1,28 @@
+.photo-preview {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  justify-items: center;
+}
+.photo-preview img {
+  max-width: 100%;
+  max-height: clamp(120px, 30svh, 320px);
+  object-fit: contain;
+  border-radius: 14px;
+  background: var(--tint);
+  box-shadow: 0 0 0 1px var(--line);
+  image-orientation: from-image;
+}
+.photo-preview img[draggable='true'] {
+  cursor: grab;
+}
+.photo-preview img[draggable='true']:active {
+  cursor: grabbing;
+}
+.photo-preview button {
+  width: 100%;
+}
+.jend .photo-preview button svg.spin {
+  width: 18px;
+  height: 18px;
+}

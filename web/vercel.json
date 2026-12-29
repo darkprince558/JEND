@@ -1,6 +1,8 @@
 {
   "functions": { "api/ws.js": { "maxDuration": 300 } },
   "rewrites": [
+    { "source": "/phone", "destination": "/index.html" },
+    { "source": "/install", "destination": "/index.html" },
     { "source": "/receive", "destination": "/index.html" },
     { "source": "/nearby", "destination": "/index.html" },
     { "source": "/connect", "destination": "/index.html" },

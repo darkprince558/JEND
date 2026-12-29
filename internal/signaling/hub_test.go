@@ -30,3 +30,35 @@ func TestPairedSignaling(t *testing.T) {
 		t.Fatal("room leak")
 	}
 }
+
+func TestBrowserInvites(t *testing.T) {
+	h := NewHub()
+	client := func(intent, mode string) *Client {
+		return &Client{room: "ABC123", send: make(chan []byte, 4), intent: intent, mode: mode}
+	}
+	host, guest := client("create", "transfer"), client("join", "transfer")
+	h.add(host)
+	for _, tc := range []struct {
+		c    *Client
+		want int
+	}{{client("create", "transfer"), 4009}, {client("join", "chat"), 4005}} {
+		h.add(tc.c)
+		if tc.c.rejection != tc.want {
+			t.Fatal("incorrect rejection", tc.c.rejection)
+		}
+	}
+	h.add(guest)
+	if len(h.rooms[host.room]) != 2 {
+		t.Fatal("valid invitation failed")
+	}
+	h.remove(host)
+	if len(h.rooms) != 0 {
+		t.Fatal("disconnected pair left open")
+	}
+	h.remove(guest)
+	stale := client("join", "transfer")
+	h.add(stale)
+	if stale.rejection != 4004 || len(h.rooms) > 0 {
+		t.Fatal("spent code became an open room")
+	}
+}

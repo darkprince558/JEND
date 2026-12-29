@@ -29,6 +29,22 @@ func (h *Hub) add(c *Client) {
 		close(c.send)
 		return
 	}
+	// Optional intent preserves legacy peers that can join in either order.
+	if c.intent == "join" && len(members) == 0 {
+		c.rejection = 4004
+	}
+	if c.intent == "create" && len(members) > 0 {
+		c.rejection = 4009
+	}
+	for other := range members {
+		if c.mode != "" && other.mode != "" && c.mode != other.mode {
+			c.rejection = 4005
+		}
+	}
+	if c.rejection != 0 {
+		close(c.send)
+		return
+	}
 	if members == nil {
 		members = make(map[*Client]bool)
 		h.rooms[c.room] = members
@@ -47,9 +63,13 @@ func (h *Hub) remove(c *Client) {
 	if members[c] {
 		delete(members, c)
 		close(c.send)
-		if len(members) == 0 {
-			delete(h.rooms, c.room)
+		// The remaining participant of a negotiated pair is never available
+		// for a replacement peer. Match the web signaler's single-use rooms.
+		for peer := range members {
+			delete(members, peer)
+			close(peer.send)
 		}
+		delete(h.rooms, c.room)
 	}
 }
 

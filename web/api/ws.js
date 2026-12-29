@@ -48,10 +48,20 @@ ws.on('connection', (socket) => {
         if (
           msg.type !== 'join' ||
           typeof msg.room !== 'string' ||
-          !/^([a-zA-Z0-9]{6}|[a-z]{1,24}-[a-z]{1,24}-[a-z]{1,24})$/.test(msg.room)
+          (msg.mode === 'phone'
+            ? !/^[0-9a-f]{32}$/.test(msg.room)
+            : !/^([a-zA-Z0-9]{6}|[a-z]{1,24}-[a-z]{1,24}-[a-z]{1,24})$/.test(msg.room))
         )
           return socket.close(1008)
+        // New web clients distinguish creating a room from accepting an
+        // invitation. A spent code must never silently open a fresh room.
         const group = rooms.get(msg.room) || new Set()
+        if (msg.intent === 'join' && !group.size) return socket.close(4004)
+        if (msg.intent === 'create' && group.size) return socket.close(4009)
+        if (msg.mode === 'transfer' || msg.mode === 'chat' || msg.mode === 'phone') {
+          if (group.mode && group.mode !== msg.mode) return socket.close(4005)
+          group.mode = msg.mode
+        }
         if (group.size >= 2) return socket.close(1008)
         room = msg.room
         peers = group

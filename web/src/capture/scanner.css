@@ -1,0 +1,85 @@
+.jend .stage:has(.scan-editor) {
+  padding-block: 12px 28px;
+}
+.jend .scan-editor {
+  gap: 14px;
+}
+.scan-editor .row {
+  margin-top: -9px;
+}
+.scan-editor :is(.scan-tools, .scan-pages, .scan-format) {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.scan-editor .scan-tools {
+  gap: 14px;
+}
+.scan-editor .scan-format {
+  border-radius: 14px;
+  background: var(--tint);
+  padding: 3px;
+}
+.scan-editor button {
+  border-radius: 12px;
+  min-width: 44px;
+}
+.scan-format button {
+  font-size: 14px;
+  padding: 0 18px;
+}
+.scan-format button[aria-pressed='true'] {
+  color: var(--accent);
+  background: var(--paper);
+  box-shadow: 0 1px 4px #30185322;
+}
+.scan-editor .scan-tools button:is([aria-pressed='true'], :hover) {
+  background: var(--tint);
+  color: var(--accent);
+}
+.scan-preview {
+  position: relative;
+  align-self: center;
+  max-width: calc(100% - 24px);
+  margin: 8px 12px;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.scan-preview canvas {
+  display: block;
+  max-width: 100%;
+  width: auto;
+  max-height: clamp(184px, calc(100svh - 425px), 56svh);
+  height: auto;
+}
+.scan-preview svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.jend .scan-editor button.scan-point {
+  position: absolute;
+  width: 44px;
+  height: 44px;
+  transform: translate(-50%, -50%);
+  touch-action: none;
+  cursor: move;
+  transition: none;
+}
+.scan-point::before {
+  content: '';
+  border-radius: 50%;
+  background: #7046f7;
+  height: 20px;
+  width: 20px;
+  border: 3px solid white;
+  box-shadow: 0 1px 6px #30185366;
+}
+@media (max-width: 360px) {
+  .jend .scan-editor .actions button {
+    font-size: 14px;
+    padding-inline: 4px;
+  }
+}

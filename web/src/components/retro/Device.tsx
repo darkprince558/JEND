@@ -348,7 +348,7 @@ export default function Device() {
 
           {/* Arrow sticker */}
           <a
-            href="https://jend.app"
+            href="/" aria-label="Back to transfers"
             target="_blank"
             rel="noopener noreferrer"
             style={{

@@ -1,10 +1,5 @@
 @import "tailwindcss";
 @custom-variant dark (&:where(.dark, .dark *));
-.qr-surface button { min-height: 44px; min-width: 44px; border-radius: 10px; letter-spacing: .025em; text-transform: none; font-weight: 600; }
-.qr-surface textarea { font-size: 16px; border-radius: 10px; }
-.qr-surface button:focus-visible { outline: 3px solid #a78bfa; outline-offset: 3px; }
-.qr-surface .tracking-widest { letter-spacing: .035em; }
-.qr-surface .uppercase { text-transform: none; }
 
 @theme {
   --font-pixel: "VT323", monospace;

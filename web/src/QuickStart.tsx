@@ -1,63 +1,108 @@
-import { useState } from 'react'
+import { ChevronDown } from 'lucide-react'
+import { Shell } from './Shell'
+import { Command } from './Install'
 import './QuickStart.css'
 
 export function QuickStart() {
-  const [fromPhone, setFromPhone] = useState(true)
-
   return (
-    <main className="quick-start">
-      <div className="guide">
-        <header>
-          <strong>JEND</strong>
-          <a href="https://github.com/darkprince558/JEND#installation">Install on computer</a>
-        </header>
-        <h1>Share files by QR code</h1>
-        <p>Use the same trusted Wi-Fi for local transfers. Only the computer needs JEND.</p>
-        <fieldset>
-          <legend>Which way are you sending?</legend>
-          <div className="directions">
-            <label>
-              <input type="radio" name="direction" checked={fromPhone} onChange={() => setFromPhone(true)} />
-              Phone → Computer
-            </label>
-            <label>
-              <input type="radio" name="direction" checked={!fromPhone} onChange={() => setFromPhone(false)} />
-              Computer → Phone
-            </label>
-          </div>
-        </fieldset>
-        <ol aria-live="polite" aria-atomic="true">
-          <li>
-            <h2>On your computer</h2>
-            <p>Run this in Terminal or PowerShell. Keep the window open.</p>
-            <code>{fromPhone ? 'jend receive --qr' : 'jend send --qr --qr-mode local report.pdf'}</code>
-            {!fromPhone && <p>Replace <samp>report.pdf</samp> with your file’s path.</p>}
-          </li>
-          <li>
-            <h2>On your phone</h2>
-            <p>Scan the QR code with your camera and open the link. {fromPhone
-              ? 'Choose files, send them, then check the computer for an approval prompt.'
-              : 'Check the filename and size before downloading.'}</p>
-          </li>
-        </ol>
+    <Shell>
+      <section className="window guide">
+        <h1>Help</h1>
         <details>
-          <summary>Can’t open the QR link?</summary>
-          <p>Open the exact URL shown in the terminal. Guest networks can block devices from reaching
-            one another. Try a shared private network and scan a fresh code.</p>
+          <summary>
+            Phone to laptop
+            <ChevronDown />
+          </summary>
+          <p>
+            Open <a href="/receive">Receive</a> on your laptop. Scan the QR with your phone and take
+            a photo, scan a page or send text. Select <b>Copy image</b> on your laptop to paste it
+            into another app.
+          </p>
+          <p>
+            Keep both tabs open to send more. A session holds up to 50 items or 128 MiB. Save
+            anything you want to keep before disconnecting.
+          </p>
         </details>
         <details>
-          <summary>On different networks?</summary>
-          <p>To send from your phone, run this on the receiving computer.</p>
-          <code>jend receive --qr --qr-mode cloud</code>
-          <p>Scan the new QR code or enter the six-character code below. Keep the link and code private.</p>
+          <summary>
+            Scan documents, text or QR codes
+            <ChevronDown />
+          </summary>
+          <p>
+            Use <b>Scan</b> to adjust a page’s corners and export a JPG or PDF. For printed English
+            text or QR codes, select a photo, then choose <b>Scan text &amp; QR</b>. Check the
+            result before sending.
+          </p>
         </details>
         <details>
-          <summary>How do I find my computer?</summary>
-          <p>The QR link chooses the computer. This page doesn’t scan for nearby devices
-            or show whether traffic uses Tailscale or a relay.</p>
+          <summary>
+            Send between browsers
+            <ChevronDown />
+          </summary>
+          <p>
+            Choose files, a folder or text, then select <b>Get code</b>. On the other device, scan
+            the QR code or open <a href="/receive">Receive</a> and paste the code. Keep both tabs
+            open until the transfer finishes.
+          </p>
+          <p>
+            Choose <b>Save file</b> or <b>Copy text</b> on the receiving device. Only open files you
+            expect.
+          </p>
         </details>
-        <a className="cloud-link" href="/qr/upload.html">Enter a cloud upload code <span aria-hidden="true">→</span></a>
-      </div>
-    </main>
+        <details>
+          <summary>
+            Code doesn’t work
+            <ChevronDown />
+          </summary>
+          <p>
+            Transfer codes work once and expire after four minutes. Check capitalization or ask for
+            a fresh link. Use <a href="/connect">Chat</a> for chat invites.
+          </p>
+        </details>
+        <details>
+          <summary>
+            File and text limits
+            <ChevronDown />
+          </summary>
+          <p>
+            Send one file up to 512 MiB, a ZIP of up to 2,000 files totaling 128 MiB, or 48 KB of
+            text. For larger files, use the <a href="/install">CLI</a>.
+          </p>
+        </details>
+        <details>
+          <summary>
+            Phone to computer with the CLI
+            <ChevronDown />
+          </summary>
+          <p>
+            On the same trusted Wi-Fi, run this on the computer. Scan the QR with your phone, send
+            files and check the computer for approval.
+          </p>
+          <Command value="jend receive --qr --qr-mode local" />
+        </details>
+        <details>
+          <summary>
+            Computer to phone with the CLI
+            <ChevronDown />
+          </summary>
+          <p>
+            On the computer, replace report.pdf with your file path. Use the same trusted Wi-Fi and
+            scan the QR with your phone.
+          </p>
+          <Command value="jend send --qr --qr-mode local report.pdf" />
+        </details>
+        <details>
+          <summary>
+            QR link won’t open
+            <ChevronDown />
+          </summary>
+          <p>
+            Keep the terminal open and try the address it printed. Guest Wi-Fi can block
+            connections. On different networks, use <a href="/">browser transfer</a>.
+          </p>
+          <a href="/qr/upload.html">Legacy cloud upload code</a>
+        </details>
+      </section>
+    </Shell>
   )
 }

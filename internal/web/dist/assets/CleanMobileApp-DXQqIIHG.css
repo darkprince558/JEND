@@ -1,0 +1,1 @@
+.qr-file{background:var(--tint);border-radius:16px;display:grid;gap:6px;padding:20px}.qr-file strong{font-size:18px;font-weight:600}.qr-file summary{color:var(--accent);font-size:14px}.qr-file summary:after{content:"+"}.qr-file details[open] summary:after{content:"−"}.window .qr-file code{font-size:13px;-webkit-user-select:all;user-select:all;text-align:left}

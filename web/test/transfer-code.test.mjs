@@ -1,6 +1,11 @@
-import {test} from 'node:test'
+import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import {isWebCode, makeWebCode, receiveArgument, webCodeFromLink} from '../src/lib/transferCode.ts'
+import {
+  isWebCode,
+  makeWebCode,
+  receiveArgument,
+  webCodeFromLink,
+} from '../src/lib/transferCode.ts'
 
 test('case-sensitive CLI rooms survive browser links and the web terminal', () => {
   assert.equal(webCodeFromLink('/receive', '?code=Abc39Z'), 'Abc39Z')
@@ -14,5 +19,24 @@ test('case-sensitive CLI rooms survive browser links and the web terminal', () =
   assert.equal(webCodeFromLink('/u/token', '?code=Abc39Z'), '')
 })
 test('generated web room codes have exactly six accepted characters', () => {
-  for (let n=0;n<100;n++) assert.equal(isWebCode(makeWebCode()),true)
+  for (let n = 0; n < 100; n++) assert.equal(isWebCode(makeWebCode()), true)
+})
+
+import { roomInput } from '../src/lib/transferCode.ts'
+test('paste code or invite without crossing origin, role or duplicate codes', () => {
+  const domain = 'https://www.jend.app'
+  const receive = (s) => roomInput(s, '/receive', domain)
+  for (const link of ['Abc123', domain + '/receive#code=Abc123', domain + '/receive?code=Abc123'])
+    assert.equal(receive(link), 'Abc123')
+  for (const link of [
+    'https://other.example/receive#code=Abc123',
+    domain + '/receive?code=AAA123#code=Abc123',
+    domain + '/connect#code=Abc123',
+    domain + '/receive?code=Abc1234',
+  ])
+    assert.equal(receive(link), '')
+  assert.equal(
+    roomInput(domain + '/connect#code=Tiny-BLUE-fox', '/connect', domain),
+    'tiny-blue-fox',
+  )
 })

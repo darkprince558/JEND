@@ -107,6 +107,7 @@ test(
     await btn(b.p, 'Decline').click()
     await a.p.getByText(/declined or expired/).waitFor()
     assert.equal(await b.p.locator('pre').count(), 0)
+    assert.equal(await a.p.locator('textarea').inputValue(), 'Permission first')
     await b.p.locator('summary').filter({ hasText: 'Receiver PIN' }).click()
     await b.p.getByLabel('New receiver PIN').fill('719208')
     await btn(b.p, 'Set PIN').click()

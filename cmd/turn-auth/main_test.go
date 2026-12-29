@@ -12,6 +12,7 @@ import (
 )
 
 func TestRelayCredentialResponse(t *testing.T) {
+	t.Setenv("TURN_TLS_URI", "")
 	var req events.APIGatewayV2HTTPRequest
 	call := func(method string, status int) string {
 		t.Helper()
@@ -41,5 +42,30 @@ func TestRelayCredentialResponse(t *testing.T) {
 		expiry < before+3600 || expiry > time.Now().Unix()+3600 || creds.Password == "" ||
 		len(creds.URIs) != 2 || creds.URIs[0] != "turn:192.0.2.4?transport=udp" || creds.URIs[1] != "turn:192.0.2.4?transport=tcp" {
 		t.Fatal("unexpected credential lifetime or TURN endpoints")
+	}
+}
+
+func TestOptionalTLSRelay(t *testing.T) {
+	t.Setenv("TURN_SECRET_KEY", "fixtureKey")
+	t.Setenv("TURN_URI", "relay.example.org")
+	var req events.APIGatewayV2HTTPRequest
+	req.RequestContext.HTTP.Method = "GET"
+	for _, tc := range []struct {
+		uri   string
+		count int
+	}{
+		{"turns:relay.example.org:443?transport=tcp", 3},
+		{"turns:relay.example.org:5349?transport=tcp", 3},
+		{"turns:relay.example.org:443?transport=udp", 2},
+		{"turns:user@relay.example.org:443?transport=tcp", 2},
+		{"turns:relay.example.org:65536?transport=tcp", 2},
+		{"turn:relay.example.org:443?transport=tcp", 2},
+	} {
+		t.Setenv("TURN_TLS_URI", tc.uri)
+		response, err := handleRequest(context.Background(), req)
+		var creds TurnCredentials
+		if err != nil || response.StatusCode != 200 || json.Unmarshal([]byte(response.Body), &creds) != nil || len(creds.URIs) != tc.count || tc.count == 3 && creds.URIs[2] != tc.uri {
+			t.Errorf("unexpected relay set for %s", tc.uri)
+		}
 	}
 }

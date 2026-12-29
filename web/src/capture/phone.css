@@ -1,0 +1,41 @@
+.phone-invite {
+  border-top: 1px solid var(--line);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6%;
+  padding-top: 20px;
+}
+.phone-invite > svg {
+  border-radius: 12px;
+  width: min(43%, 160px);
+  height: auto;
+}
+.phone-invite h2 {
+  font-size: 18px;
+  line-height: 1.25;
+  letter-spacing: -0.03em;
+  font-weight: 630;
+  margin-bottom: 12px;
+}
+.jend .phone-invite .copy-action button {
+  min-height: 44px;
+  font-size: 15px;
+}
+.pager {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 10px;
+}
+.pager button {
+  width: 44px;
+}
+.jend .stage:has(.handset, .camera-view, .photo-preview, .pager) {
+  padding-block: 18px;
+}
+@media (max-width: 380px) {
+  .phone-invite h2 {
+    font-size: 16px;
+  }
+}

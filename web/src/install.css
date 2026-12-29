@@ -1,0 +1,98 @@
+.install .platforms {
+  display: flex;
+  padding: 4px;
+  background: var(--tint);
+  border-radius: 15px;
+}
+.install .platforms button {
+  flex: 1;
+  color: var(--muted);
+  border-radius: 12px;
+  font-size: 15px;
+}
+.install .platforms button:hover {
+  color: var(--accent);
+}
+.install .platforms button[aria-pressed='true'] {
+  background: var(--paper);
+  box-shadow: 0 1px 4px #30185322;
+  color: var(--accent);
+}
+.install .setup-step {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 11px;
+}
+.install .setup-step h2 {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 16px;
+  font-weight: 590;
+  line-height: 1.35;
+}
+.setup-step h2 span {
+  display: grid;
+  place-items: center;
+  background: var(--tint);
+  color: var(--accent);
+  border-radius: 50%;
+  width: 25px;
+  height: 25px;
+  flex: none;
+  font-size: 14px;
+}
+.window .cli-command {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 6px;
+  background: var(--tint);
+  border: 1px solid var(--line);
+  border-radius: 13px;
+  padding: 4px 5px 4px 15px;
+  text-align: left;
+}
+.window .cli-command code {
+  padding: 8px 0;
+  font:
+    14px/1.5 ui-monospace,
+    monospace;
+  border: 0;
+  user-select: all;
+  background: transparent;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.window .cli-command button {
+  width: 44px;
+  min-height: 44px;
+  color: var(--accent);
+  border-radius: 10px;
+}
+.window .cli-command button:hover {
+  background: var(--hover);
+}
+.window .cli-command span:not(.sr-only) {
+  grid-column: 1/-1;
+  color: var(--muted);
+  padding-bottom: 6px;
+  font-size: 14px;
+}
+.cli-command span:empty {
+  display: none;
+}
+.window.install .alternate {
+  align-self: center;
+  font-size: 14px;
+  margin: -7px 0 -10px;
+}
+@media (max-width: 370px) {
+  .install .platforms button,
+  .install .actions a.secondary {
+    font-size: 14px;
+  }
+  .window .cli-command code {
+    font-size: 13px;
+  }
+}

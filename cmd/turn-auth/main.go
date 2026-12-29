@@ -8,11 +8,26 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"regexp"
+	"strconv"
 	"time"
 
 	"github.com/aws/aws-lambda-go/events"
 	"github.com/aws/aws-lambda-go/lambda"
 )
+
+// A separate TLS listener is optional. Advertise it only when explicitly
+// configured for this credential service and its shared TURN secret.
+var tlsEndpoint = regexp.MustCompile(`^turns:(?:[a-zA-Z0-9.-]+|\[[a-fA-F0-9:.]+\]):([0-9]{1,5})\?transport=tcp$`)
+
+func validTLSEndpoint(uri string) bool {
+	match := tlsEndpoint.FindStringSubmatch(uri)
+	if len(match) != 2 {
+		return false
+	}
+	port, err := strconv.ParseUint(match[1], 10, 16)
+	return err == nil && port != 0
+}
 
 // Response structure
 type TurnCredentials struct {
@@ -52,6 +67,10 @@ func handleRequest(ctx context.Context, request events.APIGatewayV2HTTPRequest) 
 			"turn:" + relay + "?transport=udp",
 			"turn:" + relay + "?transport=tcp",
 		},
+	}
+
+	if tlsURI := os.Getenv("TURN_TLS_URI"); validTLSEndpoint(tlsURI) {
+		creds.URIs = append(creds.URIs, tlsURI)
 	}
 
 	body, _ := json.Marshal(creds)

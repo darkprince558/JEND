@@ -1,47 +1,75 @@
-# JEND
-
 <p align="center">
-  <img src="FullLogoLight.png" alt="JEND Logo" width="300">
+  <img src="FullLogoLight.png" alt="JEND" width="240">
 </p>
 
-JEND is a modern, secure, P2P file transfer tool written in Go. It allows you to move files securely between computers or your phones without configuring servers or opening ports.
+# JEND
 
-It was built to solve the fragility of existing tools (like `scp` or `rsync`) in unstable network conditions, using modern transport protocols to guarantee delivery.
+Send files, folders and text between devices. **[Open jend.app](https://www.jend.app/)** on both devices to start in a browser. No account or installation required.
+
+[Install the CLI](#installation) · [Send from a terminal](#quick-start) · [Set up Nearby](#nearby-preview) · [CLI reference](docs/CLI_REFERENCE.md)
+
+## Browser transfers
+
+These steps describe the local web preview. Some features are still in development and may be missing from the live site.
+
+### Send with a code or link
+
+1. **Send** — Drop files into the window or select **Choose files**, **Folder** or **Text**. Check the selection and choose **Get code**.
+2. **Receive** — Open the shared link, scan the QR with your camera, or enter the code in **Receive**. Choose **Join transfer**.
+3. **Save** — Choose **Save file** or **Copy text**. The sender’s confirmation means the other browser received the data in memory. Saving it to disk is a separate step.
+
+Share the code privately and keep both tabs open. Unclaimed codes expire after four minutes. Ask for a fresh code if a transfer ended.
+
+On a computer, **Camera** captures a photo and **Scan document** creates a JPEG or a multi-page PDF. Supported browsers can also extract text or read a QR code from a photo. For folders, choose ZIP compression and rename the archive before sharing.
+
+For a conversation, choose **Chat → Start chat**. Share the invite link, QR or chat code with the other person. You can both send messages and files.
+
+### Send photos from a phone to a laptop
+
+1. On the laptop, open **Receive**. Use your phone’s camera to scan the QR code on the laptop, then open the link.
+2. On the phone, choose **Camera**, **Photo library**, **Scan document** or **Text**, then tap **Send**.
+3. On the laptop, choose **Copy image**, **Copy text** or **Save file**, depending on the item and browser.
+
+Keep both tabs open to send more photos over the same connection. You only need to scan once.
+
+<details>
+<summary>Limits for transfers by code or link</summary>
+
+- One file up to 512 MiB.
+- Folders and multiple files become one ZIP, up to 2,000 files and 128 MiB total. Folder paths are preserved. Empty folders are omitted.
+- Text up to 48,000 UTF-8 bytes.
+
+</details>
 
 ## Installation
 
-### Windows (Winget) — Recommended
+Install the CLI to send from a terminal or share with a phone over local Wi-Fi. The web preview’s **Get CLI** page (`/install`) suggests a command for your computer. The published CLI version covered here is [v2.8.1](https://github.com/darkprince558/JEND/releases/tag/v2.8.1).
 
-```powershell
-winget install jend
-```
+### macOS and Linux
 
-### macOS / Linux (Homebrew)
+With [Homebrew](https://brew.sh/) installed, run this in Terminal.
 
-```bash
+```sh
 brew install darkprince558/tap/jend
 ```
 
-### Arch Linux (AUR)
+### Windows
 
-```bash
-yay -S jend-bin
-```
+Download the [Windows x64 ZIP](https://github.com/darkprince558/JEND/releases/download/v2.8.1/jend_Windows_x86_64.zip) or [Windows ARM64 ZIP](https://github.com/darkprince558/JEND/releases/download/v2.8.1/jend_Windows_arm64.zip). Check **Settings → System → About → System type** if unsure. Extract the ZIP, open PowerShell in that folder and run `.\jend.exe send`. Use `.\jend.exe` in place of `jend` below.
 
-### Debian / Ubuntu / Fedora / Alpine
-
-Download the `.deb`, `.rpm`, or `.apk` files directly from the [GitHub Releases](https://github.com/darkprince558/JEND/releases) page.
-
-### Windows (Scoop)
+With [Scoop](https://scoop.sh/) installed, run these commands in PowerShell.
 
 ```powershell
 scoop bucket add darkprince558 https://github.com/darkprince558/homebrew-tap
-scoop install jend
+scoop install darkprince558/jend
 ```
 
-### Install a release from a checkout (Linux and macOS)
+<details>
+<summary>Linux packages, local installer and Go</summary>
 
-For x86_64 or arm64, run these commands from the repository root. Choose a directory on your PATH.
+[Release assets](https://github.com/darkprince558/JEND/releases/tag/v2.8.1) include `.deb` for Debian and Ubuntu, `.rpm` for Fedora and `.apk` for Alpine. Use `amd64` for Intel or AMD x64 and `arm64` for 64-bit ARM. Compare downloaded archives with the [release checksums](https://github.com/darkprince558/JEND/releases/download/v2.8.1/checksums.txt).
+
+From a checkout on Linux or macOS, the [installer](scripts/install.sh) selects the latest release for your machine and checks its SHA-256 digest before extraction. It needs curl, tar, install and either sha256sum or shasum.
 
 ```sh
 mkdir -p "$HOME/.local/bin"
@@ -49,151 +77,67 @@ JEND_INSTALL_DIR="$HOME/.local/bin" sh scripts/install.sh
 "$HOME/.local/bin/jend" --help
 ```
 
-The script needs curl, tar, install, and either sha256sum or shasum. It checks the archive against the latest release’s `checksums.txt` before extraction. This detects mismatched downloads. Anyone who can replace both release assets can also replace the checksum.
+Choose a writable directory on your PATH. Without `JEND_INSTALL_DIR`, the script targets `/usr/local/bin` and requests sudo if needed.
 
-Without `JEND_INSTALL_DIR`, the script targets `/usr/local/bin` and requests sudo if needed. For a user install, set `JEND_INSTALL_DIR` to an existing, writable absolute path.
+To build the CLI from source, install [Go 1.24.2 or newer](go.mod), open a checkout of the version you want and run `go install ./cmd/jend` from the repository root. Make sure your Go binary directory is on PATH.
 
-### From Source (Developers)
+</details>
 
-Use Go 1.24.2 or newer, as specified in [go.mod](go.mod).
+## Quick start
 
-```bash
-go install github.com/darkprince558/jend/cmd/jend@latest
+Run this in Terminal or PowerShell to open the send menu.
+
+```sh
+jend send
 ```
 
-## Quick Start
+Select **File** with the arrow keys, press **Enter** and choose a file. Leave the terminal open. On the second computer, run `jend receive happy-delta-seven` with the **actual three-word code** shown by the sender. Approve the file when prompted. The default destination is the receiving terminal’s current directory.
 
-The fastest way to send a file is to just type `jend send` and follow the interactive wizard. Or, you can pass the file directly:
+### Share with a phone
 
-**Sender**:
+Only the computer needs the CLI. Connect both devices to the same trusted Wi-Fi. Replace `report.pdf` with your file path. Local QR uses HTTP by default. Keep the link private and stop sharing with Ctrl+C.
 
-```bash
-jend send my_project.zip
-# JEND will output a 3-word code, for example: happy-delta-seven
-```
+| Direction | Run on the computer | On the phone |
+| --- | --- | --- |
+| Computer → phone | `jend send --qr --qr-mode local report.pdf` | Scan the QR and save the file. |
+| Phone → computer | `jend receive --qr --qr-mode local --dir "Trip photos"` | Scan the QR, select files and send. Check the computer for an approval prompt. |
 
-**Receiver**:
+### If a direct transfer stalls
 
-```bash
-jend receive happy-delta-seven
-```
+If the computers cannot discover each other, try `jend receive happy-delta-seven --host 100.101.102.103` with the real code and the sender’s LAN or Tailscale address. See the [CLI reference](docs/CLI_REFERENCE.md) for paths, ports, IPv6 and QR settings.
 
-## Core Features and Usage
+## Nearby preview
 
-### The Interactive Wizard
+**Nearby requires the preview CLI on each computer.** The browser alone cannot discover devices on your network. The v2.8.1 packages do not include this command.
 
-If you simply run `jend send` without arguments, JEND launches a rich, interactive menu. Here you can browse your file system, select files, or type a text snippet to send. You can also visually toggle compression formats, privacy modes, and transfer types.
+1. On each computer, open this checkout with [Go 1.24.2 or newer](go.mod) installed. Run `go run ./cmd/jend nearby` from the repository root. With a preview binary on PATH, run `jend nearby` instead.
+2. Open each private dashboard URL on the computer that printed it. Leave both terminals running. Anyone with the URL can control that inbox.
+3. Select the other device, compare the full fingerprints on both screens, then send a file or text. Approve it on the receiving computer.
 
-### QR Code Mode (Browser Sharing)
+See [Nearby](docs/NEARBY.md) for manual pairing, favorites, PINs, queued delivery and clipboard sharing.
 
-The easiest way to share a file with someone who does not have JEND installed, such as sending a document to your phone or a colleague on a restricted network.
+## More commands
 
-* **Local Mode:** For sharing on the same WiFi.
+| Goal | Command |
+| --- | --- |
+| Send several paths as one ZIP | `jend send notes.txt schema.sql diagram.png` |
+| Send text | `jend send --text "Hello"` |
+| Pipe text from another command | `git log --oneline -10 \| jend send` |
+| Skip sender history and clipboard copying | `jend send --incognito secret.txt` |
+| Review local transfer history | `jend history` |
+| Choose a terminal theme | `jend theme` |
+| Configure a custom TURN relay | `jend config set-relay` |
+| List commands or flags | `jend --help` or `jend send --help` |
 
-  ```bash
-  jend send --qr --qr-mode local report.pdf
-  ```
+Use `--yes` only when you trust the sender. Direct headless receives skip the interactive approval prompt. Check files before opening them.
 
-  This runs a lightweight local server and displays a QR code in your terminal. When the receiver scans it, the file downloads directly in their browser.
+## Development and compatibility
 
-* **Cloud Mode (WebRTC):** For sharing across different networks or distances.
+The following guidance applies to the current checkout. Check the receiving client and service configuration before using an older release.
 
-  ```bash
-  jend send --qr --qr-mode cloud report.pdf
-  ```
+- **Browser sharing** uses WebRTC. `jend send --web report.pdf` requires the browser and CLI to use the same WebSocket signaling service. Enter the six-character code exactly as printed. Cloud QR (`--qr-mode cloud`) uses separate infrastructure and requires a compatible hosted client.
+- **Direct CLI transfers** use QUIC. See [native connectivity](docs/NATIVE_CONNECTIVITY.md) for discovery, connection paths and relay requirements.
+- **S3 delivery** uses `jend send --s3 data.tar.gz` with configured storage and compatible clients on both sides. The receiver writes a receipt after saving. The pickup window is ten minutes. Anyone holding the private `s3v1-` code can read the file and authenticate a receipt.
+- **Local testing** — Follow the [release checks](docs/RELEASE_CHECKS.md) to run a local browser pair, test CLI interoperability and review outstanding device checks.
 
-  Cloud QR depends on a compatible hosted client and signaling services. Use local QR on the same Wi-Fi. For the WebSocket browser flow, use `jend send --web FILE` with a matching web deployment.
-
-### Send from a phone to your computer
-
-```bash
-jend receive --qr --dir "Trip photos" --qr-expire 10m
-```
-
-Scan the QR with your phone or open the printed URL. Select files in the browser and approve the upload on the computer. Keep the link private. Local QR uses HTTP, so use a trusted network. The six-character cloud QR code belongs on the printed browser page. Running `receive --qr` opens an upload page and takes no code.
-
-### If automatic discovery fails
-
-Use the sender's LAN or Tailscale address with `jend receive happy-delta-seven --host 100.101.102.103`, replacing both example values. For local QR on a computer with several interfaces, `--qr-ip` selects this computer's advertised IP. See the [CLI reference](docs/CLI_REFERENCE.md) for Windows PowerShell, IPv6 and iPhone examples.
-
-### Approval
-
-Interactive direct file transfers ask for approval. Use `--yes` or `-y` to automatically accept trusted files. Direct headless receives skip the prompt. QR text uploads use the same approval setting as QR file uploads. QR uploads with recognized dangerous file extensions are renamed with a `.jend-quarantine` suffix.
-
-### Power User Workflows
-
-* **Multi-File Sending:** Pass multiple files or directories, and JEND will bundle them into a single zip archive on the fly.
-
-  ```bash
-  jend send notes.txt schema.sql diagram.png
-  ```
-
-* **Piping from STDIN:** JEND detects when data is piped into it and treats the incoming bytes as a secure text transfer.
-
-  ```bash
-  cat notes.txt | jend send
-  git log --oneline -10 | jend send
-  ```
-
-* **Cloud Storage (S3 Mode):** Send one file with an encrypted upload and a receipt after save. Both peers need the updated client and working cloud configuration. Share the private `s3v1-` code only with the recipient. Clients allow 10 minutes for pickup. See [release checks](docs/RELEASE_CHECKS.md).
-
-  ```bash
-  jend send --s3 data.tar.gz
-  ```
-
-* **Incognito Mode:** Disables local audit log history saving and clipboard copying for highly sensitive transfers.
-
-  ```bash
-  jend send --incognito secret.txt
-  ```
-
-## Command Reference
-
-### Configuration (`jend config`)
-
-Persistent configuration to save your preferences globally.
-
-* `jend config set-relay` — Save your private TURN server credentials for custom routing.
-* `jend config clear` — Reset all saved settings, including relay and theme.
-
-### Custom Themes (`jend theme`)
-
-JEND includes a fully interactive color theme picker. Run `jend theme` to see a live-updating mockup of the JEND interface. Scroll through available palettes (such as Dracula, Nord, or Catppuccin) to update your terminal colors instantly. Validations hit `enter` to save.
-
-### Audit Log (`jend history`)
-
-JEND maintains a local audit log of all your transfers. Running `jend history` launches an interactive viewer where you can scroll through past transfers, view file details, filter by Sent/Received, and search by filename. Run with `--headless` to print the log as a standard text table.
-
----
-
-## Architecture & Internals
-
-I built JEND to handle the edge cases that break other transfer tools. Here is how it works under the hood:
-
-### 1. Transport Layer: QUIC (UDP)
-
-Instead of standard TCP, JEND runs over QUIC (the protocol powering HTTP/3).
-
-* **Why?** TCP suffers from head-of-line blocking; if one packet is lost, the entire connection halts. QUIC multiplexes streams, so if a packet drops on one stream, the others keep moving. This effectively saturates available bandwidth on lossy networks (like public WiFi).
-
-### 2. Security: End-to-End Encrypted & Zero-Trust
-
-JEND assumes the network is compromised. Every decision was made to ensure data integrity and privacy even if an attacker controls the Wi-Fi or the relay server.
-
-* **Password-Authenticated Key Exchange (PAKE)**: Sending a password/code to a server allows the server to see it (Man-in-the-Middle). JEND uses an Augmented PAKE protocol. The sender and receiver mathematically prove they know the same 3-word code without ever exchanging the code itself.
-* **Hardening**: Because short codes are prone to brute-force, key derivation uses Argon2id (Memory=64MB, Time=3). This forces an attacker to spend prohibitive CPU resources to guess a single code.
-* **Authenticated Encryption (AEAD)**: All file data is encrypted using AES-256-GCM. This guarantees both Confidentiality (no one can read it) and Integrity (no one can tamper with it). Even if a malicious relay routes your traffic, they only see opaque noise.
-
-### 3. Network Traversal: ICE & Custom Relays
-
-Direct P2P connectivity is blocked by most NATs, strict enterprise networks, and AP isolation.
-
-* **Discovery**: JEND attempts local mDNS discovery (IPv4/IPv6). On networks where multicast is blocked, it falls back to cloud registry matching: devices with the same public IP are recognized as co-located and given each other's local address.
-* **Hole Punching**: If local discovery fails, it uses ICE (Interactive Connectivity Establishment) to traverse NATs.
-* **Configurable Relays**: For impossible networks, JEND supports a "Bring Your Own Relay" system. You can point JEND at any standard TURN server to route traffic when P2P is blocked.
-
-### 4. Reliability: State-Machine Resumption
-
-Transfers over 100MB fail often on bad connections.
-
-* If a transfer stops halfway, re-running the command causes JEND to read a local state journal, verify the file hash of downloaded chunks, and resume exactly where it left off. No downloading from 0% again.
+[Architecture](docs/ARCHITECTURE.md) · [Troubleshooting](docs/DEBUGGING.md) · [Vault](docs/VAULT.md) · [Deployment](docs/DEPLOYMENT.md)

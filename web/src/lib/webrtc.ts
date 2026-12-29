@@ -4,171 +4,220 @@
  */
 
 export interface SignalingMessage {
-  type: 'offer' | 'answer' | 'candidate' | 'peer-joined';
-  payload: RTCSessionDescriptionInit | RTCIceCandidateInit;
+  type: 'offer' | 'answer' | 'candidate' | 'peer-joined'
+  payload: RTCSessionDescriptionInit | RTCIceCandidateInit
 }
 
 export class JendWebRTC {
-  private peerConnection: RTCPeerConnection;
-  public dataChannel: RTCDataChannel | null = null;
-  private signalingSocket: WebSocket | null = null;
-  private pendingCandidates: RTCIceCandidateInit[] = [];
-  private roomCode: string = '';
-  public isInitiator: boolean = false;
+  private peerConnection: RTCPeerConnection
+  public dataChannel: RTCDataChannel | null = null
+  private signalingSocket: WebSocket | null = null
+  private pendingCandidates: RTCIceCandidateInit[] = []
+  private roomCode: string = ''
+  public isInitiator: boolean = false
 
   // Callbacks
-  public onConnectionStateChange?: (state: RTCIceConnectionState) => void;
-  public onMessageReceived?: (data: string | ArrayBuffer) => void;
-  public onError?: (err: string) => void;
-  public onDataChannelOpen?: () => void;
-  public onDataChannelClose?: () => void;
-  public onSignalDebug?: (msg: string) => void; // For printing logic to the terminal UI
+  public onConnectionStateChange?: (state: RTCIceConnectionState) => void
+  public onMessageReceived?: (data: string | ArrayBuffer) => void
+  public onError?: (err: string) => void
+  public onPeerFound?: () => void
+  public onDataChannelOpen?: () => void
+  public onDataChannelClose?: () => void
+  public onSignalDebug?: (msg: string) => void // For printing logic to the terminal UI
 
-  private closed = false;
+  private closed = false
   constructor() {
-    this.peerConnection = new RTCPeerConnection({
-      iceServers: [
-        { urls: 'stun:stun.l.google.com:19302' },
-        { urls: 'stun:stun1.l.google.com:19302' }
-      ]
-    });
-    this.setupPeerConnection();
+    // A relay-only build never starts with direct ICE enabled.
+    this.peerConnection = new RTCPeerConnection(
+      import.meta.env?.VITE_RELAY_ONLY === 'true'
+        ? {
+            iceServers: [],
+            iceTransportPolicy: 'relay',
+          }
+        : {
+            iceServers: [
+              { urls: 'stun:stun.l.google.com:19302' },
+              { urls: 'stun:stun1.l.google.com:19302' },
+            ],
+          },
+    )
+    this.setupPeerConnection()
   }
 
   private setupPeerConnection() {
     this.peerConnection.oniceconnectionstatechange = () => {
-      if (!this.closed && this.peerConnection.iceConnectionState === 'failed') this.onError?.('Could not reach the other device. Try the same Wi-Fi or a fresh code.');
-      this.onConnectionStateChange?.(this.peerConnection.iceConnectionState);
-      this.onSignalDebug?.(`ICE State Changed: ${this.peerConnection.iceConnectionState}`);
-    };
+      if (!this.closed && this.peerConnection.iceConnectionState === 'failed')
+        this.onError?.(
+          'This network may block transfers. Try a permitted network or ask your administrator.',
+        )
+      this.onConnectionStateChange?.(this.peerConnection.iceConnectionState)
+      this.onSignalDebug?.(`ICE State Changed: ${this.peerConnection.iceConnectionState}`)
+    }
 
     // When the remote peer creates a data channel (if we are the receiver)
     this.peerConnection.ondatachannel = (event) => {
-      this.dataChannel = event.channel;
-      this.setupDataChannel();
-    };
+      this.dataChannel = event.channel
+      this.setupDataChannel()
+    }
 
     this.peerConnection.onicecandidate = (event) => {
       if (event.candidate) {
-        this.sendSignalingMessage({ type: 'candidate', payload: event.candidate });
+        this.sendSignalingMessage({ type: 'candidate', payload: event.candidate })
       }
-    };
+    }
   }
 
   private setupDataChannel() {
-    if (!this.dataChannel) return;
-    this.dataChannel.binaryType = 'arraybuffer';
+    if (!this.dataChannel) return
+    this.dataChannel.binaryType = 'arraybuffer'
 
     this.dataChannel.onopen = () => {
-      this.onSignalDebug?.('P2P Data Channel Opened successfully.');
-      this.onDataChannelOpen?.();
-    };
+      this.onSignalDebug?.('P2P Data Channel Opened successfully.')
+      this.onDataChannelOpen?.()
+    }
 
     this.dataChannel.onclose = () => {
-      this.onSignalDebug?.('P2P Data Channel Closed.');
-      this.onDataChannelClose?.();
-    };
+      this.onSignalDebug?.('P2P Data Channel Closed.')
+      this.onDataChannelClose?.()
+    }
 
     this.dataChannel.onmessage = (event) => {
-      this.onMessageReceived?.(event.data);
-    };
+      this.onMessageReceived?.(event.data)
+    }
   }
 
-  public async connectSignalingServer(roomCode: string, isSender: boolean): Promise<void> {
-    this.roomCode = roomCode;
-    this.isInitiator = isSender;
+  public async connectSignalingServer(
+    roomCode: string,
+    isSender: boolean,
+    mode?: 'transfer' | 'chat' | 'phone',
+  ): Promise<void> {
+    this.roomCode = roomCode
+    this.isInitiator = isSender
 
-    const env = import.meta.env;
-    const local = ['localhost','127.0.0.1','[::1]'].includes(window.location.hostname);
-    const wsUrl = env?.VITE_SIGNAL_URL || (local ? 'ws://127.0.0.1:8080/ws' : 'wss://'+window.location.host+'/api/ws');
+    const env = import.meta.env
+    const local = ['localhost', '127.0.0.1', '[::1]'].includes(window.location.hostname)
+    const preview =
+      typeof document !== 'undefined' &&
+      window.location.protocol === 'http:' &&
+      document.querySelector('meta[name="jend-local-phone"]')
+    const wsUrl =
+      env?.VITE_SIGNAL_URL ||
+      (preview
+        ? 'ws://' + window.location.host + '/ws'
+        : local
+          ? 'ws://127.0.0.1:8080/ws'
+          : 'wss://' + window.location.host + '/api/ws')
     if (env?.VITE_TURN_AUTH_URL) {
-      const config = await iceConfiguration(env.VITE_TURN_AUTH_URL, env.VITE_RELAY_ONLY === 'true');
-      if (!this.closed) this.peerConnection.setConfiguration(config);
-    } else if (env?.VITE_RELAY_ONLY === 'true') throw Error('Relay unavailable.');
-    if (this.closed) throw Error('Cancelled');
+      const config = await iceConfiguration(env.VITE_TURN_AUTH_URL, env.VITE_RELAY_ONLY === 'true')
+      if (!this.closed) applyIceConfiguration(this.peerConnection, config)
+    } else if (env?.VITE_RELAY_ONLY === 'true') throw Error('Relay unavailable.')
+    if (this.closed) throw Error('Cancelled')
     return new Promise((resolve, reject) => {
       try {
-        this.signalingSocket = new WebSocket(wsUrl);
+        this.signalingSocket = new WebSocket(wsUrl)
 
         this.signalingSocket.onopen = () => {
-          this.onSignalDebug?.(`Connected to Signaling Server at ${wsUrl}`);
+          this.onSignalDebug?.(`Connected to Signaling Server at ${wsUrl}`)
 
           // Join the specific room code
-          this.signalingSocket?.send(JSON.stringify({
-            room: this.roomCode,
-            type: 'join',
-            payload: null
-          }));
+          this.signalingSocket?.send(
+            JSON.stringify({
+              room: this.roomCode,
+              type: 'join',
+              ...(mode ? { mode, intent: isSender ? 'create' : 'join' } : {}),
+              payload: null,
+            }),
+          )
 
-          resolve();
-        };
+          resolve()
+        }
 
-        let signals = Promise.resolve();
-        this.signalingSocket.onmessage = event => {
+        let signals = Promise.resolve()
+        this.signalingSocket.onmessage = (event) => {
           // Older signalers could send several newline-separated objects.
-          signals = signals.then(async () => {
-            for (const line of String(event.data).split('\n')) {
-              if (line.trim()) await this.handleSignalingMessage(JSON.parse(line));
-            }
-          }).catch(() => this.onError?.('Invalid signaling response.'));
-        };
+          signals = signals
+            .then(async () => {
+              for (const line of String(event.data).split('\n')) {
+                if (line.trim()) await this.handleSignalingMessage(JSON.parse(line))
+              }
+            })
+            .catch(() => this.onError?.('Invalid signaling response.'))
+        }
 
         this.signalingSocket.onerror = (e) => {
-          this.onError?.("Signaling WebSocket encountered an error.");
-          reject(e);
-        };
+          this.onError?.('Cannot connect. Check your network and try again.')
+          reject(e)
+        }
 
-        this.signalingSocket.onclose = () => {
-           if (!this.closed && this.dataChannel?.readyState !== 'open') {
-             const error = 'Room unavailable. Check the code or create a new one.';
-             this.onError?.(error);
-             reject(Error(error));
-           }
+        this.signalingSocket.onclose = (event) => {
+          if (!this.closed && this.dataChannel?.readyState !== 'open') {
+            const error =
+              mode === 'phone'
+                ? 'Pairing ended. Scan a new QR code.'
+                : event.code === 4004
+                  ? mode === 'chat'
+                    ? 'Chat unavailable. Ask for a new invite.'
+                    : 'No active transfer. Check the code or ask for a new one.'
+                  : event.code === 4005
+                    ? mode === 'chat'
+                      ? 'This is a transfer code. Use Receive.'
+                      : 'This is a chat code. Open Chat to join.'
+                    : event.code === 4009
+                      ? 'Code already in use. Try again.'
+                      : 'Room unavailable. Check the code or create a new one.'
+            this.onError?.(error)
+            reject(Error(error))
+          }
         }
       } catch (e) {
-        reject(e);
+        reject(e)
       }
-    });
+    })
   }
 
   private async handleSignalingMessage(msg: SignalingMessage) {
     try {
+      if (msg.type === 'peer-joined' || msg.type === 'offer') this.onPeerFound?.()
       if (msg.type === 'peer-joined' && this.isInitiator) {
-        this.onSignalDebug?.('Receiver joined! Creating SDP Offer...');
-        const offer = await this.peerConnection.createOffer();
-        await this.peerConnection.setLocalDescription(offer);
-        this.sendSignalingMessage({ type: 'offer', payload: offer });
-      }
-      else if (msg.type === 'offer' && !this.isInitiator) {
-        this.onSignalDebug?.('Received SDP Offer, sending Answer...');
-        await this.peerConnection.setRemoteDescription(new RTCSessionDescription(msg.payload as RTCSessionDescriptionInit));
-        for (const c of this.pendingCandidates.splice(0)) await this.peerConnection.addIceCandidate(c);
-        const answer = await this.peerConnection.createAnswer();
-        await this.peerConnection.setLocalDescription(answer);
-        this.sendSignalingMessage({ type: 'answer', payload: answer });
-      }
-      else if (msg.type === 'answer' && this.isInitiator) {
-        this.onSignalDebug?.('Received SDP Answer, establishing connection...');
-        await this.peerConnection.setRemoteDescription(new RTCSessionDescription(msg.payload as RTCSessionDescriptionInit));
-        for (const c of this.pendingCandidates.splice(0)) await this.peerConnection.addIceCandidate(c);
-      }
-      else if (msg.type === 'candidate' && msg.payload) {
-        const candidate = new RTCIceCandidate(msg.payload as RTCIceCandidateInit);
-        if (this.peerConnection.remoteDescription) await this.peerConnection.addIceCandidate(candidate);
-        else if (this.pendingCandidates.length < 128) this.pendingCandidates.push(candidate);
+        this.onSignalDebug?.('Receiver joined! Creating SDP Offer...')
+        const offer = await this.peerConnection.createOffer()
+        await this.peerConnection.setLocalDescription(offer)
+        this.sendSignalingMessage({ type: 'offer', payload: offer })
+      } else if (msg.type === 'offer' && !this.isInitiator) {
+        this.onSignalDebug?.('Received SDP Offer, sending Answer...')
+        await this.peerConnection.setRemoteDescription(
+          new RTCSessionDescription(msg.payload as RTCSessionDescriptionInit),
+        )
+        for (const c of this.pendingCandidates.splice(0))
+          await this.peerConnection.addIceCandidate(c)
+        const answer = await this.peerConnection.createAnswer()
+        await this.peerConnection.setLocalDescription(answer)
+        this.sendSignalingMessage({ type: 'answer', payload: answer })
+      } else if (msg.type === 'answer' && this.isInitiator) {
+        this.onSignalDebug?.('Received SDP Answer, establishing connection...')
+        await this.peerConnection.setRemoteDescription(
+          new RTCSessionDescription(msg.payload as RTCSessionDescriptionInit),
+        )
+        for (const c of this.pendingCandidates.splice(0))
+          await this.peerConnection.addIceCandidate(c)
+      } else if (msg.type === 'candidate' && msg.payload) {
+        const candidate = new RTCIceCandidate(msg.payload as RTCIceCandidateInit)
+        if (this.peerConnection.remoteDescription)
+          await this.peerConnection.addIceCandidate(candidate)
+        else if (this.pendingCandidates.length < 128) this.pendingCandidates.push(candidate)
       }
     } catch (err) {
-      this.onError?.(`Signaling error: ${err instanceof Error ? err.message : 'Connection failed'}`);
+      this.onError?.(`Signaling error: ${err instanceof Error ? err.message : 'Connection failed'}`)
     }
   }
 
   public async startAsSender(): Promise<void> {
     try {
-      this.dataChannel = this.peerConnection.createDataChannel('jend-transfer', { ordered: true });
-      this.setupDataChannel();
-      this.onSignalDebug?.('DataChannel initialized. Waiting for receiver to join room...');
+      this.dataChannel = this.peerConnection.createDataChannel('jend-transfer', { ordered: true })
+      this.setupDataChannel()
+      this.onSignalDebug?.('DataChannel initialized. Waiting for receiver to join room...')
     } catch (err) {
-      this.onError?.(err instanceof Error ? err.message : 'Connection failed');
+      this.onError?.(err instanceof Error ? err.message : 'Connection failed')
     }
   }
 
@@ -176,67 +225,170 @@ export class JendWebRTC {
   public sendData(data: string | ArrayBuffer) {
     if (this.dataChannel && this.dataChannel.readyState === 'open') {
       if (typeof data === 'string') {
-        this.dataChannel.send(data);
+        this.dataChannel.send(data)
       } else {
-        this.dataChannel.send(data);
+        this.dataChannel.send(data)
       }
     } else {
-      this.onError?.('Cannot send data; DataChannel is not open.');
+      this.onError?.('Cannot send data; DataChannel is not open.')
     }
   }
 
   async sendFile(file: File, progress: (n: number) => void) {
-    const channel = this.dataChannel;
-    if (!channel || channel.readyState !== 'open') throw Error('Peer disconnected.');
-    const totalChunks = Math.ceil(file.size / 16384);
-    channel.send(JSON.stringify({type:'file-meta', name:file.name, size:file.size, totalChunks}));
-    let last = 0;
-    for (let pos = 0; pos < file.size; pos += 16384) {
-      const deadline = Date.now() + 30000;
-      while (channel.bufferedAmount > 1024 * 1024) {
-        if (channel.readyState !== 'open' || Date.now() > deadline) throw Error('Transfer stalled. Try again.');
-        await new Promise(resolve => setTimeout(resolve, 15));
+    if (!this.dataChannel) throw Error('Peer disconnected.')
+    const channel = this.dataChannel
+    const frameSize = 16384
+    const blockSize = 32 * frameSize
+    const highWater = 2 * blockSize
+    const closed = () =>
+      this.closed || this.dataChannel !== channel || channel.readyState !== 'open'
+    if (closed()) throw Error('Peer disconnected.')
+
+    // Resume on a low-water event and fail promptly on disconnect.
+    // Recheck on a timer for browsers that miss an event during suspension.
+    const waitForBuffer = () =>
+      new Promise<void>((resolve, reject) => {
+        const threshold = channel.bufferedAmountLowThreshold
+        const deadline = Date.now() + 30000
+        const timer = setInterval(check, 500)
+        function check() {
+          if (closed()) finish(Error('Peer disconnected.'))
+          else if (channel.bufferedAmount <= blockSize) finish()
+          else if (Date.now() >= deadline) finish(Error('Transfer stalled. Try again.'))
+        }
+        function failed() {
+          finish(Error('Peer disconnected.'))
+        }
+        function finish(error?: Error) {
+          clearInterval(timer)
+          channel.removeEventListener('bufferedamountlow', check)
+          channel.removeEventListener('close', failed)
+          channel.removeEventListener('error', failed)
+          channel.bufferedAmountLowThreshold = threshold
+          if (error) reject(error)
+          else resolve()
+        }
+        channel.bufferedAmountLowThreshold = blockSize
+        channel.addEventListener('bufferedamountlow', check)
+        channel.addEventListener('close', failed)
+        channel.addEventListener('error', failed)
+        check()
+      })
+
+    const totalChunks = Math.ceil(file.size / frameSize)
+    channel.send(
+      JSON.stringify({ type: 'file-meta', name: file.name, size: file.size, totalChunks }),
+    )
+    let last = 0
+    // One bounded read supplies up to 32 wire frames without copying each slice.
+    for (let pos = 0; pos < file.size; pos += blockSize) {
+      if (closed()) throw Error('Peer disconnected.')
+      if (channel.bufferedAmount >= highWater) await waitForBuffer()
+      const end = Math.min(pos + blockSize, file.size)
+      const block = await file.slice(pos, end).arrayBuffer()
+      if (block.byteLength !== end - pos) throw Error('File changed while reading.')
+      for (let offset = 0; offset < block.byteLength; offset += frameSize) {
+        const length = Math.min(frameSize, block.byteLength - offset)
+        if (channel.bufferedAmount + length > highWater) await waitForBuffer()
+        if (closed()) throw Error('Peer disconnected.')
+        channel.send(new Uint8Array(block, offset, length))
+        const n = Math.floor((99 * (pos + offset + length)) / file.size)
+        if (n !== last) progress((last = n))
       }
-      const data = await file.slice(pos, pos+16384).arrayBuffer();
-      if (data.byteLength !== Math.min(16384, file.size-pos)) throw Error('File changed while reading.');
-      channel.send(data);
-      const n = Math.floor(99 * (pos+data.byteLength)/file.size);
-      if (n !== last) progress(last = n);
     }
   }
 
   public disconnect() {
-    this.closed = true;
-    this.pendingCandidates = [];
-    this.dataChannel?.close();
-    this.peerConnection.close();
+    this.closed = true
+    this.pendingCandidates = []
+    this.dataChannel?.close()
+    this.peerConnection.close()
     if (this.signalingSocket) {
-      this.signalingSocket.close();
+      this.signalingSocket.close()
     }
   }
 
   private sendSignalingMessage(msg: SignalingMessage) {
     if (this.signalingSocket && this.signalingSocket.readyState === WebSocket.OPEN) {
-      this.signalingSocket.send(JSON.stringify({
-        room: this.roomCode,
-        ...msg
-      }));
+      this.signalingSocket.send(
+        JSON.stringify({
+          room: this.roomCode,
+          ...msg,
+        }),
+      )
     }
   }
 }
 
+// Accept JEND's short-lived credentials and the standard RTCIceServer format
+// used by managed TURN services. Only contact advertised endpoints. A relay on
+// 3478 need not listen on 443 or have a certificate for its public hostname.
+function relayServers(body: unknown): RTCIceServer[] {
+  if (!body || typeof body !== 'object') return []
+  const input = body as Record<string, unknown>
+  const entries = Array.isArray(input.iceServers)
+    ? input.iceServers
+    : [{ urls: input.uris, username: input.username, credential: input.password }]
+  const servers: RTCIceServer[] = []
+  for (const entry of entries) {
+    if (!entry || typeof entry !== 'object') continue
+    const { urls, username, credential } = entry
+    if (typeof username !== 'string' || !username || typeof credential !== 'string' || !credential)
+      continue
+    for (const uri of Array.isArray(urls) ? urls : [urls]) {
+      if (typeof uri !== 'string') continue
+      const match =
+        /^(turns?):(?:[\w.-]+|\[[a-fA-F0-9:.]+\])(?::(\d{1,5}))?(?:\?transport=(udp|tcp))?$/.exec(
+          uri,
+        )
+      if (!match || (match[2] && (+match[2] < 1 || +match[2] > 65535))) continue
+      if (match[1] === 'turns' && match[3] === 'udp') continue
+      servers.push({ urls: uri, username, credential })
+    }
+  }
+  return servers
+}
+
 export async function iceConfiguration(endpoint: string, only = false): Promise<RTCConfiguration> {
-  const direct = [{urls: 'stun:stun.l.google.com:19302'}]
+  const direct = [{ urls: 'stun:stun.l.google.com:19302' }]
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), 4500)
   try {
-    const response = await fetch(endpoint, { cache: 'no-store', signal: AbortSignal.timeout(4500) })
+    const response = await fetch(endpoint, { cache: 'no-store', signal: controller.signal })
     if (!response.ok) throw Error()
-    const {uris, username, password} = await response.json()
-    if (!Array.isArray(uris) || !uris.length || !uris.every(u => typeof u === 'string' && /^turns?:/.test(u)) ||
-        typeof username !== 'string' || !username || typeof password !== 'string' || !password) throw Error()
-    const relays = uris.map(urls => ({urls, username, credential: password}))
-    return {iceServers: only ? relays : [...direct, ...relays], iceTransportPolicy: only ? 'relay' : 'all'}
+    const relays = relayServers(await response.json())
+    if (!relays.length) throw Error()
+    return {
+      iceServers: only ? relays : [...direct, ...relays],
+      iceTransportPolicy: only ? 'relay' : 'all',
+    }
   } catch {
     if (only) throw Error('Relay unavailable. Try again later.')
-    return {iceServers: direct}
+    return { iceServers: direct }
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+// If the browser rejects a list with an unsupported TURN endpoint, retry
+// individual entries without relaxing relay-only mode.
+export function applyIceConfiguration(
+  peer: Pick<RTCPeerConnection, 'setConfiguration'>,
+  config: RTCConfiguration,
+) {
+  try {
+    peer.setConfiguration(config)
+  } catch {
+    const usable: RTCIceServer[] = []
+    for (const server of config.iceServers ?? []) {
+      try {
+        peer.setConfiguration({ ...config, iceServers: [...usable, server] })
+        usable.push(server)
+      } catch {
+        /* Try the remaining advertised transports. */
+      }
+    }
+    if (!usable.length && config.iceTransportPolicy === 'relay')
+      throw Error('Relay unavailable. Try again later.')
   }
 }

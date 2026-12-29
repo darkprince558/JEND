@@ -1,0 +1,96 @@
+.archive-editor {
+  min-width: 0;
+}
+.archive-editor .archive-name,
+.archive-editor .archive-settings,
+.archive-editor .rename-field {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+}
+.archive-editor .archive-name button:first-child {
+  min-width: 0;
+  justify-content: flex-start;
+  text-align: left;
+  font-size: 18px;
+}
+.archive-editor .archive-name span {
+  overflow-wrap: anywhere;
+}
+.archive-editor .archive-name button.plain {
+  flex: none;
+  font-size: 14px;
+}
+.archive-editor .archive-settings {
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 6px;
+}
+.archive-editor .archive-settings label {
+  position: relative;
+  display: flex;
+  color: var(--accent);
+  align-items: center;
+}
+.archive-editor select {
+  appearance: none;
+  cursor: pointer;
+  font-size: 14px;
+  font-weight: 550;
+  padding: 0 25px 0 4px;
+  text-align-last: right;
+  min-height: 44px;
+}
+.archive-editor label svg {
+  pointer-events: none;
+  position: absolute;
+  right: 2px;
+}
+.archive-editor .queue {
+  max-height: clamp(218px, 32svh, 320px);
+  overscroll-behavior: contain;
+}
+.archive-editor .queue li {
+  gap: 4px;
+  padding-block: 7px;
+}
+.archive-editor .queue li span {
+  overflow-wrap: anywhere;
+  padding: 0 4px;
+  font-weight: 500;
+}
+.archive-editor .queue small {
+  display: block;
+  font-size: 13px;
+}
+.archive-editor .queue button,
+.archive-editor .archive-name svg {
+  flex: none;
+  color: var(--muted);
+}
+.archive-editor .queue .folder-expander {
+  gap: 3px;
+  color: var(--accent);
+}
+.archive-editor .queue svg.lucide-pencil,
+.archive-editor .archive-name svg.lucide-pencil {
+  width: 16px;
+  height: 16px;
+}
+.archive-editor dialog {
+  margin: auto;
+  width: min(390px, calc(100% - 28px));
+  background: var(--paper);
+  padding: 22px;
+  color: var(--ink);
+  border-radius: 20px;
+  box-shadow: 0 14px 44px #27174c30;
+}
+.archive-editor dialog::backdrop {
+  background: #19102b59;
+  backdrop-filter: blur(4px);
+}
+.archive-editor dialog label {
+  font-size: 20px;
+  font-weight: 630;
+}

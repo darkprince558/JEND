@@ -1,0 +1,1 @@
+.jend .guide{gap:0}.guide h1{margin:6px 0 18px}.guide details{border-top:1px solid var(--line)}.jend .guide summary{display:flex;justify-content:space-between;padding:14px 4px;text-align:left;gap:12px}.guide details[open] summary svg{transform:rotate(180deg)}.guide details p,.guide .cli-command{margin:0 4px 14px}.jend .guide a{display:inline;min-height:auto;color:var(--accent)}

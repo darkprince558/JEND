@@ -1,17 +1,24 @@
 import { useEffect, useRef, useState } from 'react'
 import {
+  ArrowRight,
   Bell,
+  BellRing,
+  Radar,
   Check,
   ChevronDown,
   Clipboard,
   FileUp,
   Folder,
   Laptop,
-  LockKeyhole,
+  Info,
+  FileText,
+  Files,
   Star,
   X,
 } from 'lucide-react'
 import { bundle, chooseFolder } from './lib/bundle'
+import { Command } from './Install'
+import { Shell } from './Shell'
 import './nearby.css'
 
 type Peer = { ID: string; Name: string; Online: boolean; Favorite: boolean; Auto: boolean }
@@ -34,7 +41,11 @@ const token = location.hash.slice(1)
 const local = location.hostname === '127.0.0.1' && /^[A-Z2-7]{52}$/.test(token)
 if (local) history.replaceState(null, '', '/nearby')
 const format = (n: number) =>
-  n < 1024 ? n + ' B' : n < 1048576 ? (n / 1024).toFixed(1) + ' KiB' : (n / 1048576).toFixed(1) + ' MiB'
+  n < 1024
+    ? n + ' B'
+    : n < 1048576
+      ? (n / 1024).toFixed(1) + ' KiB'
+      : (n / 1048576).toFixed(1) + ' MiB'
 async function post(
   path: string,
   body?: BodyInit,
@@ -52,6 +63,37 @@ async function post(
   return r.json()
 }
 export default function Nearby() {
+  if (local) return <LocalInbox />
+  return (
+    <Shell>
+      <section className="window nearby-setup">
+        <h1>
+          <Radar /> Nearby devices
+        </h1>
+        <p>
+          Run the <b>preview CLI on both computers</b> on the same Wi-Fi.
+        </p>
+        <Command value="jend nearby" />
+        <p>Open each computer’s private link and leave both terminals running.</p>
+        <details>
+          <summary>
+            Don’t have the preview? <ChevronDown />
+          </summary>
+          <p>
+            Nearby isn’t in v2.8.1. If you have the preview source and Go 1.24.2 or later, run this
+            from the project folder instead.
+          </p>
+          <Command value="go run ./cmd/jend nearby" />
+        </details>
+        <a className="primary" href="/">
+          Share without installing <ArrowRight />
+        </a>
+      </section>
+    </Shell>
+  )
+}
+
+function LocalInbox() {
   const [data, setData] = useState<State>()
   const [error, setError] = useState('')
   const [message, setMessage] = useState('')
@@ -69,7 +111,6 @@ export default function Nearby() {
   const previous = useRef(new Set<string>())
   const lastSaved = useRef(0)
   useEffect(() => {
-    if (!local) return
     let live = true,
       timer: number
     async function poll() {
@@ -77,6 +118,12 @@ export default function Nearby() {
         const next: State = await post('state')
         if (!live) return
         setData(next)
+        // Keep the target list in sync when discovery loses an unsaved device.
+        pick((previous) =>
+          previous.every((id) => next.devices.some((d) => d.ID === id))
+            ? previous
+            : previous.filter((id) => next.devices.some((d) => d.ID === id)),
+        )
         setStatus('')
         const saved = next.history?.find((h) => h.Action === 'Saved')
         if (notify && Notification.permission === 'granted') {
@@ -90,7 +137,9 @@ export default function Nearby() {
         previous.current = new Set(next.pending.map((p) => p.ID))
       } catch {
         if (live) {
-          setStatus('Inbox unavailable. Check that jend nearby is running and reopen its private link.')
+          setStatus(
+            'Inbox unavailable. Check that jend nearby is running and reopen its private link.',
+          )
           setData(undefined)
         }
       } finally {
@@ -103,13 +152,18 @@ export default function Nearby() {
       clearTimeout(timer)
     }
   }, [notify])
-  async function change(Action: string, ID = '', Allow = false, extra: Record<string, string> = {}) {
+  async function change(
+    Action: string,
+    ID = '',
+    Allow = false,
+    extra: Record<string, string> = {},
+  ) {
     setError('')
     try {
       await post('change', JSON.stringify({ Action, ID, Allow, ...extra }))
       return true
     } catch (e) {
-      setError(String(e))
+      setError(e instanceof Error ? e.message : String(e))
       return false
     }
   }
@@ -117,12 +171,11 @@ export default function Nearby() {
     if (!files?.length || busy) return
     setBusy(true)
     setError('')
-    setFile(undefined)
     setMessage('Preparing files…')
     try {
       setFile(await bundle(Array.from(files)))
     } catch (e) {
-      setError(String(e))
+      setError(e instanceof Error ? e.message : String(e))
     } finally {
       setBusy(false)
       setMessage('')
@@ -145,6 +198,7 @@ export default function Nearby() {
     const stop = new AbortController()
     controller.current = stop
     const results: string[] = []
+    let completed = 0
     for (const p of targets) {
       if (stop.signal.aborted) break
       setMessage('Waiting for ' + p.Name + '…')
@@ -161,7 +215,8 @@ export default function Nearby() {
           },
           stop.signal,
         )
-        results.push(p.Name + (p.Online ? ' received' : ' queued'))
+        completed++
+        results.push(p.Name + (p.Online ? ' received' : ' submitted for delivery'))
       } catch (e) {
         results.push(
           p.Name +
@@ -175,7 +230,7 @@ export default function Nearby() {
     setPin('')
     queue(false)
     controller.current = null
-    if (textMode) setNote('')
+    if (textMode && completed === targets.length) setNote('')
   }
   async function clipboard(read: boolean) {
     try {
@@ -189,18 +244,25 @@ export default function Nearby() {
       setError('Clipboard permission unavailable. Select or paste text manually.')
     }
   }
+  if (!data)
+    return (
+      <Shell direct>
+        <section className="window">
+          <p role="status">{status || 'Opening your inbox…'}</p>
+        </section>
+      </Shell>
+    )
   return (
-    <main className="desk nearby">
-      <header>
-        <div className="wordmark">
-          JEND<span>↗</span>
-        </div>
-        {data && (
+    <Shell direct>
+      <section className="window nearby">
+        <header className="row">
+          <h1>
+            <Radar /> Nearby
+          </h1>
           <div className="identity">
-            <span className="dot" />
-            {data.name}
+            <span>{data.name}</span>
             <button
-              title="Enable notifications for this tab"
+              title={notify ? 'Turn notifications off' : 'Turn notifications on'}
               aria-label="Notifications"
               aria-pressed={notify}
               onClick={async () => {
@@ -213,383 +275,383 @@ export default function Nearby() {
                 else setError('Notifications are blocked by your browser.')
               }}
             >
-              <Bell />
+              {notify ? <BellRing /> : <Bell />}
             </button>
           </div>
+        </header>
+        {data.local && <small>Discovery off · Local test</small>}
+        {data.notice && <p role="alert">{data.notice}</p>}
+        {error && (
+          <p className="problem" role="alert">
+            {error}
+          </p>
         )}
-      </header>
-      <div className="nearbody">
-        <h1>
-          Nearby<span>.</span>
-        </h1>
-        {!data ? (
-          <section className="sheet setup">
-            {local ? (
-              <p role="status">{status || 'Opening your inbox…'}</p>
-            ) : (
-              <>
-                <h2>Find devices on your network</h2>
-                <p>
-                  Nearby needs the preview CLI with the nearby command. Run it in a terminal on each
-                  computer. Open the private link printed on each one. Keep the terminals running while
-                  you share.
-                </p>
-                <code>jend nearby --name "My laptop"</code>
-                <p>
-                  Use the name you want others on the network to see. Only save a favorite after
-                  matching the full device fingerprint.
-                </p>
-                <a href="/">← Back to transfers</a>
-              </>
-            )}
+        {data.pending.map((q) => (
+          <section className="sheet invite" key={q.ID}>
+            <h2>
+              {q.From} wants to send {q.Clip ? 'text' : q.Name}
+            </h2>
+            <p>{format(q.Size)} · Verify sender fingerprint</p>
+            <code>{q.Sender}</code>
+            <div className="tools">
+              <button className="primary" onClick={() => change('answer', q.ID, true)}>
+                Accept
+              </button>
+              <button onClick={() => change('answer', q.ID)}>Decline</button>
+            </div>
           </section>
-        ) : (
-          <>
-            <p className="subtitle">
-              {data.local ? 'Local test · Discovery off' : 'Discovering devices on your network'} ·{' '}
-              <LockKeyhole /> Encrypted transfers
-            </p>
-            {data.notice && <p role="alert">{data.notice}</p>}
-            {error && (
-              <p className="problem" role="alert">
-                {error}
-              </p>
-            )}
-            {data.pending.map((q) => (
-              <section className="sheet invite" key={q.ID}>
-                <h2>
-                  {q.From} wants to send {q.Clip ? 'text' : q.Name}
-                </h2>
-                <p>{format(q.Size)} · Verify sender fingerprint</p>
-                <code>{q.Sender}</code>
-                <div className="tools">
-                  <button className="solid" onClick={() => change('answer', q.ID, true)}>
-                    Accept
+        ))}
+        {data.clipID && (
+          <section className="sheet invite">
+            <h2>Received text</h2>
+            <pre>{data.clip}</pre>
+            <div className="tools">
+              <button onClick={() => clipboard(false)}>Copy to clipboard</button>
+              <button onClick={() => change('dismiss', data.clipID)}>Dismiss</button>
+            </div>
+          </section>
+        )}
+        <div className="columns">
+          <div>
+            <section className="sheet">
+              <h2>Devices {!!peers.length && <span>{peers.length}</span>}</h2>
+              {!peers.length && !data.local && (
+                <p>Searching… Run jend nearby on the other computer using the same Wi-Fi.</p>
+              )}
+              {peers.map((p) => (
+                <div className="device" key={p.ID}>
+                  <button
+                    className="pick"
+                    disabled={busy}
+                    aria-pressed={selected.includes(p.ID)}
+                    onClick={() => {
+                      pick((sel) =>
+                        sel.includes(p.ID) ? sel.filter((id) => id !== p.ID) : [...sel, p.ID],
+                      )
+                      setPin('')
+                      queue(false)
+                      setMessage('')
+                    }}
+                  >
+                    <Laptop />
+                    <span>
+                      {p.Name}
+                      {p.Favorite && <Star size={16} fill="currentColor" />}
+                      <small>
+                        {p.Online ? 'Online' : 'Offline'} · {p.ID.slice(0, 12)}
+                      </small>
+                    </span>
+                    {selected.includes(p.ID) && <Check />}
                   </button>
-                  <button onClick={() => change('answer', q.ID)}>Decline</button>
+                  <details>
+                    <summary
+                      aria-label={'Trust settings for ' + p.Name}
+                      title="Fingerprint and trust"
+                    >
+                      <Info />
+                    </summary>
+                    <code>{p.ID}</code>
+                    {p.Favorite ? (
+                      <>
+                        <label>
+                          <input
+                            type="checkbox"
+                            checked={p.Auto}
+                            onChange={(e) => {
+                              const Auto = e.target.checked
+                              setData({
+                                ...data,
+                                devices: data.devices.map((d) =>
+                                  d.ID === p.ID ? { ...d, Auto } : d,
+                                ),
+                              })
+                              void change('auto', p.ID, Auto)
+                            }}
+                          />
+                          Auto-save files from this device
+                        </label>
+                        <button
+                          onClick={() => {
+                            if (confirm('Forget this device and discard any queued files for it?'))
+                              void change('forget', p.ID)
+                          }}
+                        >
+                          Forget device
+                        </button>
+                      </>
+                    ) : (
+                      <>
+                        <p>Compare this fingerprint with the other screen before saving.</p>
+                        <button onClick={() => change('favorite', p.ID)}>
+                          <Star />
+                          Fingerprints match · Add favorite
+                        </button>
+                      </>
+                    )}
+                  </details>
                 </div>
-              </section>
-            ))}
-            {data.clipID && (
-              <section className="sheet invite">
-                <h2>Received text</h2>
-                <pre>{data.clip}</pre>
-                <div className="tools">
-                  <button onClick={() => clipboard(false)}>Copy to clipboard</button>
-                  <button onClick={() => change('dismiss', data.clipID)}>Dismiss</button>
-                </div>
-              </section>
-            )}
-            <div className="columns">
-              <div>
-                <section className="sheet">
-                  <h2>
-                    Devices <span>{peers.length}</span>
-                  </h2>
-                  {!peers.length && (
-                    <p className="empty">
-                      Waiting for another device. Open JEND Nearby on the same Wi-Fi or add a device
-                      below.
-                    </p>
-                  )}
-                  {peers.map((p) => (
-                    <div className="device" key={p.ID}>
+              ))}
+              <details>
+                <summary>
+                  Add by address <ChevronDown />
+                </summary>
+                <form
+                  onSubmit={async (e) => {
+                    e.preventDefault()
+                    const form = e.currentTarget,
+                      v = new FormData(form)
+                    if (
+                      await change('add', String(v.get('id')), false, {
+                        Address: String(v.get('address')),
+                        Name: String(v.get('name')),
+                      })
+                    )
+                      form.reset()
+                  }}
+                >
+                  <input
+                    required
+                    name="name"
+                    placeholder="Device label"
+                    aria-label="Device label"
+                  />
+                  <input
+                    required
+                    name="id"
+                    placeholder="Full fingerprint"
+                    aria-label="Full fingerprint"
+                  />
+                  <input
+                    required
+                    name="address"
+                    placeholder="Private IP:port"
+                    aria-label="Private IP and port"
+                  />
+                  <button>Add device</button>
+                </form>
+              </details>
+            </section>
+            <section className="sheet local-details">
+              <h2>This device</h2>
+              <details>
+                <summary>
+                  Fingerprint and inbox <ChevronDown />
+                </summary>
+                <code>{data.id}</code>
+                <p>{data.inbox}</p>
+              </details>
+              <details>
+                <summary>
+                  Receiver PIN · {data.pin ? 'On' : 'Off'} <ChevronDown />
+                </summary>
+                <p>All senders need this PIN until JEND stops.</p>
+                <form
+                  onSubmit={async (e) => {
+                    e.preventDefault()
+                    const form = e.currentTarget
+                    if (
+                      await change('pin', '', false, { Pin: String(new FormData(form).get('pin')) })
+                    )
+                      form.reset()
+                  }}
+                >
+                  <input
+                    name="pin"
+                    required
+                    type="password"
+                    pattern="[0-9]{6,12}"
+                    placeholder="6–12 digits"
+                    aria-label="New receiver PIN"
+                  />
+                  <button>Set PIN</button>
+                </form>
+                {data.pin && <button onClick={() => change('pin')}>Remove PIN</button>}
+              </details>
+            </section>
+          </div>
+          <div>
+            <section className="sheet">
+              <div className="tools">
+                <button
+                  aria-pressed={!textMode}
+                  disabled={busy}
+                  onClick={() => {
+                    mode(false)
+                    setMessage('')
+                  }}
+                >
+                  <Files /> Files
+                </button>
+                <button
+                  aria-pressed={textMode}
+                  disabled={busy}
+                  onClick={() => {
+                    mode(true)
+                    setMessage('')
+                  }}
+                >
+                  <FileText /> Text
+                </button>
+              </div>
+              {textMode ? (
+                <>
+                  <textarea
+                    aria-label="Text to send"
+                    placeholder="Type or paste text…"
+                    value={note}
+                    disabled={busy}
+                    onChange={(e) => {
+                      setNote(e.target.value)
+                      setMessage('')
+                    }}
+                  />
+                  <button disabled={busy} onClick={() => clipboard(true)}>
+                    <Clipboard />
+                    Paste
+                  </button>
+                  {new Blob([note]).size > 48000 && <p role="alert">Keep text under 48 KB.</p>}
+                </>
+              ) : (
+                <>
+                  <input
+                    type="file"
+                    hidden
+                    multiple
+                    ref={picker}
+                    onChange={(e) => {
+                      void load(e.target.files)
+                      e.target.value = ''
+                    }}
+                  />
+                  <button
+                    className="drop"
+                    disabled={busy}
+                    onClick={() => picker.current?.click()}
+                    onDragOver={(e) => e.preventDefault()}
+                    onDrop={(e) => {
+                      e.preventDefault()
+                      if (
+                        [...e.dataTransfer.items].some(
+                          (item) => item.webkitGetAsEntry?.()?.isDirectory,
+                        )
+                      ) {
+                        setError('Select Folder to include a directory.')
+                        return
+                      }
+                      void load(e.dataTransfer.files)
+                    }}
+                  >
+                    <FileUp />
+                    <strong>{file ? file.name : 'Choose or drop files'}</strong>
+                    {file && <span>{format(file.size)}</span>}
+                  </button>
+                  <div className="tools">
+                    <button disabled={busy} onClick={() => chooseFolder(load)}>
+                      <Folder />
+                      Folder
+                    </button>
+                    {file && (
                       <button
-                        className="pick"
                         disabled={busy}
-                        aria-pressed={selected.includes(p.ID)}
+                        aria-label="Remove file"
+                        title="Remove file"
                         onClick={() => {
-                          pick((sel) =>
-                            sel.includes(p.ID) ? sel.filter((id) => id !== p.ID) : [...sel, p.ID],
-                          )
-                          setPin('')
-                          queue(false)
+                          setFile(undefined)
                           setMessage('')
                         }}
                       >
-                        <Laptop />
-                        <span>
-                          {p.Name}
-                          {p.Favorite && <Star size={16} fill="currentColor" />}
-                          <small>
-                            {p.Online ? 'Online' : 'Offline'} · {p.ID.slice(0, 12)}
-                          </small>
-                        </span>
-                        {selected.includes(p.ID) && <Check />}
+                        <X />
                       </button>
-                      <details>
-                        <summary>
-                          Device trust <ChevronDown />
-                        </summary>
-                        <code>{p.ID}</code>
-                        {p.Favorite ? (
-                          <>
-                            <label>
-                              <input
-                                type="checkbox"
-                                checked={p.Auto}
-                                onChange={(e) => {
-                                  const Auto = e.target.checked
-                                  setData({
-                                    ...data,
-                                    devices: data.devices.map((d) =>
-                                      d.ID === p.ID ? { ...d, Auto } : d,
-                                    ),
-                                  })
-                                  void change('auto', p.ID, Auto)
-                                }}
-                              />
-                              Auto-save files from this device
-                            </label>
-                            <button
-                              onClick={() => {
-                                if (confirm('Forget this device and discard any queued files for it?'))
-                                  void change('forget', p.ID)
-                              }}
-                            >
-                              Forget device
-                            </button>
-                          </>
-                        ) : (
-                          <>
-                            <p>Compare this fingerprint with the other screen before saving.</p>
-                            <button onClick={() => change('favorite', p.ID)}>
-                              <Star />
-                              Fingerprints match · Add favorite
-                            </button>
-                          </>
-                        )}
-                      </details>
-                    </div>
-                  ))}
-                  <details>
-                    <summary>
-                      Add by address <ChevronDown />
-                    </summary>
-                    <form
-                      onSubmit={async (e) => {
-                        e.preventDefault()
-                        const form = e.currentTarget,
-                          v = new FormData(form)
-                        if (
-                          await change('add', String(v.get('id')), false, {
-                            Address: String(v.get('address')),
-                            Name: String(v.get('name')),
-                          })
-                        )
-                          form.reset()
-                      }}
-                    >
-                      <input
-                        required
-                        name="name"
-                        placeholder="Device label"
-                        aria-label="Device label"
-                      />
-                      <input
-                        required
-                        name="id"
-                        placeholder="Full fingerprint"
-                        aria-label="Full fingerprint"
-                      />
-                      <input
-                        required
-                        name="address"
-                        placeholder="Private IP:port"
-                        aria-label="Private IP and port"
-                      />
-                      <button>Add device</button>
-                    </form>
-                  </details>
-                </section>
-                <section className="sheet">
-                  <h2>This device</h2>
-                  <p>{data.name} · Fingerprint</p>
-                  <code>{data.id}</code>
-                  <p>Inbox · {data.inbox}</p>
-                  <details>
-                    <summary>
-                      Receiver PIN · {data.pin ? 'On' : 'Off'} <ChevronDown />
-                    </summary>
-                    <p>Applies to all senders until JEND stops. Use a separate PIN for each device.</p>
-                    <form
-                      onSubmit={async (e) => {
-                        e.preventDefault()
-                        const form = e.currentTarget
-                        if (
-                          await change('pin', '', false, { Pin: String(new FormData(form).get('pin')) })
-                        )
-                          form.reset()
-                      }}
-                    >
-                      <input
-                        name="pin"
-                        required
-                        type="password"
-                        pattern="[0-9]{6,12}"
-                        placeholder="6–12 digits"
-                        aria-label="New receiver PIN"
-                      />
-                      <button>Set PIN</button>
-                    </form>
-                    {data.pin && <button onClick={() => change('pin')}>Remove PIN</button>}
-                  </details>
-                </section>
-              </div>
-              <div>
-                <section className="sheet">
-                  <div className="tools">
-                    <button aria-pressed={!textMode} disabled={busy} onClick={() => mode(false)}>
-                      Files
-                    </button>
-                    <button aria-pressed={textMode} disabled={busy} onClick={() => mode(true)}>
-                      Text
-                    </button>
+                    )}
                   </div>
-                  {textMode ? (
-                    <>
-                      <textarea
-                        placeholder="Type a note or paste text"
-                        value={note}
-                        disabled={busy}
-                        onChange={(e) => setNote(e.target.value)}
-                      />
-                      <button disabled={busy} onClick={() => clipboard(true)}>
-                        <Clipboard />
-                        Read clipboard once
-                      </button>
-                      <p>
-                        Check the text before sending. Copying on the receiving side needs approval.
-                      </p>
-                    </>
-                  ) : (
-                    <>
-                      <input
-                        type="file"
-                        hidden
-                        multiple
-                        ref={picker}
-                        onChange={(e) => {
-                          void load(e.target.files)
-                          e.target.value = ''
-                        }}
-                      />
-                      <button
-                        className="drop"
-                        disabled={busy}
-                        onClick={() => picker.current?.click()}
-                        onDragOver={(e) => e.preventDefault()}
-                        onDrop={(e) => {
-                          e.preventDefault()
-                          void load(e.dataTransfer.files)
-                        }}
-                      >
-                        <FileUp />
-                        <strong>{file ? file.name : 'Drop files here'}</strong>
-                        <span>{file ? format(file.size) : 'or browse this computer'}</span>
-                      </button>
-                      <div className="tools">
-                        <button disabled={busy} onClick={() => chooseFolder(load)}>
-                          <Folder />
-                          Choose folder
-                        </button>
-                        {file && (
-                          <button disabled={busy} onClick={() => setFile(undefined)}>
-                            <X />
-                            Clear
-                          </button>
-                        )}
-                      </div>
-                      <p>
-                        Single file up to 512 MiB. Multiple files and folders arrive as one ZIP, up to
-                        128 MiB.
-                      </p>
-                    </>
-                  )}
-                  {targets.length === 1 && !hasOffline && (
+                </>
+              )}
+              {targets.length === 1 && !hasOffline && (
+                <input
+                  type="password"
+                  placeholder="Receiver PIN, if requested"
+                  aria-label="Receiver PIN"
+                  disabled={busy}
+                  autoComplete="off"
+                  inputMode="numeric"
+                  value={pin}
+                  onChange={(e) => setPin(e.target.value)}
+                />
+              )}
+              {hasOffline && pin && (
+                <button onClick={() => setPin('')} disabled={busy}>
+                  Remove PIN to queue
+                </button>
+              )}
+              {hasOffline &&
+                (textMode ? (
+                  <p role="alert">Only files can be queued for an offline device.</p>
+                ) : (
+                  <label>
                     <input
-                      type="password"
-                      placeholder="Receiver PIN, if requested"
-                      aria-label="Receiver PIN"
+                      type="checkbox"
+                      checked={offline}
                       disabled={busy}
-                      inputMode="numeric"
-                      value={pin}
-                      onChange={(e) => setPin(e.target.value)}
+                      onChange={(e) => queue(e.target.checked)}
                     />
-                  )}
-                  {hasOffline && (
-                    <label>
-                      <input
-                        type="checkbox"
-                        checked={offline}
-                        disabled={busy}
-                        onChange={(e) => queue(e.target.checked)}
-                      />
-                      Keep an encrypted copy on this computer for up to 24 hours. Send once when the
-                      favorite returns.
-                    </label>
-                  )}
-                  <button
-                    className="solid send"
-                    disabled={
-                      busy ||
-                      !targets.length ||
-                      targets.length !== selected.length ||
-                      (hasOffline && (!offline || textMode || !!pin)) ||
-                      (textMode ? !note || new Blob([note]).size > 48000 : !file)
-                    }
-                    onClick={send}
-                  >
-                    {targets.length
-                      ? 'Send to ' + targets.length + (targets.length === 1 ? ' device' : ' devices')
-                      : 'Choose a device'}
-                  </button>
-                  {busy && message.startsWith('Waiting') && (
-                    <button onClick={() => controller.current?.abort()}>Cancel transfer</button>
-                  )}
-                  <div role="status">{message}</div>
-                </section>
-                {!!data.queue.length && (
-                  <section className="sheet">
-                    <h2>Delivery queue</h2>
-                    {data.queue.map((j) => (
-                      <div key={j.ID}>
-                        <p>
-                          {j.File.Name} → {peers.find((p) => p.ID === j.Target)?.Name} ·{' '}
-                          {j.Tried ? 'Attempted · Check receipt' : 'Waiting'} · Expires{' '}
-                          {new Date(j.Expires * 1000).toLocaleString()}
-                        </p>
-                        <div className="tools">
-                          {j.Tried && <button onClick={() => change('retry', j.ID)}>Retry</button>}
-                          <button onClick={() => change('cancel', j.ID)}>Discard</button>
-                        </div>
-                      </div>
-                    ))}
-                  </section>
-                )}
-                <section className="sheet">
-                  <h2>Activity</h2>
-                  {!data.history?.length ? (
-                    <p>Incoming files and deliveries appear here during this session.</p>
-                  ) : (
-                    <>
-                      {data.history.map((h, i) => (
-                        <div className="event" key={i}>
-                          <strong>
-                            {h.Action} · {h.Device}
-                          </strong>
-                          <p>{h.Name}</p>
-                        </div>
-                      ))}
-                      <button onClick={() => change('clear')}>Clear activity</button>
-                    </>
-                  )}
-                </section>
-              </div>
-            </div>
-          </>
-        )}
-      </div>
-    </main>
+                    Queue an encrypted copy for up to 24 hours. Send once when the favorite returns.
+                  </label>
+                ))}
+              <button
+                className="primary send"
+                disabled={
+                  busy ||
+                  !targets.length ||
+                  targets.length !== selected.length ||
+                  (hasOffline && (!offline || textMode || !!pin)) ||
+                  (textMode ? !note || new Blob([note]).size > 48000 : !file)
+                }
+                onClick={send}
+              >
+                {targets.length
+                  ? 'Send to ' + targets.length + (targets.length === 1 ? ' device' : ' devices')
+                  : 'Choose a device'}
+              </button>
+              {busy && message.startsWith('Waiting') && (
+                <button onClick={() => controller.current?.abort()}>Cancel transfer</button>
+              )}
+              <div role="status">{message}</div>
+            </section>
+            {!!data.queue.length && (
+              <section className="sheet">
+                <h2>Delivery queue</h2>
+                {data.queue.map((j) => (
+                  <div key={j.ID}>
+                    <p>
+                      {j.File.Name} → {peers.find((p) => p.ID === j.Target)?.Name} ·{' '}
+                      {j.Tried ? 'Attempted · Check receipt' : 'Waiting'} · Expires{' '}
+                      {new Date(j.Expires * 1000).toLocaleString()}
+                    </p>
+                    <div className="tools">
+                      {j.Tried && <button onClick={() => change('retry', j.ID)}>Retry</button>}
+                      <button onClick={() => change('cancel', j.ID)}>Discard</button>
+                    </div>
+                  </div>
+                ))}
+              </section>
+            )}
+            {!!data.history?.length && (
+              <section className="sheet">
+                <h2>Activity</h2>
+                {data.history.map((h, i) => (
+                  <div className="event" key={i}>
+                    <strong>
+                      {h.Action} · {h.Device}
+                    </strong>
+                    <p>{h.Name}</p>
+                  </div>
+                ))}
+                <button onClick={() => change('clear')}>Clear activity</button>
+              </section>
+            )}
+          </div>
+        </div>
+      </section>
+    </Shell>
   )
 }

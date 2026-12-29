@@ -1,188 +1,599 @@
-import {ShareFile} from './ShareFile'
 import { useEffect, useRef, useState } from 'react'
-import { ArrowDownLeft, ArrowUpRight, Check, Copy, File, FileText, Link, QrCode, Terminal, X } from 'lucide-react'
-import { QRCodeSVG } from 'qrcode.react'
+import {
+  ArrowDownLeft,
+  ArrowRight,
+  ArrowUpRight,
+  Check,
+  Files,
+  FileText,
+  FolderOpen,
+  Plus,
+  LoaderCircle,
+  ClipboardPaste,
+  Camera,
+  ScanLine,
+} from 'lucide-react'
+import { Capture, ReceivedItem, ReadPhoto } from './capture/Media'
+import { Photo, isPhoto } from './capture/Photo'
+import { PhoneInbox } from './capture/PhoneLink'
+import { FileQueue } from './FileQueue'
+import { Shell, CodeField, Pair } from './Shell'
+import { Parcel } from './Parcel'
 import { JendWebRTC } from './lib/webrtc'
-import { makeWebCode, receiveArgument, webCodeFromLink } from './lib/transferCode'
-import { receiveOne, saveIncoming, type Incoming } from './lib/incomingTransfer'
-import {bundle,chooseFolder} from './lib/bundle'
-import './desk.css'
+import { makeWebCode, roomInput } from './lib/transferCode'
+import { receiveOne, type Incoming } from './lib/incomingTransfer'
+import {
+  bundle,
+  chooseFolder,
+  validateSelection,
+  droppedFiles,
+  type BundleOptions,
+} from './lib/bundle'
 
 type Phase = 'idle' | 'opening' | 'waiting' | 'moving' | 'received' | 'sent' | 'error'
-const bytes = (n:number) => n < 1024 ? n+' B' : n < 1048576 ? (n/1024).toFixed(1)+' KB' : (n/1048576).toFixed(1)+' MB'
+const bytes = (n: number) =>
+  n < 1024
+    ? n + ' B'
+    : n < 1048576
+      ? (n / 1024).toFixed(1) + ' KiB'
+      : (n / 1048576).toFixed(1) + ' MiB'
+const parse = (s: string) => roomInput(s, '/receive', location.origin)
 
-function Folder() {
-  return <svg aria-hidden="true" viewBox="0 0 112 82" className="parcel" shapeRendering="crispEdges">
-    <path fill="#d6cafa" d="M8 68h92v6H8zM19 74h68v3H19z"/>
-    <path fill="#261a49" d="M14 16h30v5h6v5h40v4h5v33h-5v6H14v-5H9V21h5z"/>
-    <path fill="#a98aff" d="M14 21h26v5h6v5h44v31H14z"/>
-    <path fill="#312250" d="M29 10h42v5h6v5h6v30H29z"/>
-    <path fill="#fffdf9" d="M33 14h34v11h12v22H33z"/>
-    <path fill="#ad8afc" d="M38 21h21v3H38zM38 28h32v3H38z"/>
-    <path fill="#261a49" d="M21 35h82v12h-4v11h-4v7h-6v4H14V55h3V44h4z"/>
-    <path fill="#7946ef" d="M25 39h73v6h-4v11h-4v7H19v-7h3V45h3z"/>
-    <path fill="#aa86ff" d="M25 39h73v4H25z"/>
-    <path fill="#fff" d="M57 46h9v9h-4v-3h-4v4h-4v4h-5v-5h4v-4h4z"/>
-    <path fill="#7946ef" d="M94 5h4v5h5v4h-5v5h-4v-5h-5v-4h5zM7 4h4v4H7zM2 36h4v4H2z"/>
-  </svg>
-}
-export function TransferDesk({embedded}:{embedded?:'send'|'receive'}) {
-  const [sending, setSending] = useState(embedded ? embedded==='send' : location.pathname!=='/receive')
+export function TransferDesk({ embedded }: { embedded?: 'send' | 'receive' }) {
+  const [sending, setSending] = useState(
+    embedded ? embedded === 'send' : location.pathname !== '/receive',
+  )
   const [phase, setPhase] = useState<Phase>('idle')
-  const [room,setRoom] = useState(() => webCodeFromLink(location.pathname,location.hash.startsWith('#code=')?location.hash.slice(1):location.search))
-  const [textMode,setTextMode]=useState(false)
-  const [text,setText]=useState('')
-  const [file,setFile]=useState<File>()
-  const [result,setResult]=useState<Incoming>()
-  const [error,setError]=useState('')
-  const [progress,setProgress]=useState(0)
-  const [drag,setDrag]=useState(false)
-  const [copied,setCopied]=useState('')
-  const [seconds,setSeconds]=useState(240)
-  const [packing,setPacking]=useState(false)
-  const [count,setCount]=useState(0)
-  const picker=useRef<HTMLInputElement>(null)
-  const rtc=useRef<JendWebRTC|null>(null)
-  const stop=useRef<()=>void>(()=>{})
-  const size=textMode ? new TextEncoder().encode(text).length : file?.size
-  const url=location.origin+'/receive#code='+encodeURIComponent(room)
-  const busy=phase==='opening'||phase==='waiting'||phase==='moving'
-  useEffect(()=>()=>stop.current(),[])
-  useEffect(()=>{
-    if (!busy) return
-    const guard=(event:BeforeUnloadEvent)=>{event.preventDefault();event.returnValue=true}
-    window.addEventListener('beforeunload',guard)
-    return ()=>window.removeEventListener('beforeunload',guard)
-  },[busy])
-  function reset(clear:boolean) {
-    stop.current();setPhase('idle');setError('');setResult(undefined);setCopied('');setProgress(0)
-    if(clear){setRoom('');setFile(undefined);setText('')}
+  const [room, setRoom] = useState('')
+  const [input, setInput] = useState(() => parse(location.href))
+  const [textMode, setTextMode] = useState(false)
+  const [text, setText] = useState('')
+  const [files, setFiles] = useState<File[]>([])
+  const [result, setResult] = useState<Incoming>()
+  const [error, setError] = useState('')
+  const [capture, setCapture] = useState<'camera' | 'scan'>()
+  const [paired, setPaired] = useState(false)
+  const [pairID, setPairID] = useState(0)
+  const [options, setOptions] = useState<BundleOptions>({})
+  const [saved, setSaved] = useState(false)
+  const [packed, setPacked] = useState(0)
+  const [progress, setProgress] = useState(0)
+  const [drag, setDrag] = useState(false)
+  const [seconds, setSeconds] = useState(240)
+  const [negotiating, setNegotiating] = useState(false)
+  const [name, setName] = useState('')
+  const picker = useRef<HTMLInputElement>(null)
+  const rtc = useRef<JendWebRTC | null>(null)
+  const stop = useRef<() => void>(() => {})
+  const idle = phase === 'idle' || phase === 'error'
+  const busy = phase === 'opening' || phase === 'waiting' || phase === 'moving'
+  const zipped = files.length > 1 || !!files[0]?.webkitRelativePath
+  const photo = files.length === 1 && !zipped && isPhoto(files[0])
+  const textBytes = new TextEncoder().encode(text).length
+  const canDrop = idle && sending && !capture
+  useEffect(() => () => stop.current(), [])
+  useEffect(() => {
+    if (!busy && (phase !== 'received' || saved)) return
+    const guard = (event: BeforeUnloadEvent) => {
+      event.preventDefault()
+      event.returnValue = true
+    }
+    window.addEventListener('beforeunload', guard)
+    return () => window.removeEventListener('beforeunload', guard)
+  }, [busy, phase, saved])
+  function reset() {
+    stop.current()
+    setPhase('idle')
+    setError('')
+    setResult(undefined)
+    setSaved(false)
+    setProgress(0)
+    setDrag(false)
   }
-  async function select(files:FileList|null){
-    if(!files?.length||packing)return
-    const list=Array.from(files)
-    setFile(undefined);setError('');setPacking(true)
-    try{setFile(await bundle(list));setCount(list.length)}
-    catch(e){setError(e instanceof Error?e.message:'Could not read these files.')}
-    finally{setPacking(false)}
+  function select(list: FileList | File[] | null) {
+    if (!list?.length) return
+    const next = [...files, ...list]
+    try {
+      validateSelection(next)
+      if (!files.length) setOptions({})
+      setFiles(next)
+      setTextMode(false)
+      setError('')
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not read these files.')
+    }
   }
-  async function copy(value:string,label:string) {
-    try{await navigator.clipboard.writeText(value);setCopied(label);setTimeout(()=>setCopied(''),2000)}
-    catch{setError('Clipboard unavailable. Select the code and copy it manually.')}
-  }
+  useEffect(() => {
+    if (!canDrop) {
+      const prevent = (e: DragEvent) => {
+        if (e.dataTransfer?.types.includes('Files')) e.preventDefault()
+      }
+      window.addEventListener('dragover', prevent)
+      window.addEventListener('drop', prevent)
+      return () => {
+        window.removeEventListener('dragover', prevent)
+        window.removeEventListener('drop', prevent)
+      }
+    }
+    function paste(e: ClipboardEvent) {
+      if (
+        !e.clipboardData ||
+        e.target instanceof HTMLTextAreaElement ||
+        e.target instanceof HTMLInputElement
+      )
+        return
+      if (e.clipboardData.files.length) {
+        e.preventDefault()
+        select(e.clipboardData.files)
+        return
+      }
+      const note = e.clipboardData.getData('text/plain')
+      if (!note) return
+      e.preventDefault()
+      const code = parse(note)
+      if (!embedded && code && /^https?:\/\//i.test(note.trim())) {
+        setSending(false)
+        setInput(code)
+        history.replaceState(null, '', '/receive')
+      } else {
+        setTextMode(true)
+        setText((old) => (old ? old + '\n' + note : note))
+      }
+      setError('')
+    }
+    function over(e: DragEvent) {
+      if (!e.dataTransfer?.types.includes('Files')) return
+      e.preventDefault()
+      setDrag(true)
+    }
+    function leave(e: DragEvent) {
+      if (!e.relatedTarget) setDrag(false)
+    }
+    function drop(e: DragEvent) {
+      setDrag(false)
+      if (!e.dataTransfer?.types.includes('Files')) return
+      e.preventDefault()
+      droppedFiles(e.dataTransfer)
+        .then(select)
+        .catch((err) => setError(err.message))
+    }
+    window.addEventListener('paste', paste)
+    window.addEventListener('dragover', over)
+    window.addEventListener('dragleave', leave)
+    window.addEventListener('drop', drop)
+    return () => {
+      window.removeEventListener('paste', paste)
+      window.removeEventListener('dragover', over)
+      window.removeEventListener('dragleave', leave)
+      window.removeEventListener('drop', drop)
+    }
+  })
   async function begin() {
-    if(busy)return
-    const code=sending?makeWebCode():receiveArgument(room)
-    if(!code){setError('Enter the six characters exactly as shown, or a three-word web room.');return}
-    if(sending&&textMode&&(size ?? 0)>48000){setError('Keep text under 48 KB or send a file.');return}
-    reset(false);setRoom(code);setSeconds(240);setPhase('opening')
-    let peer:JendWebRTC
-    try{peer=new JendWebRTC()}catch{setPhase('error');setError('This browser cannot start WebRTC. Try a recent browser.');return}
-    rtc.current=peer
-    const active=()=>rtc.current===peer
-    const fail=(message:string)=>{if(active()){stop.current();setPhase('error');setError(message)}}
-    const expires=Date.now()+240000
-    let deadline=setTimeout(()=>fail('Connection timed out. Check your network and try again.'),15000)
-    const countdown=setInterval(()=>{
-      const left=Math.ceil((expires-Date.now())/1000)
-      setSeconds(Math.max(0,left))
-      if(left<=0)fail('The room expired. Start a new transfer.')
-    },1000)
-    stop.current=()=>{
-      rtc.current=null;clearInterval(countdown);clearTimeout(deadline)
-      peer.onMessageReceived=peer.onDataChannelOpen=peer.onDataChannelClose=peer.onError=undefined
+    if (!idle) return
+    const code = sending ? makeWebCode() : parse(input)
+    if (!code) {
+      setError('Enter a six-character code, three-word room or transfer link.')
+      return
+    }
+    if (sending && textMode && textBytes > 48000) {
+      setError('Keep text under 48 KB or send a file.')
+      return
+    }
+    reset()
+    setNegotiating(false)
+    setRoom(code)
+    setSeconds(240)
+    setPhase('opening')
+    let file: File | undefined
+    if (sending && !textMode) {
+      const controller = new AbortController()
+      stop.current = () => controller.abort()
+      try {
+        file = await bundle(files, options, controller.signal)
+        if (!controller.signal.aborted) setPacked(file.size)
+      } catch (e) {
+        if (!controller.signal.aborted) {
+          setPhase('error')
+          setError(e instanceof Error ? e.message : 'Could not prepare these files.')
+        }
+        return
+      }
+      if (controller.signal.aborted) return
+    }
+    const size = textMode ? textBytes : file?.size
+    setName(sending ? (file?.name ?? 'Text note') : '')
+    let peer: JendWebRTC
+    try {
+      peer = new JendWebRTC()
+    } catch {
+      setPhase('error')
+      setError('This browser cannot start WebRTC. Try a recent browser.')
+      return
+    }
+    rtc.current = peer
+    peer.onPeerFound = () => {
+      if (rtc.current === peer) setNegotiating(true)
+    }
+    const active = () => rtc.current === peer
+    const fail = (message: string) => {
+      if (active()) {
+        stop.current()
+        setPhase('error')
+        setError(message)
+      }
+    }
+    const expires = Date.now() + 240000
+    let deadline = setTimeout(
+      () => fail('Connection timed out. Check your network and try again.'),
+      15000,
+    )
+    const countdown = setInterval(() => {
+      const left = Math.ceil((expires - Date.now()) / 1000)
+      setSeconds(Math.max(0, left))
+      if (left <= 0) fail('The room expired. Start a new transfer.')
+    }, 1000)
+    stop.current = () => {
+      rtc.current = null
+      clearInterval(countdown)
+      clearTimeout(deadline)
+      peer.onPeerFound = undefined
+      peer.onMessageReceived =
+        peer.onDataChannelOpen =
+        peer.onDataChannelClose =
+        peer.onError =
+          undefined
       peer.disconnect()
     }
-    const opened=()=>{
-      clearInterval(countdown);clearTimeout(deadline)
-      deadline=setTimeout(()=>fail('The peer did not confirm receipt. Check the other device before retrying.'),600000)
+    const opened = () => {
+      clearInterval(countdown)
+      clearTimeout(deadline)
+      deadline = setTimeout(
+        () => fail('The peer did not confirm receipt. Check the other device before retrying.'),
+        600000,
+      )
       setPhase('moving')
     }
-    if(sending){
-      peer.onError=fail
-      peer.onDataChannelClose=()=>fail('Connection closed before receipt. Check the other device.')
-      peer.onMessageReceived=data=>{
-        if(!active()||typeof data!=='string')return
-        try{
-          const ack=JSON.parse(data)
-          if(ack.type==='received'&&ack.size===size){stop.current();setPhase('sent')}
-        }catch{return}
+    if (sending) {
+      peer.onError = fail
+      peer.onDataChannelClose = () =>
+        fail('Connection closed before receipt. Check the other device.')
+      peer.onMessageReceived = (data) => {
+        if (!active() || typeof data !== 'string') return
+        try {
+          const ack = JSON.parse(data)
+          if (ack.type === 'received' && ack.size === size) {
+            stop.current()
+            setPhase('sent')
+          }
+        } catch {
+          return
+        }
       }
-      peer.onDataChannelOpen=async()=>{
-        if(!active())return
+      peer.onDataChannelOpen = async () => {
+        if (!active()) return
         opened()
-        try{
-          if(textMode){peer.sendData(JSON.stringify({type:'text',payload:text}));setProgress(99)}
-          else if(file)await peer.sendFile(file,n=>{if(active())setProgress(n)})
-        }catch{fail('Sending stopped. Check both devices and try again.')}
+        try {
+          if (textMode) {
+            peer.sendData(JSON.stringify({ type: 'text', payload: text }))
+            setProgress(99)
+          } else if (file)
+            await peer.sendFile(file, (n) => {
+              if (active()) setProgress(n)
+            })
+        } catch {
+          fail('Sending stopped. Check both devices and try again.')
+        }
       }
-    }else{
-      peer.onDataChannelOpen=opened
-      receiveOne(peer,(_,n)=>setProgress(n),item=>{
-        if(active()){stop.current();setResult(item);setPhase('received')}
-      },fail,n=>peer.sendData(JSON.stringify({type:'received',size:n})))
+    } else {
+      peer.onDataChannelOpen = opened
+      receiveOne(
+        peer,
+        (label, n) => {
+          setName(label)
+          setProgress(n)
+        },
+        (item) => {
+          if (active()) {
+            stop.current()
+            setResult(item)
+            setPhase('received')
+          }
+        },
+        fail,
+        (n) => peer.sendData(JSON.stringify({ type: 'received', size: n })),
+      )
     }
-    try{
-      if(sending)await peer.startAsSender()
-      if(!active())return
-      await peer.connectSignalingServer(code,sending)
-      if(!active())return
+    try {
+      if (sending) await peer.startAsSender()
+      if (!active()) return
+      await peer.connectSignalingServer(code, sending, 'transfer')
+      if (!active()) return
       clearTimeout(deadline)
-      if(!sending) deadline=setTimeout(()=>fail('No sender found. Check the code and keep the sending tab open.'),30000)
-      setPhase(prev=>prev==='opening'?'waiting':prev)
-    }catch{fail('Could not open the transfer room. Check your connection and try again.')}
+      if (!sending)
+        deadline = setTimeout(() => fail('Could not connect. Ask for a fresh code.'), 15000)
+      setPhase((prev) => (prev === 'opening' ? 'waiting' : prev))
+    } catch {
+      fail('Could not open the transfer room. Check your connection and try again.')
+    }
   }
-  const idle=phase==='idle'||phase==='error'
-  return <main className={'desk'+(embedded?' embedded':'')}>
-    {!embedded&&<header><a className="wordmark" href="/">JEND<span>↗</span></a><nav>
-      <a href="/qr-help"><QrCode/>QR guide</a><a href="/console"><Terminal/>Console</a>
-      <a href="https://github.com/darkprince558/JEND/releases" target="_blank" rel="noreferrer">Get CLI <ArrowUpRight/></a>
-    </nav></header>}
-    <div className="workspace">
-      {!embedded&&<section className="intro">
-        <h1>Move files.<br/><em>Keep it simple.</em></h1>
-        <p>Send a file or a note straight to another browser. No account needed.</p>
-        <a href="/connect"><span>↔</span> Open a two-way chat</a>
-        <a href="/nearby" className="near-link"><span>◎</span> Nearby devices</a>
-      </section>}
-      <section className="transfer" aria-label="Transfer">
-        {!embedded&&<div className="switcher">{[true,false].map(send=>
-          <button key={String(send)} aria-pressed={sending===send} disabled={busy||phase==='received'} onClick={()=>{
-            if(send===sending)return
-            reset(false);setSending(send);setRoom('');history.replaceState(null,'',send?'/':'/receive')
-          }}>{send?<ArrowUpRight/>:<ArrowDownLeft/>}{send?'Send':'Receive'}</button>)}</div>}
-        <div className="panel">
-          {idle&&sending&&<>
-            <div className="formats">{['File','Text'].map((label,i)=><button key={label} aria-pressed={textMode===!!i} onClick={()=>{setTextMode(!!i);setError('')}}>{i?<FileText/>:<File/>}{label}</button>)}</div>
-            {textMode?<textarea aria-label="Text to send" placeholder="Type or paste a note…" value={text} onChange={e=>setText(e.target.value)}/>:
-              <><input type="file" multiple hidden ref={picker} onChange={e=>{select(e.target.files);e.target.value=''}}/>
-              <button className={'drop'+(drag?' hover':'')} disabled={packing} onClick={()=>picker.current?.click()} onDragOver={e=>{e.preventDefault();setDrag(true)}} onDragLeave={()=>setDrag(false)} onDrop={e=>{e.preventDefault();setDrag(false);select(e.dataTransfer.files)}}>
-                <Folder/><strong>{packing?'Preparing files…':file?file.name:'Drop files here'}</strong>
-                <span>{file?bytes(file.size)+(count>1?' · '+count+' files':''):'or browse this device'}</span>
-              </button></>}
-            {!file&&!textMode&&<button className="plain" disabled={packing} onClick={()=>chooseFolder(select)}>Choose a folder</button>}
-            {file&&!textMode&&<button className="plain" onClick={()=>setFile(undefined)}><X/>Remove file</button>}
-            <button className="primary" disabled={textMode?!text.trim():!file} onClick={begin}>Create transfer code <ArrowUpRight/></button>
-          </>}
-          {idle&&!sending&&<form onSubmit={e=>{e.preventDefault();void begin()}}>
-            <h2>Enter a transfer code</h2><p>Ask the sender for their browser code. Uppercase and lowercase letters matter.</p>
-            <input aria-label="Transfer code" autoCapitalize="off" autoComplete="off" spellCheck={false} placeholder="ABC123" value={room} onChange={e=>{setRoom(e.target.value.trim());setError('')}}/>
-            <button className="primary" disabled={!room}>Join transfer <ArrowDownLeft/></button>
-          </form>}
-          <div role="status">
-            {phase==='opening'&&<h2>Opening room…</h2>}
-            {phase==='waiting'&&(sending?<><h2>Share this code</h2><p>On the other device, choose Receive or scan the QR code.</p>
-            <div className="pair"><QRCodeSVG value={url} size={112}/><div><strong>{room}</strong><small>Expires in {Math.floor(seconds/60)}:{String(seconds%60).padStart(2,'0')}</small></div></div>
-            <div className="formats">{['Code','Link'].map((label,i)=><button key={label} onClick={()=>copy(i?url:room,label)}>{copied===label?<><Check/>Copied</>:<>{i?<Link/>:<Copy/>}Copy {label.toLowerCase()}</>}</button>)}</div></>:<><h2>Looking for the sender…</h2><p>Keep both tabs open.</p></>)}
-            {phase==='moving'&&<><h2>{progress===99&&sending?'Confirming receipt…':(sending?'Sending':'Receiving')+' · '+progress+'%'}</h2><progress value={progress} max={100}/></>}
-            {phase==='received'&&result&&<><h2>Ready to save</h2><p>{result.name} · {bytes(result.blob.size)}</p><button className="primary" onClick={()=>saveIncoming(result)}>Save file <ArrowDownLeft/></button><ShareFile {...result}/></>}
-            {phase==='sent'&&<><h2>Received in the other browser</h2><p>The recipient can now save a copy to their device.</p></>}
-          </div>
-          {!idle&&<button className="plain" onClick={()=>reset(!busy)}>{busy?'Cancel transfer':sending?'Send another':'Done'}</button>}
-          {error&&<p role="alert">{error}</p>}
-        </div>
-        <footer>{busy?'Keep this tab open. Share the code privately.':sending?'Single file up to 512 MiB · ZIP batches up to 128 MiB':'Save only files you expect.'}</footer>
-      </section>
+  function finish() {
+    reset()
+    if (!busy) {
+      if (!sending) {
+        setInput('')
+        if (!embedded) history.replaceState(null, '', '/receive')
+      } else if (textMode) {
+        setText('')
+        setTextMode(false)
+      } else setFiles([])
+    }
+  }
+  if (capture)
+    return (
+      <Shell embedded={!!embedded}>
+        <section className="window">
+          <Capture
+            mode={capture}
+            onClose={() => setCapture(undefined)}
+            onFile={(file) => {
+              setCapture(undefined)
+              select([file])
+            }}
+            onScan={() => setCapture('scan')}
+          />
+        </section>
+      </Shell>
+    )
+  const fileActions = files.length ? (
+    <div className="actions">
+      <button className="secondary" onClick={() => picker.current?.click()}>
+        <Plus />
+        Add files
+      </button>
+      <button className="secondary" onClick={() => chooseFolder(select)}>
+        <FolderOpen />
+        Folder
+      </button>
     </div>
-  </main>
+  ) : (
+    <div className="shortcuts">
+      <button onClick={() => setCapture('camera')}>
+        <Camera />
+        Camera
+      </button>
+      <button aria-label="Scan document" onClick={() => setCapture('scan')}>
+        <ScanLine />
+        Scan
+      </button>
+      <button onClick={() => chooseFolder(select)}>
+        <FolderOpen />
+        Folder
+      </button>
+      <button
+        onClick={() => {
+          setTextMode(true)
+          setError('')
+        }}
+      >
+        <FileText />
+        {text ? 'Edit text' : 'Text'}
+      </button>
+    </div>
+  )
+  return (
+    <Shell embedded={!!embedded}>
+      <section className={'window' + (drag ? ' dragging' : '')} aria-label="Transfer">
+        {!embedded && idle && !paired && (
+          <div className="modes">
+            {[true, false].map((send) => (
+              <button
+                key={String(send)}
+                aria-pressed={sending === send}
+                onClick={() => {
+                  if (send === sending) return
+                  reset()
+                  setSending(send)
+                  history.replaceState(null, '', send ? '/' : '/receive')
+                }}
+              >
+                {send ? <ArrowUpRight /> : <ArrowDownLeft />}
+                {send ? 'Send' : 'Receive'}
+              </button>
+            ))}
+          </div>
+        )}
+        {idle && sending && (
+          <>
+            <input
+              type="file"
+              multiple
+              hidden
+              ref={picker}
+              onChange={(e) => {
+                select(e.target.files)
+                e.target.value = ''
+              }}
+            />
+            {textMode ? (
+              <div className="stack">
+                <div className="row">
+                  <h1>Send text</h1>
+                  <button
+                    className="plain"
+                    onClick={() => {
+                      setTextMode(false)
+                      setError('')
+                    }}
+                  >
+                    <Files />
+                    Files{files.length ? ' (' + files.length + ')' : ''}
+                  </button>
+                </div>
+                <textarea
+                  autoFocus
+                  aria-label="Text to send"
+                  placeholder="Type or paste a note, link or snippet…"
+                  value={text}
+                  onChange={(e) => {
+                    setText(e.target.value)
+                    setError('')
+                  }}
+                />
+                {textBytes > 40000 && <small>{textBytes.toLocaleString()} / 48,000 bytes</small>}
+              </div>
+            ) : (
+              <>
+                {!files.length ? (
+                  <button
+                    aria-label="Choose files"
+                    className="dropzone"
+                    onClick={() => picker.current?.click()}
+                  >
+                    <Parcel />
+                    <span className="headline">Choose files</span>
+                    <span className="desktop hint">Drag and drop or paste</span>
+                  </button>
+                ) : (
+                  <>
+                    {photo && <Photo file={files[0]} />}
+                    <FileQueue
+                      files={files}
+                      onChange={(next) => {
+                        setFiles(next)
+                        setError('')
+                        if (!next.length) setOptions({})
+                      }}
+                      options={options}
+                      onOptions={setOptions}
+                    />
+                    {photo && (
+                      <ReadPhoto
+                        file={files[0]}
+                        onText={(s) => {
+                          setText(s)
+                          setTextMode(true)
+                        }}
+                      />
+                    )}
+                  </>
+                )}
+                {fileActions}
+              </>
+            )}
+            {(textMode || files.length > 0) && (
+              <button className="primary" disabled={textMode && !text.trim()} onClick={begin}>
+                Get code <ArrowRight />
+              </button>
+            )}
+            {drag && (
+              <div className="overlay">
+                <ClipboardPaste />
+                Drop to add files
+              </div>
+            )}
+          </>
+        )}
+        {idle && !sending && !paired && (
+          <form
+            className="stack"
+            onSubmit={(e) => {
+              e.preventDefault()
+              void begin()
+            }}
+          >
+            <CodeField
+              label="Transfer code"
+              value={input}
+              invalid={!!error}
+              onChange={(value) => {
+                setInput(parse(value) || value)
+                setError('')
+              }}
+            />
+            {input.trim() && (
+              <button className="primary">
+                Join transfer <ArrowDownLeft />
+              </button>
+            )}
+          </form>
+        )}
+        {idle && !sending && !input.trim() && !embedded && (
+          <PhoneInbox
+            key={pairID}
+            onActive={setPaired}
+            onClose={() => {
+              setPaired(false)
+              setPairID((n) => n + 1)
+            }}
+          />
+        )}
+        {!idle && (
+          <div className="stack center">
+            {phase === 'opening' && (
+              <>
+                <LoaderCircle className="spin" />
+                <h1 role="status">Preparing transfer…</h1>
+              </>
+            )}
+            {phase === 'waiting' &&
+              (sending ? (
+                <>
+                  <h1 role="status">Scan or share this code</h1>
+
+                  <Pair code={room}>
+                    <small>
+                      Expires in {Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, '0')}
+                    </small>
+                  </Pair>
+                  <p className="meta">
+                    {name}
+                    {zipped && !textMode ? ' · ' + bytes(packed) : ''} · Keep this tab open.
+                  </p>
+                </>
+              ) : (
+                <>
+                  <LoaderCircle className="spin" />
+                  <h1 role="status">{negotiating ? 'Connecting…' : 'Checking code…'}</h1>
+                  <p>
+                    {negotiating
+                      ? 'Keep both tabs open.'
+                      : 'Codes work once. Check that the sender is still waiting.'}
+                  </p>
+                </>
+              ))}
+            {phase === 'moving' && (
+              <>
+                <h1 role="status">
+                  {progress >= 99 && sending
+                    ? 'Confirming receipt…'
+                    : (sending ? 'Sending' : 'Receiving') + ' · ' + progress + '%'}
+                </h1>
+                <progress aria-label="Transfer progress" value={progress} max={100} />
+                <p>{name} · Keep both tabs open.</p>
+              </>
+            )}
+            {phase === 'received' && result && (
+              <>
+                <h1 role="status">
+                  {result.text !== undefined ? 'Text received' : 'Ready to save'}
+                </h1>
+                <ReceivedItem item={result} onSaved={() => setSaved(true)} />
+              </>
+            )}
+            {phase === 'sent' && (
+              <>
+                <Check className="success" />
+                <h1 role="status">Received in the other browser</h1>
+                <p>{name}</p>
+              </>
+            )}
+            <button className={phase === 'sent' ? 'primary' : 'plain'} onClick={finish}>
+              {busy ? 'Cancel transfer' : sending ? 'Send another' : 'Done'}
+            </button>
+          </div>
+        )}
+        {error && <p role="alert">{error}</p>}
+      </section>
+    </Shell>
+  )
 }

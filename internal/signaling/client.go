@@ -35,12 +35,17 @@ type Client struct {
 	send chan []byte
 
 	// The room code this client is currently in
-	room string
+	room      string
+	intent    string
+	mode      string
+	rejection int
 }
 
 type wsMessage struct {
 	Room    string      `json:"room"`
 	Type    string      `json:"type"`
+	Intent  string      `json:"intent,omitempty"`
+	Mode    string      `json:"mode,omitempty"`
 	Payload interface{} `json:"payload"`
 }
 
@@ -74,6 +79,7 @@ func (c *Client) readPump() {
 				return
 			}
 			c.room = msg.Room
+			c.intent, c.mode = msg.Intent, msg.Mode
 			c.hub.join <- c
 		} else if c.room != "" && msg.Room == c.room && (msg.Type == "offer" || msg.Type == "answer" || msg.Type == "candidate") {
 			// Broadcast message to other peer in the room
@@ -101,7 +107,11 @@ func (c *Client) writePump() {
 			}
 			if !ok {
 				// The hub closed the channel.
-				_ = c.conn.WriteMessage(websocket.CloseMessage, []byte{})
+				var reason []byte
+				if c.rejection != 0 {
+					reason = websocket.FormatCloseMessage(c.rejection, "")
+				}
+				_ = c.conn.WriteMessage(websocket.CloseMessage, reason)
 				return
 			}
 

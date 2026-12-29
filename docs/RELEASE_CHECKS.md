@@ -26,6 +26,20 @@ Open Receive and enter the printed code. Save the result separately. Verify time
 
 Set VITE_SIGNAL_URL at web build time to use a different signaler. For a relay test set VITE_TURN_AUTH_URL to the short-lived credential endpoint, VITE_RELAY_ONLY=true on the web process and JEND_EXPECT_RELAY=1 on the test. Check the selected ICE candidates. Only a successful run against the deployed service from independent networks qualifies the public relay. The older MQTT cloud QR paths require separate validation.
 
+## Restricted network tests
+
+For a repeatable relay test, run these commands in three terminals. The fixture binds only to loopback, generates new credentials at startup, and stops after ten minutes. Its only advertised browser transport is TURN over TCP.
+
+```sh
+go run e2e/offline/turn-loopback.go
+(cd web && VITE_SIGNAL_URL=ws://127.0.0.1:18747/ws VITE_TURN_AUTH_URL=http://127.0.0.1:18747/turn-auth VITE_RELAY_ONLY=true npm run dev -- --host 127.0.0.1 --port 18745 --strictPort)
+JEND_EXPECT_RELAY=1 JEND_TEST_URL=http://127.0.0.1:18745 node --test e2e/offline/browser.test.cjs e2e/offline/phone-link.test.cjs
+```
+
+For a hosted test, point `VITE_TURN_AUTH_URL` at an approved HTTPS endpoint issuing short-lived credentials. Keep provider keys and TURN secrets on the server. The browser accepts JEND's `uris`, `username`, `password` response or an `iceServers` array with per-server credentials. Without this endpoint ordinary builds use direct candidates only. Relay-only builds fail closed.
+
+To advertise TURN over TLS, configure the credential service with `TURN_TLS_URI=turns:relay.example.org:443?transport=tcp` using the actual relay hostname. First verify the listener, trusted certificate and shared credentials. This setting alone does not provision a listener. Test that transport in isolation with a TLS-only credential response. Verify the selected candidate pair and payload bytes from representative networks. Check with the network administrator if WebRTC, secure WebSockets or TURN are restricted. Local discovery and direct CLI QR links also require device-to-device reachability.
+
 ## Before publishing
 
 - Repeat Mac and Windows in both directions on the same LAN with automatic discovery, and on the tailnet with explicit addresses. Compare hashes for a Unicode filename and a file above 100 MiB.
