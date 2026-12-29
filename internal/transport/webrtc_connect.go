@@ -41,7 +41,11 @@ func NewWebRTCConnectServer(signaler *signaling.IoTClient, token string) *WebRTC
 func (s *WebRTCConnectServer) Run(ctx context.Context) error {
 	topic := fmt.Sprintf("jend/signal/connect-%s", s.token)
 
-	err := s.signaler.Subscribe(topic, func(client mqtt.Client, msg mqtt.Message) {
+	initial, err := mqttWebRTCConfiguration(ctx)
+	if err != nil {
+		return err
+	}
+	err = s.signaler.Subscribe(topic, func(client mqtt.Client, msg mqtt.Message) {
 		var raw map[string]interface{}
 		if err := json.Unmarshal(msg.Payload(), &raw); err != nil {
 			return
@@ -52,7 +56,7 @@ func (s *WebRTCConnectServer) Run(ctx context.Context) error {
 		case "offer":
 			var offer sdpMessage
 			if err := json.Unmarshal(msg.Payload(), &offer); err == nil {
-				go s.handleOffer(ctx, topic, offer)
+				go s.handleOffer(ctx, topic, offer, initial)
 			}
 		case "ice":
 			var ice iceMessage
@@ -81,15 +85,9 @@ func (s *WebRTCConnectServer) Run(ctx context.Context) error {
 	return nil
 }
 
-func (s *WebRTCConnectServer) handleOffer(ctx context.Context, topic string, offer sdpMessage) {
+func (s *WebRTCConnectServer) handleOffer(ctx context.Context, topic string, offer sdpMessage, initial mqttICEResult) {
 	sessionID := offer.SessionID
-	config := webrtc.Configuration{
-		ICEServers: []webrtc.ICEServer{
-			{URLs: []string{"stun:stun.l.google.com:19302"}},
-		},
-	}
-
-	pc, err := webrtc.NewPeerConnection(config)
+	pc, err := initial.peer(ctx)
 	if err != nil {
 		return
 	}

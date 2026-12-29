@@ -16,11 +16,10 @@ if intent == 'create' then return 4009 end
 local current = redis.call('HGET', key, 'mode')
 if current ~= '' and mode ~= '' and current ~= mode then return 4005 end
 if redis.call('HEXISTS', key, 'guest') == 1 then return 1008 end
-if redis.call('PUBLISH', host, '{"type":"peer-joined"}') == 0 then
-  redis.call('DEL', key)
-  return 4004
-end
 redis.call('HSET', key, 'guest', id)
+-- Upstash can deliver a publish from Lua while returning zero subscribers.
+-- Use the atomic membership check above, never the publish count.
+redis.call('PUBLISH', host, '{"type":"peer-joined"}')
 redis.call('PUBLISH', id, '{"type":"peer-joined"}')
 return 0`
 const forward = `
@@ -31,11 +30,15 @@ if host == ARGV[1] then other = guest
 elseif guest == ARGV[1] then other = host
 else return 0 end
 if ARGV[2] == 'close' then redis.call('DEL', KEYS[1]) end
-if other then return redis.call('PUBLISH', other, ARGV[2]) end
+if other then
+  redis.call('PUBLISH', other, ARGV[2])
+  return 1
+end
 return 0`
 
 export function sharedRooms(url) {
   const opts = {
+    enableReadyCheck: false,
     connectTimeout: 4000,
     commandTimeout: 4500,
     maxRetriesPerRequest: 1,

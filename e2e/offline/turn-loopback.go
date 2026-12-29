@@ -51,7 +51,9 @@ func main() {
 	hub := signaling.NewHub()
 	go hub.Run()
 	server := &http.Server{Addr: apiAddress, ReadHeaderTimeout: 5 * time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodGet || r.Host != apiAddress || r.Header.Get("Origin") != origin {
+		// A CLI request has neither an Origin nor browser fetch metadata.
+		cli := r.Header.Get("Origin") == "" && r.Header.Get("Sec-Fetch-Site") == ""
+		if r.Method != http.MethodGet || r.Host != apiAddress || (!cli && r.Header.Get("Origin") != origin) {
 			http.Error(w, "denied", http.StatusForbidden)
 			return
 		}
@@ -62,7 +64,7 @@ func main() {
 			w.Header().Set("Access-Control-Allow-Origin", origin)
 			w.Header().Set("Cache-Control", "no-store")
 			w.Header().Set("Content-Type", "application/json")
-			json.NewEncoder(w).Encode(map[string]any{"username": "fixture", "password": secret, "uris": []string{"turn:" + turnAddress + "?transport=tcp"}})
+			json.NewEncoder(w).Encode(map[string]any{"username": "fixture", "password": secret, "ttl": 900, "uris": []string{"turn:" + turnAddress + "?transport=tcp"}})
 		default:
 			http.NotFound(w, r)
 		}

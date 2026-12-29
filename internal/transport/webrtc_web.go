@@ -17,6 +17,7 @@ import (
 // using the simple JSON WebSocket signaling server (JEND Signaler).
 type WebRTCWebSender struct {
 	wsURL      string
+	turnConfig *CustomTurnConfig
 	token      string
 	filePath   string
 	fileName   string
@@ -34,6 +35,7 @@ type WebRTCWebSender struct {
 
 type WebRTCWebConfig struct {
 	SignalerURL string
+	TurnConfig  *CustomTurnConfig
 	Token       string
 	FilePath    string
 	FileName    string
@@ -48,6 +50,7 @@ type WebRTCWebConfig struct {
 func NewWebRTCWebSender(cfg WebRTCWebConfig) *WebRTCWebSender {
 	return &WebRTCWebSender{
 		wsURL:      cfg.SignalerURL,
+		turnConfig: cfg.TurnConfig,
 		token:      cfg.Token,
 		filePath:   cfg.FilePath,
 		fileName:   cfg.FileName,
@@ -63,6 +66,8 @@ func NewWebRTCWebSender(cfg WebRTCWebConfig) *WebRTCWebSender {
 type wsPayload struct {
 	Room    string      `json:"room"`
 	Type    string      `json:"type"`
+	Mode    string      `json:"mode,omitempty"`
+	Intent  string      `json:"intent,omitempty"`
 	Payload interface{} `json:"payload"`
 }
 
@@ -84,6 +89,8 @@ func (s *WebRTCWebSender) Run(ctx context.Context) error {
 	joinMsg := wsPayload{
 		Room:    s.token,
 		Type:    "join",
+		Mode:    "transfer",
+		Intent:  "create",
 		Payload: nil,
 	}
 	if err := s.writeSignal(joinMsg); err != nil {
@@ -93,11 +100,12 @@ func (s *WebRTCWebSender) Run(ctx context.Context) error {
 	done := make(chan error, 4)
 
 	// 2. Setup PeerConnection
-	s.pc, err = webrtc.NewPeerConnection(webrtc.Configuration{
-		ICEServers: []webrtc.ICEServer{
-			{URLs: []string{"stun:stun.l.google.com:19302"}},
-		},
-	})
+	hosted := s.wsURL == "wss://www.jend.app/api/ws" || s.wsURL == "wss://jend.app/api/ws"
+	cfg, err := webRTCConfiguration(ctx, hosted, s.turnConfig)
+	if err != nil {
+		return err
+	}
+	s.pc, err = webrtc.NewPeerConnection(cfg)
 	if err != nil {
 		return err
 	}

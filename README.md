@@ -20,7 +20,7 @@ Open [JEND](https://www.jend.app/) in a recent browser on each device.
 
 Share the code privately and keep both tabs open. Unclaimed codes expire after four minutes. Ask for a fresh code if a transfer ended.
 
-School or work Wi-Fi can allow the website while blocking WebRTC. If the devices find each other but cannot connect, try an approved network or ask your administrator. The public site currently requires a direct connection.
+JEND tries to connect directly. When school or work Wi-Fi blocks that route, the website can relay encrypted WebRTC traffic through Cloudflare TURN, including over TLS on port 443. If your network blocks both routes, use another approved network or ask your administrator.
 
 **Camera** captures a photo and **Scan document** creates a JPEG or a multi-page PDF. Supported browsers can also extract text or read a QR code from a photo. For folders, choose ZIP compression and rename the archive before sharing.
 

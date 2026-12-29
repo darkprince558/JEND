@@ -36,7 +36,7 @@ go run e2e/offline/turn-loopback.go
 JEND_EXPECT_RELAY=1 JEND_TEST_URL=http://127.0.0.1:18745 node --test e2e/offline/browser.test.cjs e2e/offline/phone-link.test.cjs
 ```
 
-For a hosted test, point `VITE_TURN_AUTH_URL` at an approved HTTPS endpoint issuing short-lived credentials. Keep provider keys and TURN secrets on the server. The browser accepts JEND's `uris`, `username`, `password` response or an `iceServers` array with per-server credentials. Without this endpoint ordinary builds use direct candidates only. Relay-only builds fail closed.
+For a hosted test, point `VITE_TURN_AUTH_URL` at an approved HTTPS endpoint issuing short-lived credentials. Keep provider keys and TURN secrets on the server. The browser accepts JEND's `uris`, `username`, `password` response or an `iceServers` array with per-server credentials. Hosted HTTPS builds using the built-in signaler default to the same-origin `/api/turn` endpoint. Local builds and custom signalers use direct candidates unless configured. Relay-only builds fail closed.
 
 To advertise TURN over TLS, configure the credential service with `TURN_TLS_URI=turns:relay.example.org:443?transport=tcp` using the actual relay hostname. First verify the listener, trusted certificate and shared credentials. This setting alone does not provision a listener. Test that transport in isolation with a TLS-only credential response. Verify the selected candidate pair and payload bytes from representative networks. Check with the network administrator if WebRTC, secure WebSockets or TURN are restricted. Local discovery and direct CLI QR links also require device-to-device reachability.
 

@@ -107,14 +107,26 @@ export class JendWebRTC {
         : local
           ? 'ws://127.0.0.1:8080/ws'
           : 'wss://' + window.location.host + '/api/ws')
-    if (env?.VITE_TURN_AUTH_URL) {
-      const config = await iceConfiguration(env.VITE_TURN_AUTH_URL, env.VITE_RELAY_ONLY === 'true')
+    const endpoint =
+      env?.VITE_TURN_AUTH_URL ||
+      (!env?.VITE_SIGNAL_URL && !local && !preview && window.location.protocol === 'https:'
+        ? '/api/turn'
+        : '')
+    if (endpoint) {
+      const config = await iceConfiguration(endpoint, env?.VITE_RELAY_ONLY === 'true')
       if (!this.closed) applyIceConfiguration(this.peerConnection, config)
     } else if (env?.VITE_RELAY_ONLY === 'true') throw Error('Relay unavailable.')
     if (this.closed) throw Error('Cancelled')
     return new Promise((resolve, reject) => {
       // With process-local rooms a second connection can reach another worker.
       // Retry only a pre-pair lookup miss, never a claimed or rejected invite.
+      const waitForRoom =
+        !!mode &&
+        isSender &&
+        !env?.VITE_SIGNAL_URL &&
+        !local &&
+        !preview &&
+        window.location.protocol === 'https:'
       const until = Date.now() + 1100
       let retries = 0
       const open = () => {
@@ -130,11 +142,12 @@ export class JendWebRTC {
                 room: this.roomCode,
                 type: 'join',
                 ...(mode ? { mode, intent: isSender ? 'create' : 'join' } : {}),
+                ...(waitForRoom ? { ready: true } : {}),
                 payload: null,
               }),
             )
 
-            resolve()
+            if (!waitForRoom) resolve()
           }
 
           let matched = false
@@ -146,6 +159,10 @@ export class JendWebRTC {
                 for (const line of String(event.data).split('\n')) {
                   if (!line.trim()) continue
                   const message = JSON.parse(line)
+                  if (message.type === 'room-ready') {
+                    resolve()
+                    continue
+                  }
                   if (message.type === 'peer-joined' || message.type === 'offer') matched = true
                   await this.handleSignalingMessage(message)
                 }

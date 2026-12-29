@@ -84,7 +84,11 @@ func NewWebRTCUploadReceiver(signaler *signaling.IoTClient, cfg WebRTCUploadRece
 func (r *WebRTCUploadReceiver) Run(ctx context.Context) error {
 	topic := fmt.Sprintf("jend/signal/qr-%s", r.config.Token)
 
-	err := r.signaler.Subscribe(topic, func(_ mqtt.Client, msg mqtt.Message) {
+	initial, err := mqttWebRTCConfiguration(ctx)
+	if err != nil {
+		return err
+	}
+	err = r.signaler.Subscribe(topic, func(_ mqtt.Client, msg mqtt.Message) {
 		var raw map[string]interface{}
 		if err := json.Unmarshal(msg.Payload(), &raw); err != nil {
 			return
@@ -97,7 +101,7 @@ func (r *WebRTCUploadReceiver) Run(ctx context.Context) error {
 			if err := json.Unmarshal(msg.Payload(), &offer); err != nil {
 				return
 			}
-			go r.handleOffer(ctx, topic, offer)
+			go r.handleOffer(ctx, topic, offer, initial)
 
 		case "ice":
 			var ice iceMessage
@@ -136,18 +140,13 @@ func (r *WebRTCUploadReceiver) addICECandidate(ice iceMessage) {
 
 // handleOffer processes an SDP offer from a browser, creates an answer,
 // and sets up the DataChannel to receive files.
-func (r *WebRTCUploadReceiver) handleOffer(_ context.Context, topic string, offer sdpMessage) {
+func (r *WebRTCUploadReceiver) handleOffer(ctx context.Context, topic string, offer sdpMessage, initial mqttICEResult) {
 	sessionID := offer.SessionID
 	if sessionID == "" {
 		sessionID = fmt.Sprintf("sess-%d", time.Now().UnixNano())
 	}
 
-	pc, err := webrtc.NewPeerConnection(webrtc.Configuration{
-		ICEServers: []webrtc.ICEServer{
-			{URLs: []string{"stun:stun.l.google.com:19302"}},
-			{URLs: []string{"stun:stun1.l.google.com:19302"}},
-		},
-	})
+	pc, err := initial.peer(ctx)
 	if err != nil {
 		r.emitError(fmt.Errorf("failed to create PeerConnection: %w", err))
 		return

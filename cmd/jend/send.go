@@ -163,10 +163,6 @@ Use -- before a filename starting with a dash. Keep the code or URL private.`,
 			return nil
 		}
 
-		if useWeb {
-			return startWebSender(filePath, textContent, isText, forceTar, forceZip)
-		}
-
 		if directBind != "" {
 			pair, err := transport.NewDirectPair(directBind, sendPeer)
 			if err != nil {
@@ -174,29 +170,17 @@ Use -- before a filename starting with a dash. Keep the code or URL private.`,
 			}
 			return startSender(filePath, "", false, true, flagPort, timeout, false, false, true, true, nil, false, pair)
 		}
-		// Handle Relay Config
-		// 1. Try Config File
+		// Explicit relay settings take priority as a group, so a new URL
+		// never receives the saved relay's credentials.
 		cfg, err := config.Load()
 		if err != nil {
 			return fmt.Errorf("loading configuration: %w", err)
 		}
 
-		// 2. Override with Config File if flags missing
-		if relayURL == "" && cfg.RelayURL != "" {
-			relayURL = cfg.RelayURL
-			relayUser = cfg.RelayUser
-			relayPass = cfg.RelayPass
+		turnCfg := sendRelay(cfg, relayURL, relayUser, relayPass)
+		if useWeb {
+			return startWebSender(filePath, textContent, isText, forceTar, forceZip, turnCfg)
 		}
-
-		var turnCfg *transport.CustomTurnConfig
-		if relayURL != "" {
-			turnCfg = &transport.CustomTurnConfig{
-				URL:      relayURL,
-				Username: relayUser,
-				Password: relayPass,
-			}
-		}
-
 		return startSender(filePath, textContent, isText, headless, flagPort, timeout, forceTar, forceZip, sendNoHistory, sendNoClipboard, turnCfg, useS3, nil)
 	},
 }
@@ -603,8 +587,18 @@ func formatBytesLocal(b int64) string {
 	return fmt.Sprintf("%.1f %s", float64(b)/float64(div), suffixes[exp])
 }
 
+func sendRelay(cfg *config.Config, url, user, password string) *transport.CustomTurnConfig {
+	if url == "" {
+		url, user, password = cfg.RelayURL, cfg.RelayUser, cfg.RelayPass
+	}
+	if url == "" {
+		return nil
+	}
+	return &transport.CustomTurnConfig{URL: url, Username: user, Password: password}
+}
+
 // startWebSender handles the --web mode to stream a file natively to the P2P jend.app website.
-func startWebSender(filePath string, textContent string, isText bool, forceTar, forceZip bool) error {
+func startWebSender(filePath string, textContent string, isText bool, forceTar, forceZip bool, turnCfg *transport.CustomTurnConfig) error {
 	var fileName string
 	var fileSize int64
 	var fileHash string
@@ -670,6 +664,7 @@ func startWebSender(filePath string, textContent string, isText bool, forceTar, 
 	}
 	sender := transport.NewWebRTCWebSender(transport.WebRTCWebConfig{
 		SignalerURL: endpoint,
+		TurnConfig:  turnCfg,
 		Token:       token,
 		FilePath:    filePath,
 		FileName:    fileName,

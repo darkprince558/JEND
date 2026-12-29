@@ -76,8 +76,11 @@ ws.on('connection', (socket) => {
             room = msg.room
             sendShared = await shared.connect(socket, msg)
             clearTimeout(timeout)
-            if (socket.readyState === WebSocket.OPEN)
+            if (socket.readyState === WebSocket.OPEN) {
               expiry = setTimeout(() => socket.close(1000), 270000)
+              if (msg.ready === true && msg.intent === 'create')
+                socket.send('{"type":"room-ready"}')
+            }
             return
           }
           // New web clients distinguish creating a room from accepting an
@@ -96,6 +99,7 @@ ws.on('connection', (socket) => {
           rooms.set(room, peers)
           clearTimeout(timeout)
           expiry = setTimeout(() => socket.close(1000), 270000)
+          if (msg.ready === true && msg.intent === 'create') socket.send('{"type":"room-ready"}')
           if (peers.size === 2) for (const peer of peers) peer.send('{"type":"peer-joined"}')
           return
         }

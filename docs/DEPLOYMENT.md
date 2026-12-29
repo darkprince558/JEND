@@ -91,3 +91,11 @@ The web project serves WebSocket signaling at `/api/ws`. A single process can ru
 The store holds a hash of each room name as a key, random socket identifiers and the mode for up to 270 seconds. Signaling messages use transient Pub/Sub. A disconnected pair closes its room. The data channel carries the files and chat messages. A separate TURN service is still needed for networks that prevent direct connections.
 
 Run `node --test web/test/sharedRooms.test.mjs` with `JEND_TEST_REDIS_URL` pointing at an isolated local Redis or Valkey test instance to exercise 20 concurrent rooms across three independent handlers. The test skips when that variable is absent.
+
+## Managed browser relay
+
+Set the production-only secrets `JEND_TURN_KEY_ID` and `JEND_TURN_SECRET` to the ID and secret of the JEND Cloudflare Realtime TURN key. Rotate them together. Never use a `VITE_` prefix for either secret. The site and hosted WebRTC CLI request 15-minute credentials from `GET /api/turn`. The endpoint sends no permanent secrets to clients and disables caching. Supported routes include TURN over UDP and TURN over TLS on port 443. When credential issuance fails, normal clients keep direct connections available.
+
+The endpoint allows up to 60 credential requests per client IP per minute, 300 per minute overall and 2,000 per day. These limits use shared Redis counters when configured and per-process counters in local development. Redis errors with a configured URL stop new grants. The counters limit credentials, not bytes. Monitor account-wide Realtime traffic separately. Disable issuance by removing the key from the provider and the deployment, then redeploy.
+
+WebRTC CLI tests can set `JEND_RELAY_ONLY=true` and override the issuer with `JEND_TURN_AUTH_URL` on HTTPS or loopback. Direct QUIC and S3 transfers have separate infrastructure. The relay transports encrypted packets and cannot make a connection through a network that denies all supported transports.

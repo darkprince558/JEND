@@ -98,7 +98,11 @@ type fileMetaMessage struct {
 func (s *WebRTCSender) Run(ctx context.Context) error {
 	topic := fmt.Sprintf("jend/signal/qr-%s", s.token)
 
-	err := s.signaler.Subscribe(topic, func(client mqtt.Client, msg mqtt.Message) {
+	initial, err := mqttWebRTCConfiguration(ctx)
+	if err != nil {
+		return err
+	}
+	err = s.signaler.Subscribe(topic, func(client mqtt.Client, msg mqtt.Message) {
 		var raw map[string]interface{}
 		if err := json.Unmarshal(msg.Payload(), &raw); err != nil {
 			return
@@ -111,7 +115,7 @@ func (s *WebRTCSender) Run(ctx context.Context) error {
 			if err := json.Unmarshal(msg.Payload(), &offer); err != nil {
 				return
 			}
-			go s.handleOffer(ctx, topic, offer)
+			go s.handleOffer(ctx, topic, offer, initial)
 
 		case "ice":
 			var ice iceMessage
@@ -143,21 +147,14 @@ func (s *WebRTCSender) Run(ctx context.Context) error {
 	return nil
 }
 
-func (s *WebRTCSender) handleOffer(ctx context.Context, topic string, offer sdpMessage) {
+func (s *WebRTCSender) handleOffer(ctx context.Context, topic string, offer sdpMessage, initial mqttICEResult) {
 	sessionID := offer.SessionID
 	if sessionID == "" {
 		// Fallback: generate a pseudo-ID from SDP hash (older browsers)
 		sessionID = fmt.Sprintf("sess-%d", time.Now().UnixNano())
 	}
 
-	config := webrtc.Configuration{
-		ICEServers: []webrtc.ICEServer{
-			{URLs: []string{"stun:stun.l.google.com:19302"}},
-			{URLs: []string{"stun:stun1.l.google.com:19302"}},
-		},
-	}
-
-	pc, err := webrtc.NewPeerConnection(config)
+	pc, err := initial.peer(ctx)
 	if err != nil {
 		fmt.Printf("WebRTC: failed to create PeerConnection: %v\n", err)
 		return
@@ -383,13 +380,11 @@ func NewWebRTCReceiver(signaler *signaling.IoTClient, token string) *WebRTCRecei
 func (r *WebRTCReceiver) Receive(ctx context.Context, outputDir string, onProgress func(sent, total int64), onMeta func(name string, size int64, hash string) bool) error {
 	topic := fmt.Sprintf("jend/signal/web-%s", r.token)
 
-	config := webrtc.Configuration{
-		ICEServers: []webrtc.ICEServer{
-			{URLs: []string{"stun:stun.l.google.com:19302"}},
-		},
+	initial, err := mqttWebRTCConfiguration(ctx)
+	if err != nil {
+		return err
 	}
-
-	pc, err := webrtc.NewPeerConnection(config)
+	pc, err := initial.peer(ctx)
 	if err != nil {
 		return err
 	}

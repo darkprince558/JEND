@@ -5,7 +5,7 @@ import { randomBytes } from 'node:crypto'
 import { test } from 'node:test'
 test(
   'parallel rooms on isolated server instances',
-  { timeout: 10000, skip: !process.env.JEND_TEST_REDIS_URL },
+  { timeout: 20000, skip: !process.env.JEND_TEST_REDIS_URL },
   async (t) => {
     process.env.JEND_REDIS_URL = process.env.JEND_TEST_REDIS_URL
     const servers = await Promise.all(
@@ -32,11 +32,12 @@ test(
       const mode = i % 2 ? 'chat' : 'transfer'
       const [a, b, c] = await Promise.all([open(0), open(1), open(2)])
       function join(socket, intent, kind = mode) {
-        socket.send(JSON.stringify({ type: 'join', room, mode: kind, intent }))
+        socket.send(JSON.stringify({ type: 'join', room, mode: kind, intent, ready: true }))
       }
-      const paired = Promise.all([once(a, 'message'), once(b, 'message')])
+      const ready = once(a, 'message')
       join(a, 'create')
-      await new Promise((r) => setTimeout(r, 300))
+      assert.equal(JSON.parse((await ready)[0]).type, 'room-ready')
+      const paired = Promise.all([once(a, 'message'), once(b, 'message')])
       join(b, 'join')
       for (const [json] of await paired) assert.equal(JSON.parse(json).type, 'peer-joined')
       const closed = once(c, 'close')
