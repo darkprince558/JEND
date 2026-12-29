@@ -19,6 +19,7 @@ import (
 )
 
 type Offer struct {
+	Sync             bool
 	Name, From, Hash string
 	Size             int64
 	Clip             bool
@@ -36,7 +37,7 @@ type ticket struct {
 }
 
 func (o Offer) valid() bool {
-	return clean(o.Name, 200) && filepath.IsLocal(o.Name) && o.Name != "." && !strings.ContainsAny(o.Name, "/\\:") && !strings.HasSuffix(o.Name, ".") && clean(o.From, 60) && validID(o.Hash) && o.Size >= 0 && o.Size <= maxSize && (!o.Clip || o.Size <= 48000)
+	return (!o.Sync || o.Clip) && clean(o.Name, 200) && filepath.IsLocal(o.Name) && o.Name != "." && !strings.ContainsAny(o.Name, "/\\:") && !strings.HasSuffix(o.Name, ".") && clean(o.From, 60) && validID(o.Hash) && o.Size >= 0 && o.Size <= maxSize && (!o.Clip || o.Size <= 48000)
 }
 func reply(w http.ResponseWriter, v any) {
 	w.Header().Set("Content-Type", "application/json")
@@ -75,6 +76,11 @@ func (n *Node) peer(w http.ResponseWriter, r *http.Request) {
 		}
 		n.mu.Lock()
 		n.prune()
+		if o.Sync && !n.allowed(id) {
+			n.mu.Unlock()
+			w.WriteHeader(403)
+			return
+		}
 		if !n.checkPIN(r.Header.Get("X-Jend-Pin")) {
 			n.mu.Unlock()
 			w.WriteHeader(401)
@@ -90,7 +96,7 @@ func (n *Node) peer(w http.ResponseWriter, r *http.Request) {
 			o.From = f.Name
 		}
 		auto := known && f.Auto && !o.Clip
-		if !auto {
+		if !auto && !o.Sync {
 			q := &request{o, rand.Text(), id, make(chan bool, 1)}
 			pinVersion := n.pinVersion
 			n.pending[q.ID] = q
@@ -139,6 +145,14 @@ func (n *Node) peer(w http.ResponseWriter, r *http.Request) {
 			b, err := io.ReadAll(io.LimitReader(r.Body, t.Size+1))
 			if err != nil || int64(len(b)) != t.Size || digest(b) != t.Hash || !utf8.Valid(b) {
 				w.WriteHeader(400)
+				return
+			}
+			if t.Sync {
+				if !n.acceptText(id, string(b)) {
+					w.WriteHeader(409)
+					return
+				}
+				reply(w, t.Hash)
 				return
 			}
 			n.mu.Lock()

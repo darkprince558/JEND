@@ -13,7 +13,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-
 	"math/big"
 	"net"
 	"net/netip"
@@ -57,6 +56,7 @@ type Event struct {
 	Action, Name, Device string
 }
 type Node struct {
+	syncClip               *clipGrant
 	work                   sync.WaitGroup
 	pinVersion             uint64
 	mu                     sync.Mutex

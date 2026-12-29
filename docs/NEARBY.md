@@ -9,6 +9,10 @@ On each computer run `jend nearby --name "My laptop"`. Open the private dashboar
 3. For text, paste or read the clipboard once. Review before sending. The receiver must accept the text and separately press **Copy to clipboard** to replace the local clipboard. Text is limited to 48,000 UTF-8 bytes. It never enters the offline queue.
 4. Enable browser notifications with the bell if desired. Leave the tab open for prompts. A file request expires after 90 seconds. Accepted files land in the inbox with collision-safe names. Common executable extensions are quarantined. A matching hash cannot establish that a file is safe to open.
 
+## Optional two-minute clipboard sync
+
+For continuous text sync, first verify fingerprints and save each other as favorites. Restart Nearby on each side with `jend nearby --sync-with OTHER_FULL_FINGERPRINT`, type `SYNC` in both terminals and wait for discovery before copying. **Every new piece of copied text may be shared, including passwords and private messages.** Use only between your own trusted computers. The initial clipboard is skipped. The remote text replaces your clipboard. The feature checks once a second for two minutes. It does not queue text or record it in transfer history. Stop with Ctrl+C. Forgetting the peer, setting a receiver PIN or a failed delivery stops sync. A normal favorite or file auto-save setting never starts this mode.
+
 ## Device trust
 
 - Discovery publishes a display name, fingerprint and port. Names are unverified. Compare the full fingerprints on both devices before sharing sensitive files. Save a favorite from **Device trust**. The device key, name and favorites persist in the local profile. A favorite's saved name takes precedence over advertised names.

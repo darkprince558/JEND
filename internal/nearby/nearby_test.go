@@ -152,7 +152,7 @@ func TestReplayAndIntegrity(t *testing.T) {
 	a, b := newTest(t, "Sender"), newTest(t, "Receiver")
 	favorite(t, b, a, "127.0.0.1:1234", true)
 	addr := serve(t, b)
-	bad := Offer{"file", "Sender", digest([]byte("bbb")), 3, false}
+	bad := Offer{false, "file", "Sender", digest([]byte("bbb")), 3, false}
 	if a.deliver(context.Background(), b.id, addr, "", bad, strings.NewReader("aaa")) == nil {
 		t.Fatal("corruption accepted")
 	}
@@ -170,7 +170,7 @@ func TestReplayAndIntegrity(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer conn.Close()
-	b.tickets["used"] = ticket{Offer: Offer{"file", "Sender", digest(nil), 0, false}, sender: a.id, until: time.Now().Add(time.Minute)}
+	b.tickets["used"] = ticket{Offer: Offer{false, "file", "Sender", digest(nil), 0, false}, sender: a.id, until: time.Now().Add(time.Minute)}
 	for _, want := range []int{200, 403} {
 		req := httptest.NewRequest("PUT", "/drop/used", http.NoBody)
 		tlsState := conn.ConnectionState()
@@ -207,5 +207,48 @@ func TestDiscardAndExpire(t *testing.T) {
 				t.Fatal("job not removed")
 			}
 		}
+	}
+}
+
+func TestTemporaryClipboard(t *testing.T) {
+	a, b := newTest(t, "A"), newTest(t, "B")
+	addrA, addrB := serve(t, a), serve(t, b)
+	favorite(t, a, b, addrB, true)
+	favorite(t, b, a, addrA, true)
+	// Fake clipboards. Never read the test runner's system clipboard.
+	left, right := "prior A", "prior B"
+	if err := a.enableClip(b.id, func() (string, error) { return left, nil }, func(s string) error { left = s; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	if err := a.syncOnce(ctx, b.id); err != nil || right != "prior B" {
+		t.Fatal("preexisting clipboard")
+	}
+	left = "first"
+	if a.syncOnce(ctx, b.id) == nil {
+		t.Fatal("one sided grant accepted")
+	}
+	if err := b.enableClip(a.id, func() (string, error) { return right, nil }, func(s string) error { right = s; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	left = "hello"
+	if err := a.syncOnce(ctx, b.id); err != nil || right != "hello" {
+		t.Fatal("a-b", err)
+	}
+	right = "東京"
+	if err := b.syncOnce(ctx, a.id); err != nil || left != "東京" {
+		t.Fatal("b-a", err)
+	}
+	if len(a.queue)+len(a.history)+len(b.queue)+len(b.history) > 0 || a.clip != "" || b.clip != "" {
+		t.Fatal("text retained")
+	}
+	b.change(change{Action: "forget", ID: a.id})
+	left = "after revoke"
+	if a.syncOnce(ctx, b.id) == nil || right != "東京" {
+		t.Fatal("revocation")
+	}
+	a.syncClip.until = time.Now().Add(-time.Second)
+	if a.syncOnce(ctx, b.id) == nil {
+		t.Fatal("expiry")
 	}
 }

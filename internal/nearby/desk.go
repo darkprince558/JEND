@@ -38,6 +38,7 @@ func (n *Node) change(c change) bool {
 		if c.Pin != "" && !pinRE.MatchString(c.Pin) {
 			return false
 		}
+		n.syncClip = nil
 		n.pinVersion++
 		n.pin = c.Pin
 		n.failures = 0
@@ -113,6 +114,9 @@ func (n *Node) change(c change) bool {
 		// Name and key remain immutable while this profile is running.
 		n.profile.Favorites = next.Favorites
 		if c.Action == "forget" {
+			if n.syncClip != nil && n.syncClip.peer == c.ID {
+				n.syncClip = nil
+			}
 			for id, j := range n.queue {
 				if j.Target == c.ID {
 					if stop := n.active[id]; stop != nil {
@@ -212,6 +216,7 @@ func (n *Node) desk(addr string) http.Handler {
 }
 
 type Options struct {
+	SyncWith                string
 	Home, Inbox, Name, Bind string
 	Local                   bool
 	Out                     io.Writer
@@ -256,6 +261,11 @@ func Run(ctx context.Context, o Options) error {
 	n.work.Add(1)
 	go func() { defer n.work.Done(); n.discover(ctx, ln.Addr().(*net.TCPAddr).Port) }()
 	fmt.Fprintf(o.Out, "Device: %s\nFingerprint: %s\nPeer: %s\nInbox: %s\nPrivate dashboard (open on this computer only):\nhttp://%s/nearby#%s\n", n.profile.Name, n.id, ln.Addr(), n.inbox, ui.Addr(), n.token)
+	if o.SyncWith != "" {
+		if err = n.startClipboard(ctx, o.SyncWith, o.Out); err != nil {
+			return err
+		}
+	}
 	tick := time.NewTicker(3 * time.Second)
 	defer tick.Stop()
 	for {
