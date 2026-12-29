@@ -113,71 +113,93 @@ export class JendWebRTC {
     } else if (env?.VITE_RELAY_ONLY === 'true') throw Error('Relay unavailable.')
     if (this.closed) throw Error('Cancelled')
     return new Promise((resolve, reject) => {
-      try {
-        this.signalingSocket = new WebSocket(wsUrl)
+      // With process-local rooms a second connection can reach another worker.
+      // Retry only a pre-pair lookup miss, never a claimed or rejected invite.
+      const until = Date.now() + 1100
+      let retries = 0
+      const open = () => {
+        try {
+          this.signalingSocket = new WebSocket(wsUrl)
 
-        this.signalingSocket.onopen = () => {
-          this.onSignalDebug?.(`Connected to Signaling Server at ${wsUrl}`)
+          this.signalingSocket.onopen = () => {
+            this.onSignalDebug?.(`Connected to Signaling Server at ${wsUrl}`)
 
-          // Join the specific room code
-          this.signalingSocket?.send(
-            JSON.stringify({
-              room: this.roomCode,
-              type: 'join',
-              ...(mode ? { mode, intent: isSender ? 'create' : 'join' } : {}),
-              payload: null,
-            }),
-          )
+            // Join the specific room code
+            this.signalingSocket?.send(
+              JSON.stringify({
+                room: this.roomCode,
+                type: 'join',
+                ...(mode ? { mode, intent: isSender ? 'create' : 'join' } : {}),
+                payload: null,
+              }),
+            )
 
-          resolve()
-        }
+            resolve()
+          }
 
-        let matched = false
-        let signals = Promise.resolve()
-        this.signalingSocket.onmessage = (event) => {
-          // Older signalers could send several newline-separated objects.
-          signals = signals
-            .then(async () => {
-              for (const line of String(event.data).split('\n')) {
-                if (!line.trim()) continue
-                const message = JSON.parse(line)
-                if (message.type === 'peer-joined' || message.type === 'offer') matched = true
-                await this.handleSignalingMessage(message)
+          let matched = false
+          let signals = Promise.resolve()
+          this.signalingSocket.onmessage = (event) => {
+            // Older signalers could send several newline-separated objects.
+            signals = signals
+              .then(async () => {
+                for (const line of String(event.data).split('\n')) {
+                  if (!line.trim()) continue
+                  const message = JSON.parse(line)
+                  if (message.type === 'peer-joined' || message.type === 'offer') matched = true
+                  await this.handleSignalingMessage(message)
+                }
+              })
+              .catch(() => this.onError?.('Invalid signaling response.'))
+          }
+
+          this.signalingSocket.onerror = (e) => {
+            this.onError?.('Cannot connect. Check your network and try again.')
+            reject(e)
+          }
+
+          this.signalingSocket.onclose = (event) => {
+            if (!this.closed && this.dataChannel?.readyState !== 'open') {
+              if (
+                !isSender &&
+                !matched &&
+                event.code === 4004 &&
+                event.reason !== 'inactive' &&
+                retries < 3 &&
+                Date.now() < until
+              ) {
+                retries++
+                open()
+                return
               }
-            })
-            .catch(() => this.onError?.('Invalid signaling response.'))
-        }
-
-        this.signalingSocket.onerror = (e) => {
-          this.onError?.('Cannot connect. Check your network and try again.')
+              const error =
+                mode === 'phone'
+                  ? 'Pairing ended. Scan a new QR code.'
+                  : event.code === 4004
+                    ? mode === 'chat'
+                      ? 'Chat unavailable. Ask for a new invite.'
+                      : 'No active transfer. Check the code or ask for a new one.'
+                    : event.code === 4005
+                      ? mode === 'chat'
+                        ? 'This is a transfer code. Use Receive.'
+                        : 'This is a chat code. Open Chat to join.'
+                      : event.code === 4009
+                        ? 'Code already in use. Try again.'
+                        : event.code === 1008 || event.code === 1011
+                          ? 'Connection refused. Check your network or try again later.'
+                          : matched
+                            ? 'Connection ended. Check the other device and your network.'
+                            : 'Room unavailable. Check the code or create a new one.'
+              this.onError?.(error)
+              reject(Error(error))
+            }
+          }
+        } catch (e) {
+          if (retries) this.onError?.('Cannot connect. Check your network and try again.')
           reject(e)
         }
-
-        this.signalingSocket.onclose = (event) => {
-          if (!this.closed && this.dataChannel?.readyState !== 'open') {
-            const error =
-              mode === 'phone'
-                ? 'Pairing ended. Scan a new QR code.'
-                : event.code === 4004
-                  ? mode === 'chat'
-                    ? 'Chat unavailable. Ask for a new invite.'
-                    : 'No active transfer. Check the code or ask for a new one.'
-                  : event.code === 4005
-                    ? mode === 'chat'
-                      ? 'This is a transfer code. Use Receive.'
-                      : 'This is a chat code. Open Chat to join.'
-                    : event.code === 4009
-                      ? 'Code already in use. Try again.'
-                      : matched
-                        ? 'Connection ended. Check the other device and your network.'
-                        : 'Room unavailable. Check the code or create a new one.'
-            this.onError?.(error)
-            reject(Error(error))
-          }
-        }
-      } catch (e) {
-        reject(e)
       }
+      open()
     })
   }
 

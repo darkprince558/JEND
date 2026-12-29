@@ -83,3 +83,11 @@ The output will be generated in `web/dist`. You can host these static files on a
 ### Configuration
 
 Ensure the web app points to your deployed AWS infrastructure by updating the `API_ENDPOINT` and `IDENTITY_POOL_ID` constants in `web/src/useSignaling.ts`.
+
+## Browser rooms across server instances
+
+The web project serves WebSocket signaling at `/api/ws`. A single process can run with in-memory rooms. When the host routes requests across processes, clients can see an inactive code even while the sender is waiting. The browser briefly retries ambiguous misses. For reliable pairing across instances, set the server-only `JEND_REDIS_URL` to a dedicated TLS Redis endpoint that supports Lua and Pub/Sub. Keep production and preview stores separate. Never put this value in a browser variable.
+
+The store holds a hash of each room name as a key, random socket identifiers and the mode for up to 270 seconds. Signaling messages use transient Pub/Sub. A disconnected pair closes its room. The data channel carries the files and chat messages. A separate TURN service is still needed for networks that prevent direct connections.
+
+Run `node --test web/test/sharedRooms.test.mjs` with `JEND_TEST_REDIS_URL` pointing at an isolated local Redis or Valkey test instance to exercise 20 concurrent rooms across three independent handlers. The test skips when that variable is absent.

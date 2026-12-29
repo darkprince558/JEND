@@ -1,0 +1,86 @@
+// Only the random socket IDs, room mode and expiration are held by the store.
+// SDP and candidates use transient Pub/Sub and never enter the keyspace.
+import { randomUUID, createHash } from 'node:crypto'
+import { Redis } from 'ioredis'
+
+const join = `
+local key, id, mode, intent = KEYS[1], ARGV[1], ARGV[2], ARGV[3]
+local host = redis.call('HGET', key, 'host')
+if not host then
+  if intent == 'join' then return 4004 end
+  redis.call('HSET', key, 'host', id, 'mode', mode)
+  redis.call('EXPIRE', key, 270)
+  return 0
+end
+if intent == 'create' then return 4009 end
+local current = redis.call('HGET', key, 'mode')
+if current ~= '' and mode ~= '' and current ~= mode then return 4005 end
+if redis.call('HEXISTS', key, 'guest') == 1 then return 1008 end
+if redis.call('PUBLISH', host, '{"type":"peer-joined"}') == 0 then
+  redis.call('DEL', key)
+  return 4004
+end
+redis.call('HSET', key, 'guest', id)
+redis.call('PUBLISH', id, '{"type":"peer-joined"}')
+return 0`
+const forward = `
+local host = redis.call('HGET', KEYS[1], 'host')
+local guest = redis.call('HGET', KEYS[1], 'guest')
+local other
+if host == ARGV[1] then other = guest
+elseif guest == ARGV[1] then other = host
+else return 0 end
+if ARGV[2] == 'close' then redis.call('DEL', KEYS[1]) end
+if other then return redis.call('PUBLISH', other, ARGV[2]) end
+return 0`
+
+export function sharedRooms(url) {
+  const opts = {
+    connectTimeout: 4000,
+    commandTimeout: 4500,
+    maxRetriesPerRequest: 1,
+    autoResendUnfulfilledCommands: false,
+  }
+  const redis = new Redis(url, opts)
+  const sub = redis.duplicate({ enableReadyCheck: false })
+  const clients = new Map()
+  for (const client of [redis, sub]) {
+    client.on('error', () => {})
+    client.on('close', () => {
+      for (const socket of clients.values()) socket.close(1011)
+    })
+  }
+  sub.on('message', (id, data) => {
+    const socket = clients.get(id)
+    if (socket?.readyState !== 1) return
+    if (data === 'close') socket.close(1000)
+    else if (socket.bufferedAmount > 262144) socket.close(1008)
+    else socket.send(data)
+  })
+  return {
+    close() {
+      sub.disconnect()
+      redis.disconnect()
+    },
+    async connect(socket, msg) {
+      const id = 'jend:socket:' + randomUUID()
+      const key = 'jend:pair:' + createHash('sha256').update(msg.room).digest('hex')
+      clients.set(id, socket)
+      const leave = () => {
+        clients.delete(id)
+        sub.unsubscribe(id).catch(() => {})
+        redis.eval(forward, 1, key, id, 'close').catch(() => {})
+      }
+      socket.once('close', leave)
+      await sub.subscribe(id)
+      if (socket.readyState !== 1) return
+      const mode = ['transfer', 'chat', 'phone'].includes(msg.mode) ? msg.mode : ''
+      const intent = ['create', 'join'].includes(msg.intent) ? msg.intent : ''
+      const status = await redis.eval(join, 1, key, id, mode, intent)
+      if (status) return socket.close(status, status === 4004 ? 'inactive' : '')
+      return async (data) => {
+        if (!(await redis.eval(forward, 1, key, id, data))) socket.close(1008)
+      }
+    },
+  }
+}

@@ -3,7 +3,9 @@
 import { createServer } from 'node:http'
 import { WebSocketServer, WebSocket } from 'ws'
 
+import { sharedRooms } from '../server/sharedRooms.js'
 const rooms = new Map()
+let shared
 const server = createServer((_req, res) => {
   res.writeHead(426, { 'Cache-Control': 'no-store', Upgrade: 'websocket' })
   res.end('JEND signaling requires a WebSocket.')
@@ -24,7 +26,13 @@ server.on('upgrade', (req, socket, head) => {
   }
   ws.handleUpgrade(req, socket, head, (s) => ws.emit('connection', s, req))
 })
+server.on('close', () => {
+  shared?.close()
+  shared = undefined
+})
 ws.on('connection', (socket) => {
+  let sendShared
+  let pending = Promise.resolve()
   let room,
     peers,
     frames = 0
@@ -41,52 +49,71 @@ ws.on('connection', (socket) => {
     for (const other of peers) other.close(1000)
   })
   socket.on('message', (raw, binary) => {
-    try {
-      if (binary || ++frames > 160) return socket.close(1008)
-      const msg = JSON.parse(raw.toString())
-      if (!peers) {
+    if (binary || ++frames > 160) return socket.close(1008)
+    pending = pending
+      .then(async () => {
+        if (socket.readyState !== WebSocket.OPEN) return
+        let msg
+        try {
+          msg = JSON.parse(raw.toString())
+        } catch {
+          return socket.close(1008)
+        }
+        if (!msg || typeof msg !== 'object') return socket.close(1008)
+        if (!peers && !sendShared) {
+          if (
+            msg.type !== 'join' ||
+            typeof msg.room !== 'string' ||
+            (msg.mode === 'phone'
+              ? !/^[0-9a-f]{32}$/.test(msg.room)
+              : !/^([a-zA-Z0-9]{6}|[a-z]{1,24}-[a-z]{1,24}-[a-z]{1,24})$/.test(msg.room))
+          )
+            return socket.close(1008)
+          if (process.env.JEND_REDIS_URL) {
+            if (process.env.VERCEL && !process.env.JEND_REDIS_URL.startsWith('rediss://'))
+              return socket.close(1011)
+            shared ??= sharedRooms(process.env.JEND_REDIS_URL)
+            room = msg.room
+            sendShared = await shared.connect(socket, msg)
+            clearTimeout(timeout)
+            if (socket.readyState === WebSocket.OPEN)
+              expiry = setTimeout(() => socket.close(1000), 270000)
+            return
+          }
+          // New web clients distinguish creating a room from accepting an
+          // invitation. A spent code must never silently open a fresh room.
+          const group = rooms.get(msg.room) || new Set()
+          if (msg.intent === 'join' && !group.size) return socket.close(4004)
+          if (msg.intent === 'create' && group.size) return socket.close(4009)
+          if (msg.mode === 'transfer' || msg.mode === 'chat' || msg.mode === 'phone') {
+            if (group.mode && group.mode !== msg.mode) return socket.close(4005)
+            group.mode = msg.mode
+          }
+          if (group.size >= 2) return socket.close(1008)
+          room = msg.room
+          peers = group
+          peers.add(socket)
+          rooms.set(room, peers)
+          clearTimeout(timeout)
+          expiry = setTimeout(() => socket.close(1000), 270000)
+          if (peers.size === 2) for (const peer of peers) peer.send('{"type":"peer-joined"}')
+          return
+        }
         if (
-          msg.type !== 'join' ||
-          typeof msg.room !== 'string' ||
-          (msg.mode === 'phone'
-            ? !/^[0-9a-f]{32}$/.test(msg.room)
-            : !/^([a-zA-Z0-9]{6}|[a-z]{1,24}-[a-z]{1,24}-[a-z]{1,24})$/.test(msg.room))
+          msg.room !== room ||
+          !['candidate', 'offer', 'answer'].includes(msg.type) ||
+          !msg.payload ||
+          typeof msg.payload !== 'object'
         )
           return socket.close(1008)
-        // New web clients distinguish creating a room from accepting an
-        // invitation. A spent code must never silently open a fresh room.
-        const group = rooms.get(msg.room) || new Set()
-        if (msg.intent === 'join' && !group.size) return socket.close(4004)
-        if (msg.intent === 'create' && group.size) return socket.close(4009)
-        if (msg.mode === 'transfer' || msg.mode === 'chat' || msg.mode === 'phone') {
-          if (group.mode && group.mode !== msg.mode) return socket.close(4005)
-          group.mode = msg.mode
-        }
-        if (group.size >= 2) return socket.close(1008)
-        room = msg.room
-        peers = group
-        peers.add(socket)
-        rooms.set(room, peers)
-        clearTimeout(timeout)
-        expiry = setTimeout(() => socket.close(1000), 270000)
-        if (peers.size === 2) for (const peer of peers) peer.send('{"type":"peer-joined"}')
-        return
-      }
-      if (
-        msg.room !== room ||
-        !['candidate', 'offer', 'answer'].includes(msg.type) ||
-        !msg.payload ||
-        typeof msg.payload !== 'object'
-      )
-        return socket.close(1008)
-      for (const peer of peers)
-        if (peer !== socket && peer.readyState === WebSocket.OPEN) {
-          if (peer.bufferedAmount > 262144) return socket.close(1008)
-          peer.send(JSON.stringify({ type: msg.type, payload: msg.payload }))
-        }
-    } catch {
-      socket.close(1008)
-    }
+        if (sendShared) return sendShared(JSON.stringify({ type: msg.type, payload: msg.payload }))
+        for (const peer of peers)
+          if (peer !== socket && peer.readyState === WebSocket.OPEN) {
+            if (peer.bufferedAmount > 262144) return socket.close(1008)
+            peer.send(JSON.stringify({ type: msg.type, payload: msg.payload }))
+          }
+      })
+      .catch(() => socket.close(1011))
   })
 })
 export default server
