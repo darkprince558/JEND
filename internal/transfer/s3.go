@@ -1,103 +1,205 @@
+// Package transfer implements the opt-in S3 mailbox. The code is a bearer
+// secret. Only opaque object names and authenticated ciphertext reach storage.
 package transfer
 
 import (
+	"bytes"
 	"context"
+	"crypto/aes"
+	"crypto/cipher"
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/binary"
+	"encoding/hex"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"strings"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/config"
-	"github.com/aws/aws-sdk-go-v2/feature/s3/manager"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
+	"github.com/aws/smithy-go"
 	"github.com/darkprince558/jend/internal/auth"
-	jendcfg "github.com/darkprince558/jend/internal/config"
+	cfg "github.com/darkprince558/jend/internal/config"
+	"github.com/darkprince558/jend/internal/osutils"
 )
 
-// UploadToS3 uploads a file to the transfer bucket and returns the object key.
-func UploadToS3(ctx context.Context, filePath string, code string, identityPoolID string, region string) (string, error) {
-	// 1. Validate File Size
-	info, err := os.Stat(filePath)
+const Prefix = "s3v1-"
+const maxObject = cfg.MaxS3FileSize + 4096
+
+func NewCode() string { return Prefix + strings.ToLower(rand.Text()) }
+
+type store interface {
+	put(context.Context, string, []byte) error
+	get(context.Context, string, int64) ([]byte, error)
+}
+type objects struct{ client *s3.Client }
+
+func Client(ctx context.Context) (*objects, error) {
+	c, err := config.LoadDefaultConfig(ctx, config.WithRegion(cfg.DefaultRegion))
 	if err != nil {
-		return "", fmt.Errorf("failed to stat file: %w", err)
+		return nil, err
 	}
-	if info.Size() > jendcfg.MaxS3FileSize {
-		return "", fmt.Errorf("file size %d exceeds limit of %d bytes (200MB)", info.Size(), jendcfg.MaxS3FileSize)
-	}
-
-	// 2. Load Config with Cognito Credentials
-	cfg, err := config.LoadDefaultConfig(ctx, config.WithRegion(region))
-	if err != nil {
-		return "", fmt.Errorf("failed to load aws config: %w", err)
-	}
-	credsProvider := auth.NewCognitoProvider(cfg, identityPoolID)
-	cfg, err = config.LoadDefaultConfig(ctx, config.WithRegion(region), config.WithCredentialsProvider(credsProvider))
-	if err != nil {
-		return "", fmt.Errorf("failed to load aws config with cognito: %w", err)
-	}
-
-	// 3. Upload
-	client := s3.NewFromConfig(cfg)
-	//nolint:staticcheck // feature/s3/manager is deprecated but we're keeping it for now
-	uploader := manager.NewUploader(client)
-
-	f, err := os.Open(filePath)
-	if err != nil {
-		return "", fmt.Errorf("failed to open file: %w", err)
-	}
-	defer func() { _ = f.Close() }()
-
-	key := fmt.Sprintf("transfers/%s/%s", code, filepath.Base(filePath))
-
-	//nolint:staticcheck // feature/s3/manager is deprecated but we're keeping it for now
-	_, err = uploader.Upload(ctx, &s3.PutObjectInput{
-		Bucket: aws.String(jendcfg.DefaultS3Bucket),
-		Key:    aws.String(key),
-		Body:   f,
-	})
-	if err != nil {
-		return "", fmt.Errorf("s3 upload failed: %w", err)
-	}
-
-	return key, nil
+	c.Credentials = aws.NewCredentialsCache(auth.NewCognitoProvider(c, cfg.IdentityPoolID()))
+	return &objects{s3.NewFromConfig(c)}, nil
+}
+func (o *objects) put(ctx context.Context, key string, data []byte) error {
+	_, err := o.client.PutObject(ctx, &s3.PutObjectInput{Bucket: aws.String(cfg.DefaultS3Bucket), Key: &key, Body: bytes.NewReader(data), IfNoneMatch: aws.String("*")})
+	return err
 }
 
-// DownloadFromS3 downloads a file from S3 to the output directory.
-func DownloadFromS3(ctx context.Context, key string, outputDir string, identityPoolID string, region string) (string, error) {
-	// 1. Load Config
-	cfg, err := config.LoadDefaultConfig(ctx, config.WithRegion(region))
+var missing = errors.New("object unavailable")
+
+func (o *objects) get(ctx context.Context, key string, max int64) ([]byte, error) {
+	out, err := o.client.GetObject(ctx, &s3.GetObjectInput{Bucket: aws.String(cfg.DefaultS3Bucket), Key: &key})
 	if err != nil {
-		return "", fmt.Errorf("failed to load aws config: %w", err)
+		var api smithy.APIError
+		// Buckets without ListBucket permission can return AccessDenied for a missing key.
+		if errors.As(err, &api) && (api.ErrorCode() == "NoSuchKey" || api.ErrorCode() == "AccessDenied") {
+			return nil, missing
+		}
+		return nil, err
 	}
-	credsProvider := auth.NewCognitoProvider(cfg, identityPoolID)
-	cfg, err = config.LoadDefaultConfig(ctx, config.WithRegion(region), config.WithCredentialsProvider(credsProvider))
+	defer out.Body.Close()
+	if out.ContentLength == nil || *out.ContentLength < 0 || *out.ContentLength > max {
+		return nil, errors.New("invalid object size")
+	}
+	buf := make([]byte, *out.ContentLength)
+	_, err = io.ReadFull(out.Body, buf)
+	return buf, err
+}
+
+type mailbox struct {
+	key      string
+	aead     cipher.AEAD
+	proofKey []byte
+}
+
+func mac(key []byte, data []byte) []byte {
+	m := hmac.New(sha256.New, key)
+	m.Write(data)
+	return m.Sum(nil)
+}
+func open(code string) (mailbox, error) {
+	if !strings.HasPrefix(code, Prefix) || len(code) != len(Prefix)+26 || strings.Trim(code[len(Prefix):], "abcdefghijklmnopqrstuvwxyz234567") != "" {
+		return mailbox{}, errors.New("invalid S3 code")
+	}
+	derive := func(label string) []byte { return mac([]byte(code), []byte("jend/s3/v1/"+label)) }
+	b, err := aes.NewCipher(derive("content"))
 	if err != nil {
-		return "", fmt.Errorf("failed to load aws config with cognito: %w", err)
+		return mailbox{}, err
 	}
-
-	// 2. Download
-	client := s3.NewFromConfig(cfg)
-	//nolint:staticcheck // feature/s3/manager is deprecated but we're keeping it for now
-	downloader := manager.NewDownloader(client)
-
-	fileName := filepath.Base(key)
-	outputPath := filepath.Join(outputDir, fileName)
-
-	f, err := os.Create(outputPath)
+	a, err := cipher.NewGCMWithRandomNonce(b)
 	if err != nil {
-		return "", fmt.Errorf("failed to create output file: %w", err)
+		return mailbox{}, err
 	}
-	defer func() { _ = f.Close() }()
+	return mailbox{"transfers/" + hex.EncodeToString(derive("address")), a, derive("receipt")}, nil
+}
+func (m mailbox) proof(data []byte) []byte {
+	digest := sha256.Sum256(data)
+	return mac(m.proofKey, digest[:])
+}
 
-	//nolint:staticcheck // feature/s3/manager is deprecated but we're keeping it for now
-	_, err = downloader.Download(ctx, f, &s3.GetObjectInput{
-		Bucket: aws.String(jendcfg.DefaultS3Bucket),
-		Key:    aws.String(key),
-	})
+func Send(ctx context.Context, s store, code, path string, interval time.Duration, ready func()) error {
+	m, err := open(code)
 	if err != nil {
-		_ = os.Remove(outputPath) // Cleanup
-		return "", fmt.Errorf("s3 download failed: %w", err)
+		return err
 	}
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	name := filepath.Base(path)
+	if !st.Mode().IsRegular() || st.Size() > cfg.MaxS3FileSize || len(name) > 1024 || strings.ContainsAny(name, "/\\:\x00\r\n") {
+		return errors.New("S3 requires one regular file up to 200 MiB with a portable name")
+	}
+	plain := make([]byte, 10+len(name)+int(st.Size()), 10+len(name)+int(st.Size())+m.aead.Overhead())
+	binary.BigEndian.PutUint64(plain, uint64(time.Now().Add(10*time.Minute).Unix()))
+	binary.BigEndian.PutUint16(plain[8:], uint16(len(name)))
+	copy(plain[10:], name)
+	if _, err = io.ReadFull(f, plain[10+len(name):]); err != nil {
+		return err
+	}
+	if after, e := f.Stat(); e != nil || after.Size() != st.Size() || !after.ModTime().Equal(st.ModTime()) {
+		return errors.New("source changed while reading")
+	}
+	proof := m.proof(plain)
+	sealed := m.aead.Seal(plain[:0], nil, plain, []byte(m.key))
+	if err = s.put(ctx, m.key, sealed); err != nil {
+		return errors.New("S3 upload failed. Check bucket access and network connectivity")
+	}
+	ready()
+	tick := time.NewTicker(interval)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("S3 upload succeeded, pickup unconfirmed: %w", ctx.Err())
+		case <-tick.C:
+			got, e := s.get(ctx, m.key+".receipt", sha256.Size)
+			if errors.Is(e, missing) {
+				continue
+			}
+			if ctx.Err() != nil {
+				return fmt.Errorf("pickup unconfirmed: %w", ctx.Err())
+			}
+			if e != nil || !hmac.Equal(proof, got) {
+				return errors.New("pickup unconfirmed: receipt unavailable or invalid")
+			}
+			return nil
+		}
+	}
+}
 
-	return outputPath, nil
+func Receive(ctx context.Context, s store, code, dir string, approve func(string, int64, string) bool) (string, error) {
+	m, err := open(code)
+	if err != nil {
+		return "", err
+	}
+	data, err := s.get(ctx, m.key, maxObject)
+	if err != nil {
+		return "", errors.New("S3 item unavailable. Check the code, connection and sender status")
+	}
+	plain, err := m.aead.Open(data[:0], nil, data, []byte(m.key))
+	if err != nil || len(plain) < 10 {
+		return "", errors.New("invalid S3 transfer")
+	}
+	expiry := int64(binary.BigEndian.Uint64(plain))
+	n := int(binary.BigEndian.Uint16(plain[8:]))
+	if n == 0 || n > 1024 || len(plain) < 10+n || len(plain)-10-n > cfg.MaxS3FileSize || time.Now().Unix() >= expiry {
+		return "", errors.New("expired or invalid S3 transfer")
+	}
+	body := plain[10+n:]
+	hash := sha256.Sum256(body)
+	dst, err := osutils.BeginIncoming(dir, string(plain[10:10+n]), int64(len(body)), hex.EncodeToString(hash[:]), approve)
+	if err != nil {
+		return "", err
+	}
+	defer dst.Abort()
+	if ctx.Err() != nil {
+		return "", ctx.Err()
+	}
+	if time.Now().Unix() >= expiry {
+		return "", errors.New("transfer expired")
+	}
+	if _, err = dst.Write(body); err != nil {
+		return "", err
+	}
+	if err = dst.Finish(); err != nil {
+		return "", err
+	}
+	if err = s.put(ctx, m.key+".receipt", m.proof(plain)); err != nil {
+		return dst.Name(), errors.New("file saved but delivery confirmation failed")
+	}
+	return dst.Name(), nil
 }

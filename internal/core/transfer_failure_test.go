@@ -16,49 +16,11 @@ import (
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
-	"github.com/darkprince558/jend/internal/discovery"
+
 	"github.com/darkprince558/jend/internal/transport"
 	"github.com/darkprince558/jend/internal/ui"
 	"github.com/darkprince558/jend/pkg/protocol"
 )
-
-func TestPickupNeedsReceipt(t *testing.T) {
-	for _, tc := range []struct {
-		name string
-		item *discovery.RegistryItem
-		err  error
-	}{
-		{"absent", nil, errors.New("peer not found")},
-		{"lookup failed", nil, errors.New("synthetic-private-url")},
-		{"expired", &discovery.RegistryItem{ExpiresAt: 1}, nil},
-		{"empty", nil, nil},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-			defer cancel()
-			calls := 0
-			err := waitForPickup(ctx, "test", time.Millisecond, func(context.Context, string) (*discovery.RegistryItem, error) {
-				calls++
-				if calls == 1 {
-					return &discovery.RegistryItem{ExpiresAt: time.Now().Unix() + 60}, nil
-				}
-				return tc.item, tc.err
-			})
-			if err == nil || !strings.Contains(err.Error(), "unconfirmed") || strings.Contains(err.Error(), "private-url") || calls != 2 {
-				t.Fatalf("unexpected pickup result: %v, %d", err, calls)
-			}
-		})
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
-	defer cancel()
-	err := waitForPickup(ctx, "test", time.Millisecond, func(ctx context.Context, _ string) (*discovery.RegistryItem, error) {
-		<-ctx.Done()
-		return nil, ctx.Err()
-	})
-	if !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("ignored deadline: %v", err)
-	}
-}
 
 type shortDestination struct{}
 

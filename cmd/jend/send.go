@@ -20,6 +20,7 @@ import (
 	"github.com/darkprince558/jend/internal/core"
 	"github.com/darkprince558/jend/internal/osutils"
 	"github.com/darkprince558/jend/internal/signaling"
+	"github.com/darkprince558/jend/internal/transfer"
 	"github.com/darkprince558/jend/internal/transport"
 	"github.com/darkprince558/jend/internal/ui"
 	petname "github.com/dustinkirkland/golang-petname"
@@ -231,6 +232,10 @@ func init() {
 func startSender(filePath string, textContent string, isText bool, headless bool, port string, timeout time.Duration, forceTar, forceZip bool, noHistory bool, noClipboard bool, turnCfg *transport.CustomTurnConfig, useS3 bool, pair *transport.DirectPair) error {
 	// Generate Code (3 words)
 	code := petname.Generate(3, "-")
+	if useS3 {
+		code = transfer.NewCode()
+		noHistory = true
+	}
 
 	// Copy to Clipboard
 	if !noClipboard {

@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/atotto/clipboard"
@@ -66,6 +67,38 @@ func RunReceiver(parent context.Context, p *tea.Program, code string, host strin
 	var fileHash string
 	var fileSize int64
 
+	// Keep mailbox secrets out of history, mDNS, signaling and registry URLs.
+	if strings.HasPrefix(strings.ToLower(code), transfer.Prefix) {
+		if host != "" || pair != nil || autoUnzip {
+			return errors.New("S3 codes cannot be used with direct host or automatic extraction")
+		}
+		store, err := transfer.Client(parent)
+		if err != nil {
+			return err
+		}
+		sendMsg(ui.StatusMsg("Downloading and verifying the S3 transfer…"))
+		name, err := transfer.Receive(parent, store, code, outputDir, func(name string, size int64, _ string) bool {
+			if autoApprove || p == nil {
+				return true
+			}
+			reply := make(chan bool, 1)
+			p.Send(ui.RequestApprovalMsg{Name: name, Size: size, Resp: reply})
+			select {
+			case ok := <-reply:
+				return ok
+			case <-parent.Done():
+				return false
+			}
+		})
+		if name != "" {
+			sendMsg(ui.StatusMsg("Saved " + name))
+		}
+		if err != nil {
+			return err
+		}
+		sendMsg(ui.ProgressMsg{})
+		return nil
+	}
 	// Audit Log Defer
 	defer func() {
 		status := "failed"
@@ -229,26 +262,8 @@ func RunReceiver(parent context.Context, p *tea.Program, code string, host strin
 			return
 		}
 		if meta != nil {
-			if retry != 0 {
-				finalErr = fmt.Errorf("transfer type changed during resume")
-				sendMsg(ui.DetailedErrorMsg{Err: finalErr, Level: ui.LevelFatal})
-				return
-			}
-			sendMsg(ui.StatusMsg("Found S3 transfer! Downloading..."))
-			path, err := transfer.DownloadFromS3(ctx, meta["key"], outputDir, config.IdentityPoolID(), config.DefaultRegion)
-			if err != nil {
-				finalErr = fmt.Errorf("S3 download failed: %w", err)
-				sendMsg(ui.DetailedErrorMsg{Err: finalErr, Level: ui.LevelFatal})
-				return
-			}
-			sendMsg(ui.StatusMsg("Download Complete! Saved to " + path))
-			if err := discovery.NewRegistryClient().Deregister(code); err != nil {
-				sendMsg(ui.StatusMsg(fmt.Sprintf("Warning: Failed to deregister code: %v", err)))
-			}
-			sendMsg(ui.ProgressMsg{})
-			return
+			return errors.New("legacy S3 offer cannot confirm delivery. Ask the sender to upgrade and create a fresh code")
 		}
-
 		sendMsg(ui.StatusMsg("Connected! Opening stream..."))
 
 		stopClose := context.AfterFunc(ctx, func() { _ = conn.CloseWithError(1, "session ended") })

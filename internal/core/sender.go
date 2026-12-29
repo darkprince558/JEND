@@ -13,7 +13,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"strconv"
+
 	"strings"
 	"sync"
 	"time"
@@ -76,7 +76,7 @@ func RunSender(ctx context.Context, p *tea.Program, role ui.Role, filePath, text
 			errMsg = finalErr.Error()
 		}
 
-		if !noHistory {
+		if !noHistory && !useS3 {
 			_ = audit.WriteEntry(audit.LogEntry{
 				Timestamp: startTime,
 				Role:      "sender",
@@ -93,9 +93,6 @@ func RunSender(ctx context.Context, p *tea.Program, role ui.Role, filePath, text
 
 	// 1. S3 Transfer Mode
 	if useS3 {
-
-		identityPoolID := config.IdentityPoolID()
-		region := config.DefaultRegion
 
 		sendMsg(ui.StatusMsg("Uploading to S3 (max 200MB)..."))
 
@@ -119,38 +116,17 @@ func RunSender(ctx context.Context, p *tea.Program, role ui.Role, filePath, text
 			filePath = tmpFile.Name()
 		}
 
-		key, err := transfer.UploadToS3(ctx, filePath, code, identityPoolID, region)
+		store, err := transfer.Client(ctx)
 		if err != nil {
-			finalErr = err
-			sendMsg(ui.DetailedErrorMsg{Err: fmt.Errorf("S3 Upload Failed: %w", err), Level: ui.LevelFatal})
-			return
+			return err
 		}
-
-		sendMsg(ui.StatusMsg("Upload Complete! Registering code..."))
-
-		// Register with S3 Metadata
-		regClient := discovery.NewRegistryClient()
-
-		// Parse Port
-		portInt, _ := strconv.Atoi(port)
-
-		// Metadata (marshal to PublicKey)
-		meta := map[string]string{
-			"type": "s3",
-			"key":  key,
-		}
-		metaBytes, _ := json.Marshal(meta)
-
-		err = regClient.RegisterContext(ctx, code, "", portInt, metaBytes)
+		err = transfer.Send(ctx, store, code, filePath, 3*time.Second, func() { sendMsg(ui.StatusMsg("Uploaded. Waiting for the receiver to save the file…")) })
 		if err != nil {
-			finalErr = err
-			sendMsg(ui.DetailedErrorMsg{Err: fmt.Errorf("registry registration failed: %w", err), Level: ui.LevelFatal})
-			return
+			return err
 		}
-
-		sendMsg(ui.StatusMsg("File is ready for pickup. Waiting for receiver..."))
-
-		return waitForPickup(ctx, code, 5*time.Second, regClient.LookupContext)
+		sendMsg(ui.StatusMsg("Receiver confirmed delivery."))
+		sendMsg(ui.ProgressMsg{})
+		return nil
 	}
 
 	var file io.Reader
@@ -519,28 +495,6 @@ func RunSender(ctx context.Context, p *tea.Program, role ui.Role, filePath, text
 }
 
 var errPeerDeclined = errors.New("receiver declined transfer")
-
-// The registry has no pickup receipt. An absent record may simply have
-// expired. Never turn disappearance or a failed lookup into an audit success.
-func waitForPickup(ctx context.Context, code string, interval time.Duration, lookup func(context.Context, string) (*discovery.RegistryItem, error)) error {
-	ticker := time.NewTicker(interval)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return fmt.Errorf("S3 upload succeeded, pickup unconfirmed: %w", ctx.Err())
-		case <-ticker.C:
-			item, err := lookup(ctx, code)
-			if ctx.Err() != nil {
-				return fmt.Errorf("S3 upload succeeded, pickup unconfirmed: %w", ctx.Err())
-			}
-			if err != nil || item == nil || (item.ExpiresAt != 0 && item.ExpiresAt <= time.Now().Unix()) {
-				// Don't leak registry URLs, transfer codes or response bodies to history.
-				return errors.New("S3 upload succeeded, pickup unconfirmed: registry entry unavailable or expired")
-			}
-		}
-	}
-}
 
 // handleConnection encapsulates the logic for a single connection attempt
 // Returns (done bool, err error).
