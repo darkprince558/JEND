@@ -2,14 +2,16 @@ package transport
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net"
-
-	"encoding/json"
 	"net/http"
+	"net/netip"
+	"strings"
 	"time"
 
 	"github.com/darkprince558/jend/internal/config"
+	"github.com/darkprince558/jend/internal/discovery"
 	"github.com/pion/ice/v2"
 )
 
@@ -33,12 +35,19 @@ type CustomTurnConfig struct {
 	Password string
 }
 
-// NewICEAgent creates a new ICE agent configured with our STUN/TURN servers.
-// It fetches ephemeral credentials from the AuthAPI if custom config is nil.
-// If custom config is provided, it uses that instead.
-//
-// The returned cleanup function MUST be called when the agent is no longer
-// needed to close the TCP mux listener.
+func turnURL(uri, username, password string) (*ice.URL, error) { //nolint:staticcheck
+	if !strings.HasPrefix(uri, "turn:") && !strings.HasPrefix(uri, "turns:") {
+		return nil, fmt.Errorf("expected turn: or turns: relay URL")
+	}
+	url, err := ice.ParseURL(uri) //nolint:staticcheck
+	if err != nil {
+		return nil, fmt.Errorf("invalid TURN relay URL")
+	}
+	url.Username, url.Password = username, password
+	return url, nil
+}
+
+// NewICEAgent creates an ICE agent. The owner closes the agent or its ICE connection.
 func NewICEAgent(ctx context.Context, isControlling bool, customTurn *CustomTurnConfig) (*ice.Agent, error) {
 	// 1. Configure ICE Servers
 	//nolint:staticcheck // ice/v2 requires ice.URL which is deprecated
@@ -54,44 +63,38 @@ func NewICEAgent(ctx context.Context, isControlling bool, customTurn *CustomTurn
 
 	// TURN Configuration
 	if customTurn != nil && customTurn.URL != "" {
-		// Use User-Provided Relay
-		//nolint:staticcheck // See above
-		turnURL, err := ice.ParseURL(customTurn.URL)
+		relay, err := turnURL(customTurn.URL, customTurn.Username, customTurn.Password)
 		if err != nil {
-			return nil, fmt.Errorf("invalid custom relay url: %w", err)
+			return nil, err
 		}
-		turnURL.Username = customTurn.Username
-		turnURL.Password = customTurn.Password
-		urls = append(urls, turnURL)
-		fmt.Printf("Using Custom Relay: %s\n", customTurn.URL)
+		urls = append(urls, relay)
 	} else {
-		// Use Default (Dynamic Auth)
 		client := &http.Client{Timeout: 5 * time.Second}
-		resp, err := client.Get(AuthAPI)
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, AuthAPI, nil)
 		if err != nil {
-			fmt.Printf("Warning: Failed to fetch TURN credentials: %v\n", err)
-		} else {
+			return nil, err
+		}
+		if resp, err := client.Do(req); err == nil {
 			defer resp.Body.Close() //nolint:errcheck
 			var creds TurnCredentials
-			if err := json.NewDecoder(resp.Body).Decode(&creds); err == nil {
+			if resp.StatusCode == http.StatusOK && json.NewDecoder(resp.Body).Decode(&creds) == nil &&
+				creds.Username != "" && creds.Password != "" {
 				for _, uri := range creds.URIs {
-					//nolint:staticcheck // See above
-					turnURL, err := ice.ParseURL(uri)
-					if err == nil {
-						turnURL.Username = creds.Username
-						turnURL.Password = creds.Password
-						urls = append(urls, turnURL)
+					if relay, err := turnURL(uri, creds.Username, creds.Password); err == nil {
+						urls = append(urls, relay)
 					}
 				}
-			} else {
-				fmt.Printf("Warning: Failed to decode TURN credentials: %v\n", err)
 			}
+		}
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		if len(urls) == 1 {
+			fmt.Println("Warning: no local TURN credentials available. Trying host and STUN candidates.")
 		}
 	}
 
-	// 2. Create TCP mux listener for passive TCP ICE candidates.
-	// This allows peer-to-peer TCP connections when UDP is fully blocked
-	// by school/enterprise firewalls.
+	// Optional passive TCP candidates.
 	var tcpMux ice.TCPMux
 	tcpListener, err := net.ListenTCP("tcp", &net.TCPAddr{Port: 0}) // dynamic port
 	if err == nil {
@@ -100,21 +103,19 @@ func NewICEAgent(ctx context.Context, isControlling bool, customTurn *CustomTurn
 		})
 	}
 
-	// 3. Create Agent with full network coverage:
-	//    - UDP4/UDP6: standard + IPv6 link-local bypass for AP isolation
-	//    - TCP4/TCP6: fallback when UDP is firewalled
 	agentCfg := &ice.AgentConfig{
 		Urls:           urls,
 		CandidateTypes: []ice.CandidateType{ice.CandidateTypeHost, ice.CandidateTypeServerReflexive, ice.CandidateTypeRelay},
 		NetworkTypes: []ice.NetworkType{
 			ice.NetworkTypeUDP4,
-			ice.NetworkTypeUDP6, // IPv6 link-local bypasses most AP isolation
+			ice.NetworkTypeUDP6,
 			ice.NetworkTypeTCP4,
 			ice.NetworkTypeTCP6,
 		},
 		Lite: false,
-		InterfaceFilter: func(name string) bool {
-			return true
+		IPFilter: func(ip net.IP) bool {
+			addr, ok := netip.AddrFromSlice(ip)
+			return ok && discovery.AutomaticIP(addr)
 		},
 	}
 
@@ -130,5 +131,17 @@ func NewICEAgent(ctx context.Context, isControlling bool, customTurn *CustomTurn
 		return nil, fmt.Errorf("failed to create ice agent: %w", err)
 	}
 
+	// Pion does not own a supplied mux. This one is private to this agent.
+	if tcpMux != nil {
+		if err := agent.OnConnectionStateChange(func(state ice.ConnectionState) {
+			if state == ice.ConnectionStateClosed {
+				_ = tcpMux.Close()
+			}
+		}); err != nil {
+			_ = tcpMux.Close()
+			_ = agent.Close()
+			return nil, err
+		}
+	}
 	return agent, nil
 }

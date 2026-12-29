@@ -6,17 +6,22 @@ on:
   pull_request:
     branches: [ "main" ]
 
+permissions:
+  contents: read
+
 jobs:
   test:
     name: Test
     runs-on: ubuntu-latest
     steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      with:
+        persist-credentials: false
 
     - name: Set up Go
-      uses: actions/setup-go@v5
+      uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
       with:
-        go-version: '1.23'
+        go-version: 'stable' # Test and release with patched Go. Lint and loopback cover the module minimum.
         cache: true
 
     - name: Install Dependencies
@@ -32,16 +37,47 @@ jobs:
     name: Lint
     runs-on: ubuntu-latest
     steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      with:
+        persist-credentials: false
 
     - name: Set up Go
-      uses: actions/setup-go@v5
+      uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
       with:
-        go-version: '1.23'
+        go-version-file: 'go.mod'
         cache: false # golangci-lint action handles caching
 
     - name: golangci-lint
-      uses: golangci/golangci-lint-action@v6
+      uses: golangci/golangci-lint-action@55c2c1448f86e01eaae002a5a3a9624417608d84 # v6.5.2
       with:
-        version: latest
+        version: v1.64.8 # .golangci.yml uses the v1 config format
         args: --timeout=5m
+
+  windows-cli:
+    name: Windows CLI argument and executable checks
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+        with:
+          go-version-file: go.mod
+      - name: Check native paths and transfer argument handling
+        run: go test -mod=readonly ./cmd/jend
+      - name: Build the Windows console executable
+        env:
+          CGO_ENABLED: '0'
+        run: go build -mod=readonly -o jend.exe ./cmd/jend
+      - name: Check help from a path with spaces and Unicode
+        shell: pwsh
+        run: |
+          $folder = New-Item -ItemType Directory -Path "Trip 照片"
+          $exe = Join-Path $folder.FullName "jend.exe"
+          Move-Item -LiteralPath ".\jend.exe" -Destination $exe
+          $helpText = & $exe receive --help
+          if ($LASTEXITCODE -ne 0 -or ($helpText -join " ") -notmatch "--qr-ip") {
+            throw "Missing receive help"
+          }

@@ -36,7 +36,12 @@ When both clients are on the same local network, JEND broadcasts an `mDNS` (Mult
 
 ### Cloud Registry & Signaling
 
-If mDNS fails (e.g., multicast is blocked, or the users are in different countries), the peers use a lightweight signaling server (DynamoDB + Lambda) to exchange connection details. Note: The signaling server ONLY sees base64-encoded encrypted envelopes. It does not know the transfer code or the file content.
+The registry Lambda stores the transfer code, IP, port and optional metadata in DynamoDB. The CLI uses the base64 `public_key` field for S3 pickup metadata. Base64 provides no confidentiality. Treat codes as sensitive since lookup and deletion require only the code.
+
+- `POST /register` accepts up to 16 KiB of JSON, 32 optional endpoints, a port from 1 through 65535 and a literal IP address (defaults to the request source). Codes contain 1–128 ASCII letters, digits, underscores or hyphens. The server reserves each code for ten minutes. Reusing a live code returns 409. Invalid input returns 400 and oversized bodies return 413.
+- `GET /lookup/{code}` returns 404 for expired or missing records, including while DynamoDB TTL cleanup is pending. A missing record alone does not confirm delivery.
+- `DELETE /lookup/{code}` removes the record. The receiver currently uses this after S3 download.
+- ICE candidate exchange uses separate MQTT topics under `jend/signal/`. The registry lease does not limit MQTT access.
 
 ### NAT Hole Punching (STUN)
 
@@ -50,8 +55,8 @@ To connect across the internet:
 
 Some enterprise networks feature **Symmetric NATs** or aggressive firewalls that block all raw UDP hole-punching attempts. If STUN fails, JEND falls back to a **TURN Server** (Traversal Using Relays around NAT).
 
-- JEND provisions an AWS EC2 `coturn` instance running on TCP Port 443.
-- To the firewall, the traffic looks like a standard secure HTTPS connection.
+- The EC2 coturn service and the credential issuer use the same Elastic IPv4 address. The issuer advertises UDP and TCP TURN on the default port 3478. Networks restricted to HTTPS may still block both transports.
+- The relay uses a one-hour shared-secret credential and forwards UDP relay traffic on ports 49152–65535.
 - The TURN server blindly relays the AES-GCM encrypted packets between the sender and receiver.
 
 ## 3. The Transport Protocol: QUIC

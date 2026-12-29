@@ -1,0 +1,30 @@
+name: Offline transfer fixtures
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  fixtures:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Test browser ICE configuration with synthetic credentials
+        run: node --test e2e/offline/ice.test.mjs
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Test native routes, safe names and approvals without peers
+        run: go test -mod=readonly -timeout=30s -count=1 -run '^TestOffline' ./internal/transport ./internal/ui

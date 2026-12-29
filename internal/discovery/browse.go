@@ -4,38 +4,47 @@ import (
 	"context"
 	"fmt"
 	"net"
-	"strings"
+	"net/netip"
+	"slices"
 	"time"
 )
 
-// FindSender scans the network for a JEND sender matching the code.
-// It tries mDNS first, then falls back to a brute-force subnet scan
-// if multicast is blocked. Returns the IP:Port string if found.
+// FindSender returns the preferred candidate for callers using the default port.
 func FindSender(code string, timeout time.Duration) (string, error) {
-	// --- Phase 1: mDNS (fast, preferred) ---
-	mdnsTimeout := timeout / 2
-	if mdnsTimeout < 3*time.Second {
-		mdnsTimeout = 3 * time.Second
+	addrs, err := FindSenders(context.Background(), code, "9000", timeout)
+	if err != nil {
+		return "", err
 	}
-	addr, err := findSenderMDNS(code, mdnsTimeout)
+	return addrs[0], nil
+}
+
+// FindSenders returns candidates for a single connection attempt. Refresh
+// interfaces on each call so a resume after changing Wi-Fi can rediscover.
+func FindSenders(ctx context.Context, code, port string, timeout time.Duration) ([]string, error) {
+	addrs, err := findSenderMDNS(ctx, code, timeout)
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
 	if err == nil {
-		return addr, nil
+		return addrs, nil
 	}
 
-	// --- Phase 2: Subnet Scan (fallback when mDNS/multicast is blocked) ---
-	fmt.Println("  mDNS discovery failed, trying subnet scan...")
-
-	localIP, ipErr := getLocalIPForScan()
-	if ipErr != nil {
-		return "", fmt.Errorf("mDNS failed and cannot determine local IP for subnet scan: %w", ipErr)
+	localIP, err := getLocalIPForScan()
+	ip, parseErr := netip.ParseAddr(localIP)
+	if err != nil || parseErr != nil || !ip.IsPrivate() {
+		return nil, fmt.Errorf("no private IPv4 LAN for local discovery")
 	}
-
-	result, scanErr := ScanSubnet(localIP, ScanListenerPort, ComputeHash(code))
-	if scanErr != nil {
-		return "", fmt.Errorf("mDNS and subnet scan both failed: %w", scanErr)
+	result, err := ScanSubnet(localIP, ScanListenerPort, ComputeHash(code))
+	if err != nil {
+		return nil, err
 	}
-
-	return net.JoinHostPort(result.IP, fmt.Sprintf("%d", result.Port)), nil
+	// The legacy probe confirms only the code hash. Its TCP discovery
+	// port is not the sender's UDP transfer port. Use the CLI setting.
+	addr, err := ExplicitAddress(result.IP, port)
+	if err != nil {
+		return nil, err
+	}
+	return []string{addr}, nil
 }
 
 // getLocalIPForScan returns the local IPv4 address for subnet scanning.
@@ -48,55 +57,28 @@ func getLocalIPForScan() (string, error) {
 	return conn.LocalAddr().(*net.UDPAddr).IP.String(), nil
 }
 
-// findSenderMDNS is the original mDNS-based sender discovery.
-func findSenderMDNS(code string, timeout time.Duration) (string, error) {
+func findSenderMDNS(parent context.Context, code string, timeout time.Duration) ([]string, error) {
 	entries := make(chan *MDNSServiceEntry)
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	ctx, cancel := context.WithTimeout(parent, timeout)
 	defer cancel()
 
-	// Hash the code to compare with TXT records
-	targetHash := ComputeHash(code)
-
+	target := "hash=" + ComputeHash(code)
 	if err := NewMDNSProvider().Browse(ctx, ServiceType, "local.", entries); err != nil {
-		return "", err
+		return nil, err
 	}
 
 	for {
 		select {
 		case <-ctx.Done():
-			return "", fmt.Errorf("sender not found (timeout)")
-		case entry := <-entries:
-			if entry == nil {
-				continue
+			return nil, ctx.Err()
+		case entry, ok := <-entries:
+			if !ok {
+				return nil, fmt.Errorf("mDNS browse ended")
 			}
-			// Check TXT record
-			// Format: "hash=<hash>"
-			for _, txt := range entry.Text {
-				if strings.HasPrefix(txt, "hash=") {
-					h := strings.TrimPrefix(txt, "hash=")
-					if h == targetHash {
-						var ip net.IP
-						if len(entry.AddrIPv4) > 0 {
-							ip = entry.AddrIPv4[0]
-						} else if len(entry.AddrIPv6) > 0 {
-							// Try to find a Global Unicast IPv6 address first
-							for _, v6 := range entry.AddrIPv6 {
-								if !v6.IsLinkLocalUnicast() {
-									ip = v6
-									break
-								}
-							}
-							// Fallback to first IPv6 if no global address found
-							if ip == nil {
-								ip = entry.AddrIPv6[0]
-							}
-						}
-
-						if ip != nil {
-							port := entry.Port
-							return net.JoinHostPort(ip.String(), fmt.Sprintf("%d", port)), nil
-						}
-					}
+			if entry != nil && slices.Contains(entry.Text, target) {
+				interfaces, _ := net.InterfaceAddrs()
+				if addrs := entryAddresses(entry, interfaces); len(addrs) > 0 {
+					return addrs, nil
 				}
 			}
 		}

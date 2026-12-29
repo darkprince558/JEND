@@ -265,7 +265,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 
 		m.State = StateTransferring
-		ratio := float64(msg.SentBytes) / float64(msg.TotalBytes)
+		ratio := 1.0 // A completed empty transfer also ends the transfer UI.
+		if msg.TotalBytes > 0 {
+			ratio = float64(msg.SentBytes) / float64(msg.TotalBytes)
+		}
 
 		if ratio >= 1.0 {
 			m.State = StateDone

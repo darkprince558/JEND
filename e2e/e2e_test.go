@@ -360,11 +360,16 @@ func TestResumeSupport(t *testing.T) {
 	}
 
 	// Let transfer start - Wait for partial file to ensure we are in data phase
-	partialPath := filepath.Join(outDir, "large_payload.bin.partial")
+	var partialPath string
 	deadline := time.Now().Add(15 * time.Second)
 	found := false
 	for time.Now().Before(deadline) {
-		if _, err := os.Stat(partialPath); err == nil {
+		matches, err := filepath.Glob(filepath.Join(outDir, ".jend-*", "data.partial"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(matches) == 1 {
+			partialPath = matches[0]
 			found = true
 			break
 		}

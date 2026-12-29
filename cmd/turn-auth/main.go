@@ -23,9 +23,13 @@ type TurnCredentials struct {
 }
 
 func handleRequest(ctx context.Context, request events.APIGatewayV2HTTPRequest) (events.APIGatewayV2HTTPResponse, error) {
+	if request.RequestContext.HTTP.Method != "GET" {
+		return errorResponse(405, "Method Not Allowed"), nil
+	}
 	secretKey := os.Getenv("TURN_SECRET_KEY")
-	if secretKey == "" {
-		return errorResponse(500, "Server misconfigured (missing secret)"), nil
+	relay := os.Getenv("TURN_URI")
+	if secretKey == "" || relay == "" {
+		return errorResponse(503, "Relay unavailable"), nil
 	}
 
 	// Dynamic TTL (default 1 hour)
@@ -45,8 +49,8 @@ func handleRequest(ctx context.Context, request events.APIGatewayV2HTTPRequest) 
 		Password: password,
 		TTL:      ttl,
 		URIs: []string{
-			"turn:" + os.Getenv("TURN_URI") + "?transport=udp",
-			"turn:" + os.Getenv("TURN_URI") + "?transport=tcp",
+			"turn:" + relay + "?transport=udp",
+			"turn:" + relay + "?transport=tcp",
 		},
 	}
 
@@ -54,16 +58,19 @@ func handleRequest(ctx context.Context, request events.APIGatewayV2HTTPRequest) 
 
 	return events.APIGatewayV2HTTPResponse{
 		StatusCode: 200,
-		Headers: map[string]string{
-			"Content-Type": "application/json",
-		},
-		Body: string(body),
+		Headers:    responseHeaders(),
+		Body:       string(body),
 	}, nil
+}
+
+func responseHeaders() map[string]string {
+	return map[string]string{"Content-Type": "application/json", "Cache-Control": "no-store"}
 }
 
 func errorResponse(code int, msg string) events.APIGatewayV2HTTPResponse {
 	return events.APIGatewayV2HTTPResponse{
 		StatusCode: code,
+		Headers:    responseHeaders(),
 		Body:       fmt.Sprintf(`{"error":"%s"}`, msg),
 	}
 }

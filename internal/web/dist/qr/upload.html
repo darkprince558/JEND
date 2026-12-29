@@ -3,7 +3,7 @@
 
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>JEND · Upload to Laptop</title>
     <style>
         /* ── Reset & Base ── */
@@ -358,6 +358,8 @@
                 padding: 30px 16px
             }
         }
+        :focus-visible { outline: 3px solid #00f0ff; outline-offset: 4px; }
+        @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
     </style>
 </head>
 
@@ -375,20 +377,25 @@
             <div class="meta">
                 <div class="meta-item">
                     <div class="meta-label">Status</div>
-                    <div class="meta-value" id="statusText">Connecting...</div>
+                    <div class="meta-value" id="statusText" role="status" aria-live="polite">Connecting...</div>
                 </div>
                 <div class="meta-item">
                     <div class="meta-label">Mode</div>
-                    <div class="meta-value" style="color:#00F0FF">Cloud (WebRTC)</div>
+                    <div class="meta-value" id="route" style="color:#00F0FF">Cloud (WebRTC)</div>
                 </div>
             </div>
+
+            <p id="fallback" hidden>Retry with a fresh code. If both devices can reach each other on a trusted
+                LAN or tailnet, run <code>jend receive --qr --qr-mode=local</code> on the laptop and use its
+                new local HTTP upload URL. On Tailscale, use the laptop’s verified tailnet address as the
+                host, keeping the local port and path. This cloud QR session has no TURN server.</p>
 
             <!-- Code Input (shown when no hash) -->
             <div id="codeSection" class="code-section" style="display:none">
                 <div style="font-size:0.9rem;margin-bottom:12px;color:#94A1B2">Enter the code shown on your laptop:
                 </div>
-                <input type="text" class="code-input" id="codeInput" maxlength="6" placeholder="Af38HJ"
-                    oninput="this.value=this.value.replace(/[^A-Za-z0-9]/g,'')" autocomplete="off" autocorrect="off"
+                <input type="text" class="code-input" id="codeInput" aria-label="Six-character transfer code" autocapitalize="none" onkeydown="if(event.key===&quot;Enter&quot;)connectWithCode()" placeholder="Af38HJ"
+                    autocomplete="off" autocorrect="off"
                     spellcheck="false">
                 <div class="code-hint">6-character code from your terminal</div>
                 <button class="btn btn-upload" style="margin-top:16px" onclick="connectWithCode()">Connect</button>
@@ -396,10 +403,10 @@
 
             <!-- Upload Area (shown after connected) -->
             <div id="uploadArea" style="display:none">
-                <div class="drop-zone" id="dropZone" onclick="document.getElementById('fileInput').click()">
+                <div class="drop-zone" id="dropZone" role="button" tabindex="0" onkeydown="if(event.key===&quot;Enter&quot;||event.key===&quot; &quot;){event.preventDefault();this.click()}" onclick="document.getElementById('fileInput').click()">
                     <div class="drop-icon">📁</div>
                     <div class="drop-title">Tap to select files</div>
-                    <div class="drop-hint">or drag & drop here</div>
+                    <div class="drop-hint">or drag &amp; drop here · sent as separate files</div>
                 </div>
                 <button class="btn btn-camera" onclick="document.getElementById('cameraInput').click()">📷 Take
                     Photo</button>
@@ -411,19 +418,21 @@
 
             <!-- Progress Area -->
             <div id="progressArea" style="display:none">
-                <div style="font-size:0.95rem;font-weight:600;margin-bottom:8px" id="progressLabel">Sending...</div>
+                <div style="font-size:0.95rem;font-weight:600;margin-bottom:8px" id="progressLabel" role="status">Sending...</div>
                 <div class="progress-bar">
                     <div class="progress-fill" id="progressFill"></div>
                 </div>
                 <div class="progress-text" id="progressText">Preparing...</div>
+                <button class="btn btn-more" id="pauseBtn" onclick="togglePause()">Pause</button>
+                <button class="btn btn-more" id="cancelBtn" onclick="stopUpload('Cancelled')">Cancel</button>
             </div>
 
             <!-- Done Area -->
             <div class="done-wrap" id="doneWrap">
                 <div class="done-icon">✅</div>
-                <div class="done-msg" id="doneMsg">Upload Complete!</div>
+                <div class="done-msg" id="doneMsg" role="status">Upload Complete!</div>
                 <div class="done-detail" id="doneDetail"></div>
-                <button class="btn btn-more" onclick="resetUpload()">Send More Files</button>
+                <button class="btn btn-more" id="moreBtn" onclick="resetUpload()">Send More Files</button>
             </div>
         </div>
         <div class="footer">Powered by <a href="https://github.com/darkprince558/jend">JEND</a> · End-to-end encrypted
@@ -453,7 +462,7 @@
 
         // Check URL hash for token
         var hash = window.location.hash.substring(1);
-        if (hash && hash.length >= 4) {
+        if (/^[A-Za-z0-9]{6}$/.test(hash)) {
             token = hash;
             statusEl.textContent = 'Connecting...';
             statusEl.className = 'meta-value connecting';
@@ -466,7 +475,10 @@
 
         function connectWithCode() {
             var code = document.getElementById('codeInput').value.trim();
-            if (code.length < 4) return;
+            if (!/^[A-Za-z0-9]{6}$/.test(code)) {
+                statusEl.textContent = 'Enter all six characters exactly as shown.';
+                return;
+            }
             token = code;
             window.location.hash = token;
             document.getElementById('codeSection').style.display = 'none';
@@ -536,6 +548,7 @@
             mqttClient = new Paho.Client(url, clientId);
 
             mqttClient.onConnectionLost = function (resp) {
+                if (dataChannel && dataChannel.readyState === 'open') return;
                 console.log('MQTT lost:', resp.errorMessage);
                 statusEl.textContent = 'Disconnected';
                 statusEl.className = 'meta-value error';
@@ -564,22 +577,33 @@
 
         // ── WebRTC ──
 
+        var localCandidates = [];
+        var remoteCandidates = [];
+        var answerStarted = false;
+        var answerReady = false;
+        var connectionTimer;
+
         function initWebRTC() {
+            if (typeof RTCPeerConnection === 'undefined') return failConnection();
             statusEl.textContent = 'Connecting...';
             statusEl.className = 'meta-value connecting';
 
-            peerConnection = new RTCPeerConnection({
-                iceServers: [
-                    { urls: 'stun:stun.l.google.com:19302' },
-                    { urls: 'stun:stun1.l.google.com:19302' }
-                ]
-            });
-
-            // Create the DataChannel (browser is the caller).
-            dataChannel = peerConnection.createDataChannel('jend-upload');
+            try {
+                peerConnection = new RTCPeerConnection({
+                    iceServers: [
+                        { urls: 'stun:stun.l.google.com:19302' },
+                        { urls: 'stun:stun1.l.google.com:19302' }
+                    ]
+                });
+                dataChannel = peerConnection.createDataChannel('jend-upload');
+            } catch {
+                return failConnection();
+            }
             dataChannel.binaryType = 'arraybuffer';
 
             dataChannel.onopen = function () {
+                clearTimeout(connectionTimer);
+                showRoute();
                 statusEl.textContent = 'Connected';
                 statusEl.className = 'meta-value connected';
                 document.getElementById('uploadArea').style.display = 'block';
@@ -591,31 +615,46 @@
                     if (msg === 'file-ok') {
                         onFileConfirmed();
                     } else if (msg.startsWith('file-error:')) {
-                        onFileError(msg.substring(11));
+                        if (upload) stopUpload(msg.substring(11));
                     }
                 }
             };
 
-            dataChannel.onerror = function (err) {
-                console.error('DataChannel error:', err);
-                statusEl.textContent = 'Error';
-                statusEl.className = 'meta-value error';
-            };
-
-            // Send ICE candidates to the CLI.
-            peerConnection.onicecandidate = function (event) {
-                if (event.candidate) {
-                    publishSignal({
-                        type: 'ice',
-                        candidate: event.candidate.candidate,
-                        sdpMid: event.candidate.sdpMid || '',
-                        sdpMLineIndex: event.candidate.sdpMLineIndex || 0,
-                        sessionId: sessionId
-                    });
+            dataChannel.onbufferedamountlow = sendNextChunk;
+            dataChannel.onerror = dataChannel.onclose = function () {
+                clearTimeout(connectionTimer);
+                document.getElementById('route').textContent = 'Path unavailable';
+                document.getElementById('fallback').hidden = false;
+                if (upload) stopUpload('Connection lost');
+                else {
+                    uploadBtn.disabled = true;
+                    document.getElementById('moreBtn').disabled = true;
+                    statusEl.textContent = 'Disconnected — reload to reconnect';
+                    statusEl.className = 'meta-value error';
                 }
             };
 
-            // Create offer and send via MQTT.
+            // The Go receiver registers the session asynchronously after the
+            // offer. Wait for its answer before publishing trickled candidates.
+            peerConnection.onicecandidate = function (event) {
+                if (!event.candidate || !event.candidate.candidate) return;
+                var msg = {
+                    type: 'ice',
+                    candidate: event.candidate.candidate,
+                    sdpMid: event.candidate.sdpMid || '',
+                    sdpMLineIndex: event.candidate.sdpMLineIndex || 0,
+                    sessionId: sessionId
+                };
+                if (answerReady) publishSignal(msg);
+                else localCandidates.push(msg);
+            };
+
+            peerConnection.oniceconnectionstatechange = function () {
+                if (peerConnection.iceConnectionState === 'failed') failConnection();
+                else if (dataChannel.readyState === 'open') showRoute();
+            };
+            connectionTimer = setTimeout(failConnection, 45000);
+
             peerConnection.createOffer().then(function (offer) {
                 return peerConnection.setLocalDescription(offer);
             }).then(function () {
@@ -624,28 +663,80 @@
                     sdp: peerConnection.localDescription.sdp,
                     sessionId: sessionId
                 });
+            }).catch(failConnection);
+        }
+
+        function failConnection() {
+            clearTimeout(connectionTimer);
+            if (upload) stopUpload('WebRTC connection failed');
+            else if (peerConnection) peerConnection.close();
+            statusEl.textContent = 'Connection failed';
+            statusEl.className = 'meta-value error';
+            document.getElementById('route').textContent = 'Path unavailable';
+            document.getElementById('fallback').hidden = false;
+        }
+
+        function addCandidate(candidate) {
+            // A single unusable interface must not discard other paths.
+            peerConnection.addIceCandidate(candidate).catch(function () {
+                console.warn('Skipped an unusable ICE candidate');
             });
         }
 
-        function handleSignalingMessage(msg) {
-            if (!peerConnection) return;
+        async function handleSignalingMessage(msg) {
+            if (!msg || !peerConnection || msg.sessionId !== sessionId ||
+                peerConnection.signalingState === 'closed') return;
 
-            if (msg.type === 'answer' && msg.sessionId === sessionId) {
-                peerConnection.setRemoteDescription(new RTCSessionDescription({
-                    type: 'answer',
-                    sdp: msg.sdp
-                }));
-            } else if (msg.type === 'ice-server' && msg.sessionId === sessionId) {
-                peerConnection.addIceCandidate(new RTCIceCandidate({
+            if (msg.type === 'ice-server' && typeof msg.candidate === 'string' && msg.candidate) {
+                var candidate = {
                     candidate: msg.candidate,
-                    sdpMid: msg.sdpMid || '0',
+                    sdpMid: msg.sdpMid || null,
                     sdpMLineIndex: msg.sdpMLineIndex || 0
-                }));
+                };
+                if (answerReady) addCandidate(candidate);
+                else if (remoteCandidates.length < 256) remoteCandidates.push(candidate);
+            } else if (msg.type === 'answer' && !answerStarted) {
+                answerStarted = true;
+                try {
+                    await peerConnection.setRemoteDescription({type: 'answer', sdp: msg.sdp});
+                    answerReady = true;
+                    remoteCandidates.splice(0).forEach(addCandidate);
+                    localCandidates.splice(0).forEach(publishSignal);
+                } catch {
+                    failConnection();
+                }
             }
         }
 
+        // Read the selected transport only. Neither a host pair nor a CGNAT
+        // address proves a shared LAN, a specific VPN, or a direct VPN underlay.
+        function routeFromStats(stats) {
+            for (var report of stats.values()) {
+                if (report.type !== 'transport' || !report.selectedCandidatePairId) continue;
+                var pair = stats.get(report.selectedCandidatePairId);
+                if (!pair || pair.state !== 'succeeded') continue;
+                var local = stats.get(pair.localCandidateId);
+                var remote = stats.get(pair.remoteCandidateId);
+                var types = [local && local.candidateType, remote && remote.candidateType];
+                if (types.includes('relay')) return 'TURN relay';
+                if (types.every(type => type === 'host')) return 'Direct ICE (host pair)';
+                if (types.every(type => ['host', 'srflx', 'prflx'].includes(type))) return 'Direct ICE';
+            }
+            return 'Path unknown';
+        }
+
+        async function showRoute() {
+            var label;
+            try {
+                label = routeFromStats(await peerConnection.getStats());
+            } catch {
+                label = 'Path unknown';
+            }
+            if (dataChannel.readyState === 'open') document.getElementById('route').textContent = label;
+        }
+
         function publishSignal(msg) {
-            if (!mqttClient) return;
+            if (!mqttClient || !mqttClient.isConnected()) return;
             var topic = 'jend/signal/qr-' + token;
             var message = new Paho.Message(JSON.stringify(msg));
             message.destinationName = topic;
@@ -691,103 +782,151 @@
                     '<span class="file-item-remove" onclick="removeFile(' + i + ')">×</span>';
                 fileList.appendChild(div);
             }
-            uploadBtn.disabled = selectedFiles.length === 0;
+            uploadBtn.disabled = !selectedFiles.length || !dataChannel || dataChannel.readyState !== 'open';
             uploadBtn.textContent = selectedFiles.length === 0 ? 'Upload Files' :
                 'Upload ' + selectedFiles.length + ' file' + (selectedFiles.length > 1 ? 's' : '');
         }
 
         // ── File Upload via DataChannel ──
 
-        var uploadQueue = [];
-        var currentFileIndex = 0;
-        var totalFilesCount = 0;
-        var fileConfirmResolve = null;
+        // The CLI has no transfer IDs or seek command. Keep exactly one file in
+        // flight, and discard the channel on failure so late ACKs can't be reused.
+        var upload = null;
+        var progressLabel = document.getElementById('progressLabel');
+        var progressText = document.getElementById('progressText');
+        var progressFill = document.getElementById('progressFill');
+        var pauseBtn = document.getElementById('pauseBtn');
+        var cancelBtn = document.getElementById('cancelBtn');
+
+        function stopUpload(reason) {
+            var batch = upload;
+            upload = null;
+            if (batch) {
+                clearTimeout(batch.timer);
+                progressLabel.textContent = reason;
+                progressText.textContent = batch.index + '/' + batch.files.length +
+                    ' confirmed. Check the laptop for partial files before retrying.';
+                pauseBtn.disabled = cancelBtn.disabled = true;
+            }
+            uploadBtn.disabled = true;
+            document.getElementById('route').textContent = 'Path unavailable';
+            statusEl.textContent = 'Stopped — reload to reconnect';
+            statusEl.className = 'meta-value error';
+            peerConnection.close();
+        }
 
         function startUpload() {
-            if (selectedFiles.length === 0 || !dataChannel || dataChannel.readyState !== 'open') return;
+            if (upload || !selectedFiles.length || !dataChannel || dataChannel.readyState !== 'open') return;
 
             document.getElementById('uploadArea').style.display = 'none';
             document.getElementById('progressArea').style.display = 'block';
-
-            uploadQueue = selectedFiles.slice();
-            currentFileIndex = 0;
-            totalFilesCount = uploadQueue.length;
-            sendNextFile();
+            pauseBtn.textContent = 'Pause';
+            dataChannel.bufferedAmountLowThreshold = 256 * 1024;
+            showRoute();
+            upload = {
+                files: selectedFiles.slice(), index: 0, offset: 0, sent: 0,
+                total: selectedFiles.reduce((n, file) => n + file.size, 0),
+                phase: 'metadata', paused: false, timer: null
+            };
+            sendNextChunk();
         }
 
-        function sendNextFile() {
-            if (currentFileIndex >= uploadQueue.length) {
-                // All files sent.
-                dataChannel.send('done');
-                document.getElementById('progressArea').style.display = 'none';
-                document.getElementById('doneWrap').style.display = 'block';
-                document.getElementById('doneMsg').textContent = 'Upload Complete!';
-                document.getElementById('doneDetail').textContent = totalFilesCount + ' file' +
-                    (totalFilesCount > 1 ? 's' : '') + ' sent to laptop';
-                statusEl.textContent = 'Done';
-                statusEl.className = 'meta-value connected';
-                return;
+        function updateProgress(batch) {
+            var ratio = batch.total ? batch.sent / batch.total : batch.index / batch.files.length;
+            // Queued bytes are not an acknowledgement from the receiver.
+            var pct = Math.min(99, Math.floor(ratio * 100));
+            progressFill.style.width = pct + '%';
+            progressText.textContent = pct + '% — ' + formatBytes(batch.sent) + ' / ' +
+                formatBytes(batch.total) + ' queued · ' + batch.index + '/' + batch.files.length + ' confirmed';
+        }
+
+        function togglePause() {
+            if (!upload || upload.phase === 'ack') return;
+            upload.paused = !upload.paused;
+            pauseBtn.textContent = upload.paused ? 'Resume' : 'Pause';
+            if (upload.paused) {
+                clearTimeout(upload.timer);
+                updateProgress(upload);
+                progressLabel.textContent = 'Paused — keep this tab open';
+            } else {
+                progressLabel.textContent = 'Sending: ' + upload.files[upload.index].name;
+                sendNextChunk();
             }
+        }
 
-            var file = uploadQueue[currentFileIndex];
-            document.getElementById('progressLabel').textContent =
-                'Sending (' + (currentFileIndex + 1) + '/' + totalFilesCount + '): ' + file.name;
-
-            // Send file metadata.
-            dataChannel.send(JSON.stringify({
-                type: 'file-meta',
-                name: file.name,
-                size: file.size
-            }));
-
-            // Stream the file in chunks.
-            var offset = 0;
-            var reader = new FileReader();
-
-            function readSlice(o) {
-                var slice = file.slice(o, Math.min(o + CHUNK_SIZE, file.size));
-                reader.readAsArrayBuffer(slice);
-            }
-
-            reader.onload = function (e) {
-                if (!e.target.result || dataChannel.readyState !== 'open') return;
-
-                // Backpressure: wait if the buffer is getting full.
-                function sendWhenReady() {
-                    if (dataChannel.bufferedAmount > 1024 * 1024) {
-                        setTimeout(sendWhenReady, 10);
-                        return;
-                    }
-                    dataChannel.send(e.target.result);
-                    offset += e.target.result.byteLength;
-
-                    var pct = Math.min(Math.round((offset / file.size) * 100), 100);
-                    document.getElementById('progressFill').style.width = pct + '%';
-                    document.getElementById('progressText').textContent = pct + '% — ' + formatBytes(offset) + ' / ' + formatBytes(file.size);
-
-                    if (offset < file.size) {
-                        readSlice(offset);
-                    } else {
-                        // File fully sent — send EOF and wait for confirmation.
-                        dataChannel.send('EOF');
-                    }
+        async function sendNextChunk() {
+            var batch = upload;
+            if (!batch || batch.paused || batch.phase === 'reading' || batch.phase === 'ack') return;
+            var file = batch.files[batch.index];
+            clearTimeout(batch.timer);
+            try {
+                if (dataChannel.readyState !== 'open') throw new Error('Channel closed');
+                if (batch.phase === 'metadata') {
+                    progressLabel.textContent = 'Sending (' + (batch.index + 1) + '/' + batch.files.length + '): ' + file.name;
+                    pauseBtn.disabled = false;
+                    updateProgress(batch);
+                    dataChannel.send(JSON.stringify({ type: 'file-meta', name: file.name, size: file.size }));
+                    batch.phase = 'sending';
                 }
-                sendWhenReady();
-            };
-
-            readSlice(0);
+                if (batch.offset === file.size) {
+                    batch.phase = 'ack';
+                    pauseBtn.disabled = true;
+                    progressLabel.textContent = 'Waiting for confirmation: ' + file.name;
+                    batch.timer = setTimeout(() => stopUpload('No confirmation from laptop'), 120000);
+                    dataChannel.send('EOF');
+                    return;
+                }
+                // Wait for bufferedamountlow before reading another slice.
+                if (dataChannel.bufferedAmount > 1024 * 1024 - CHUNK_SIZE) {
+                    batch.timer = setTimeout(() => stopUpload('Transfer stalled'), 120000);
+                    return;
+                }
+                batch.phase = 'reading';
+                var end = Math.min(batch.offset + CHUNK_SIZE, file.size);
+                var chunk = await file.slice(batch.offset, end).arrayBuffer();
+                if (upload !== batch) return;
+                batch.phase = 'sending';
+                if (batch.paused) return;
+                if (dataChannel.readyState !== 'open' || chunk.byteLength !== end - batch.offset) {
+                    throw new Error('Incomplete read or disconnected channel');
+                }
+                dataChannel.send(chunk);
+                batch.offset += chunk.byteLength;
+                batch.sent += chunk.byteLength;
+                // Avoid a DOM write for every 16 KiB of a large file.
+                var now = Date.now();
+                if (batch.offset === file.size || !batch.lastRender || now - batch.lastRender >= 100) {
+                    updateProgress(batch);
+                    batch.lastRender = now;
+                }
+                sendNextChunk();
+            } catch (err) {
+                if (upload === batch) stopUpload('Upload failed: ' + err.message);
+            }
         }
 
         function onFileConfirmed() {
-            currentFileIndex++;
-            document.getElementById('progressFill').style.width = '0%';
-            sendNextFile();
-        }
+            if (!upload || upload.phase !== 'ack') return;
+            clearTimeout(upload.timer);
+            upload.index++;
+            if (upload.index < upload.files.length) {
+                upload.offset = 0;
+                upload.phase = 'metadata';
+                sendNextChunk();
+                return;
+            }
 
-        function onFileError(msg) {
-            document.getElementById('progressText').textContent = 'Error: ' + msg;
-            statusEl.textContent = 'Error';
-            statusEl.className = 'meta-value error';
+            var count = upload.index;
+            upload = null;
+            // "done" is advisory. The CLI can exit immediately after the final ACK.
+            try { dataChannel.send('done'); } catch { /* already confirmed */ }
+            progressFill.style.width = '100%';
+            document.getElementById('progressArea').style.display = 'none';
+            document.getElementById('doneWrap').style.display = 'block';
+            document.getElementById('doneDetail').textContent = count + ' file' +
+                (count > 1 ? 's' : '') + ' confirmed by laptop';
+            statusEl.textContent = 'Done';
+            statusEl.className = 'meta-value connected';
         }
 
         function resetUpload() {

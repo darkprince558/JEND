@@ -14,9 +14,9 @@ import (
 
 var (
 	// Persistent Flags
-	headless   bool
-	timeoutStr string
-	themeFlag  string // "auto", "dark", or "light"
+	headless  bool
+	timeout   time.Duration
+	themeFlag string // "auto", "dark", or "light"
 
 	// App Version (injected at build time)
 	version = "dev"
@@ -26,14 +26,24 @@ var (
 
 // RootCmd represents the base command when called without any subcommands
 var rootCmd = &cobra.Command{
-	Use:   "jend",
-	Short: "Modern, secure, P2P file transfer.",
+	Use:           "jend",
+	SilenceUsage:  true,
+	SilenceErrors: true,
+	Short:         "Modern, secure, P2P file transfer.",
 	Long: `JEND is a modern, secure, P2P file transfer tool.
 It allows you to send files, text, and directories directly between devices
-on the same network or over the internet using a simple code.`,
+on the same network or over the internet using a simple code.
+Run send or receive without arguments for the interactive menus.`,
+	Example: `  jend send "Trip photos"
+  jend receive happy-delta-seven
+  jend send --qr --qr-mode local report.pdf
+  jend receive --qr --dir Downloads`,
 	// PersistentPreRun runs before every command and its subcommands.
 	// It resolves the theme: --theme flag > config file > auto-detect.
 	PersistentPreRun: func(cmd *cobra.Command, args []string) {
+		if directBind != "" || recHost != "" {
+			return
+		}
 		// Launch update checker in the background (debounced to 24h).
 		update.CheckBackgroundAsync()
 
@@ -57,11 +67,18 @@ on the same network or over the internet using a simple code.`,
 	// PersistentPostRun runs after every command completes.
 	// It prints an update notice if one is cached from a previous background check.
 	PersistentPostRun: func(cmd *cobra.Command, args []string) {
+		if directBind != "" || recHost != "" {
+			return
+		}
 		if notice := update.GetUpdateNotice(version); notice != "" {
 			fmt.Print(notice)
 		}
 	},
 	Run: func(cmd *cobra.Command, args []string) {
+		if headless {
+			_ = cmd.Help()
+			return
+		}
 		banner := ui.RenderBannerWithTagline()
 
 		versionLine := lipgloss.NewStyle().
@@ -100,8 +117,11 @@ var versionCmd = &cobra.Command{
 // Execute adds all child commands to the root command and sets flags appropriately.
 // This is called by main.main(). It only needs to happen once to the rootCmd.
 func Execute() {
-	if err := rootCmd.Execute(); err != nil {
-		fmt.Println(err)
+	if cmd, err := rootCmd.ExecuteC(); err != nil {
+		if cmd == nil {
+			cmd = rootCmd
+		}
+		cmd.PrintErrf("Error: %v\nRun '%s --help' for usage.\n", err, cmd.CommandPath())
 		os.Exit(1)
 	}
 }
@@ -112,15 +132,6 @@ func init() {
 
 	// Persistent Flags (Available to all commands)
 	rootCmd.PersistentFlags().BoolVar(&headless, "headless", false, "Run in headless mode (no TUI)")
-	rootCmd.PersistentFlags().StringVar(&timeoutStr, "timeout", "10m", "Global timeout duration (e.g. 10m)")
+	rootCmd.PersistentFlags().DurationVar(&timeout, "timeout", 10*time.Minute, "Time limit for code-based send and receive sessions (e.g. 30s, 10m)")
 	rootCmd.PersistentFlags().StringVar(&themeFlag, "theme", "auto", "Color theme: auto, dark, or light")
-}
-
-func getTimeout() time.Duration {
-	d, err := time.ParseDuration(timeoutStr)
-	if err != nil {
-		fmt.Printf("Invalid timeout format: %v\n", err)
-		os.Exit(1)
-	}
-	return d
 }

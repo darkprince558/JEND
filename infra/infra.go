@@ -1,6 +1,7 @@
 package main
 
 import (
+	_ "embed"
 	"os"
 
 	"github.com/aws/aws-cdk-go/awscdk/v2"
@@ -21,6 +22,9 @@ import (
 	"github.com/aws/constructs-go/constructs/v10"
 	"github.com/aws/jsii-runtime-go"
 )
+
+//go:embed turn-setup.sh
+var turnSetup string
 
 type InfraStackProps struct {
 	awscdk.StackProps
@@ -213,27 +217,20 @@ func NewInfraStack(scope constructs.Construct, id string, props *InfraStackProps
 		Owners: &[]*string{jsii.String("099720109477")}, // Canonical
 	})
 
+	// Allocate first so both the relay and the credential issuer advertise the
+	// same address. Associating it separately avoids an instance dependency cycle.
+	eip := awsec2.NewCfnEIP(stack, jsii.String("TurnEip"), &awsec2.CfnEIPProps{})
+
 	userData := awsec2.UserData_ForLinux(&awsec2.LinuxUserDataOptions{})
 	userData.AddCommands(
+		jsii.String("set -e"),
 		jsii.String("apt-get update"),
-		jsii.String("apt-get install -y coturn awscli jq"), // Install jq/awscli
+		jsii.String("apt-get install -y coturn awscli jq"),
 		jsii.String("export AWS_DEFAULT_REGION="+*stack.Region()),
-		jsii.String("SECRET=$(aws secretsmanager get-secret-value --secret-id "+*turnSecret.SecretArn()+" --query SecretString --output text | jq -r .secret)"),
-		jsii.String("echo 'listening-port=3478' > /etc/coturn/turnserver.conf"),
-		jsii.String("echo 'tls-listening-port=5349' >> /etc/coturn/turnserver.conf"),
-		jsii.String("echo 'listening-ip=0.0.0.0' >> /etc/coturn/turnserver.conf"),
-		jsii.String("echo 'external-ip=$(curl -s http://169.254.169.254/latest/meta-data/public-ipv4)' >> /etc/coturn/turnserver.conf"),
-		jsii.String("echo 'min-port=49152' >> /etc/coturn/turnserver.conf"),
-		jsii.String("echo 'max-port=65535' >> /etc/coturn/turnserver.conf"),
-		jsii.String("echo 'realm=jend.local' >> /etc/coturn/turnserver.conf"),
-		jsii.String("echo 'use-auth-secret' >> /etc/coturn/turnserver.conf"), // Enable Dynamic Auth
-		jsii.String("echo \"static-auth-secret=$SECRET\" >> /etc/coturn/turnserver.conf"),
-		// Anti-Abuse Limits
-		jsii.String("echo 'max-bps=1000000' >> /etc/coturn/turnserver.conf"), // 1MB/s limit
-		jsii.String("echo 'user-quota=100' >> /etc/coturn/turnserver.conf"),  // Max allocations per user
-		jsii.String("# Force Update 3"),
-		jsii.String("systemctl enable coturn"),
-		jsii.String("systemctl restart coturn"),
+		jsii.String("TURN_SECRET_ARN="+*turnSecret.SecretArn()),
+		jsii.String("TURN_PUBLIC_IP="+*eip.Ref()),
+		jsii.String("TURN_CONFIG=/etc/turnserver.conf"),
+		jsii.String(turnSetup),
 	)
 
 	turnInstance := awsec2.NewInstance(stack, jsii.String("TurnInstance"), &awsec2.InstanceProps{
@@ -250,9 +247,9 @@ func NewInfraStack(scope constructs.Construct, id string, props *InfraStackProps
 	turnInstance.Role().AddManagedPolicy(awsiam.ManagedPolicy_FromAwsManagedPolicyName(jsii.String("AmazonSSMManagedInstanceCore")))
 	turnSecret.GrantRead(turnInstance.Role(), nil)
 
-	// 14b. Elastic IP - Stable IP for TURN
-	eip := awsec2.NewCfnEIP(stack, jsii.String("TurnEip"), &awsec2.CfnEIPProps{
-		InstanceId: turnInstance.InstanceId(),
+	awsec2.NewCfnEIPAssociation(stack, jsii.String("TurnEipAssociation"), &awsec2.CfnEIPAssociationProps{
+		AllocationId: eip.AttrAllocationId(),
+		InstanceId:   turnInstance.InstanceId(),
 	})
 
 	// 15. TURN Auth Lambda (New for Phase 4)
@@ -261,7 +258,7 @@ func NewInfraStack(scope constructs.Construct, id string, props *InfraStackProps
 		Handler: jsii.String("bootstrap"),
 		Code:    awslambda.Code_FromAsset(jsii.String("../bin/turn-auth.zip"), nil), // Assumes built
 		Environment: &map[string]*string{
-			"TURN_URI":            turnInstance.InstancePublicIp(),
+			"TURN_URI":            eip.Ref(),
 			"TURN_SECRET_KEY_ARN": turnSecret.SecretArn(),
 		},
 		LogRetention: awslogs.RetentionDays_ONE_WEEK,

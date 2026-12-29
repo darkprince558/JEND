@@ -13,126 +13,130 @@ const (
 	NonceSize  = 12
 	TagSize    = 16
 	HeaderSize = 4 + NonceSize // Length (4) + Nonce (12)
+
+	maxCiphertextSize = 10 * 1024 * 1024 // Includes the authentication tag.
+	// Reserve half the 2^32 random-nonce budget for each direction.
+	maxFramesPerWriter = 1 << 31
 )
 
-// SecureStream wraps an io.ReadWriter with AES-GCM encryption
+// SecureStream wraps one ordered, bidirectional stream with AES-GCM.
+// Use a fresh key per stream and at most one reader and one writer at a time.
 type SecureStream struct {
 	rw   io.ReadWriter
 	aead cipher.AEAD
 
-	// Read buffer state
-	readBuf    []byte
-	readOffset int
+	readBuf []byte
+	readErr error
+
+	framesWritten uint64
+	writeErr      error
 }
 
-// NewSecureStream creates a new authenticated encryption stream
-// key must be 32 bytes for AES-256
+// NewSecureStream creates a new authenticated encryption stream using AES-256.
 func NewSecureStream(rw io.ReadWriter, key []byte) (*SecureStream, error) {
+	if len(key) != 32 {
+		return nil, fmt.Errorf("AES-256 requires a 32-byte key")
+	}
 	block, err := aes.NewCipher(key)
 	if err != nil {
 		return nil, err
 	}
-
 	gcm, err := cipher.NewGCM(block)
 	if err != nil {
 		return nil, err
 	}
-
-	return &SecureStream{
-		rw:   rw,
-		aead: gcm,
-	}, nil
+	return &SecureStream{rw: rw, aead: gcm}, nil
 }
 
-// Write encrypts the data and writes a frame: [Length][Nonce][Ciphertext+Tag]
-func (s *SecureStream) Write(p []byte) (n int, err error) {
+// Write encrypts one frame: [Length][Nonce][Ciphertext+Tag].
+func (s *SecureStream) Write(p []byte) (int, error) {
+	if s.writeErr != nil {
+		return 0, s.writeErr
+	}
 	if len(p) == 0 {
 		return 0, nil
 	}
+	if len(p) > maxCiphertextSize-TagSize {
+		return 0, fmt.Errorf("oversized plaintext: %d", len(p))
+	}
+	if s.framesWritten >= maxFramesPerWriter {
+		return 0, fmt.Errorf("secure stream frame limit reached")
+	}
 
-	nonce := make([]byte, NonceSize)
+	frame := make([]byte, HeaderSize, HeaderSize+len(p)+TagSize)
+	binary.LittleEndian.PutUint32(frame, uint32(len(p)+TagSize))
+	nonce := frame[4:HeaderSize]
 	if _, err := io.ReadFull(rand.Reader, nonce); err != nil {
 		return 0, err
 	}
+	frame = s.aead.Seal(frame, nonce, p, nil)
+	s.framesWritten++
 
-	// Encrypt
-	// Seal appends to dst, so we can pass nil
-	ciphertext := s.aead.Seal(nil, nonce, p, nil)
-
-	// Prepare Header: Length (uint32) of ciphertext
-	frameLen := uint32(len(ciphertext))
-	header := make([]byte, 4)
-	binary.LittleEndian.PutUint32(header, frameLen)
-
-	// Write Header
-	if _, err := s.rw.Write(header); err != nil {
+	// A partial write leaves the peer inside this frame. Never append another.
+	n, err := s.rw.Write(frame)
+	if err == nil && n != len(frame) {
+		err = io.ErrShortWrite
+	}
+	if err != nil {
+		s.writeErr = err
 		return 0, err
 	}
-	// Write Nonce
-	if _, err := s.rw.Write(nonce); err != nil {
-		return 0, err
-	}
-	// Write Ciphertext
-	if _, err := s.rw.Write(ciphertext); err != nil {
-		return 0, err
-	}
-
 	return len(p), nil
 }
 
-// Read reads encrypted frames and returns plaintext
-func (s *SecureStream) Read(p []byte) (n int, err error) {
-	// If we have data in the buffer, return it
-	if len(s.readBuf) > 0 {
-		n = copy(p, s.readBuf[s.readOffset:])
-		s.readOffset += n
-		if s.readOffset >= len(s.readBuf) {
-			s.readBuf = nil
-			s.readOffset = 0
+// Read returns plaintext only from complete, authenticated frames.
+func (s *SecureStream) Read(p []byte) (int, error) {
+	if len(p) == 0 {
+		return 0, nil
+	}
+	if s.readErr != nil {
+		return 0, s.readErr
+	}
+	if len(s.readBuf) == 0 {
+		s.readBuf, s.readErr = s.readFrame()
+		if s.readErr != nil {
+			return 0, s.readErr
 		}
-		return n, nil
 	}
-
-	// Otherwise, read a new frame
-	// 1. Read Length
-	header := make([]byte, 4)
-	if _, err := io.ReadFull(s.rw, header); err != nil {
-		return 0, err
-	}
-	frameLen := binary.LittleEndian.Uint32(header)
-
-	if frameLen > 10*1024*1024 { // Sanity check: 10MB max frame
-		return 0, fmt.Errorf("oversized frame: %d", frameLen)
-	}
-
-	// 2. Read Nonce
-	nonce := make([]byte, NonceSize)
-	if _, err := io.ReadFull(s.rw, nonce); err != nil {
-		return 0, err
-	}
-
-	// 3. Read Ciphertext
-	ciphertext := make([]byte, frameLen)
-	if _, err := io.ReadFull(s.rw, ciphertext); err != nil {
-		return 0, err
-	}
-
-	// 4. Decrypt
-	plaintext, err := s.aead.Open(nil, nonce, ciphertext, nil)
-	if err != nil {
-		return 0, fmt.Errorf("decryption failed: %v", err)
-	}
-
-	// 5. Copy to p
-	s.readBuf = plaintext
-	s.readOffset = 0
-
-	n = copy(p, s.readBuf)
-	s.readOffset += n
-	if s.readOffset >= len(s.readBuf) {
+	n := copy(p, s.readBuf)
+	s.readBuf = s.readBuf[n:]
+	if len(s.readBuf) == 0 {
 		s.readBuf = nil
-		s.readOffset = 0
+	}
+	return n, nil
+}
+
+func (s *SecureStream) readFrame() ([]byte, error) {
+	var header [4]byte
+	if _, err := io.ReadFull(s.rw, header[:]); err != nil {
+		return nil, err
+	}
+	length := binary.LittleEndian.Uint32(header[:])
+	// Empty writes produce no frame. Reject tag-only frames to ensure progress.
+	if length <= TagSize || length > maxCiphertextSize {
+		return nil, fmt.Errorf("invalid encrypted frame length: %d", length)
 	}
 
-	return n, nil
+	var nonce [NonceSize]byte
+	if err := readFramePart(s.rw, nonce[:]); err != nil {
+		return nil, err
+	}
+	ciphertext := make([]byte, length)
+	if err := readFramePart(s.rw, ciphertext); err != nil {
+		return nil, err
+	}
+	plaintext, err := s.aead.Open(ciphertext[:0], nonce[:], ciphertext, nil)
+	if err != nil {
+		return nil, fmt.Errorf("decryption failed: %w", err)
+	}
+	return plaintext, nil
+}
+
+// Only EOF before the next header is a frame boundary.
+func readFramePart(r io.Reader, dst []byte) error {
+	_, err := io.ReadFull(r, dst)
+	if err == io.EOF {
+		return io.ErrUnexpectedEOF
+	}
+	return err
 }

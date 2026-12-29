@@ -32,6 +32,7 @@ func TestConnectSession_Real(t *testing.T) {
 	assert.NoError(t, err)
 	defer l.Close()
 
+	outDir := t.TempDir()
 	hostReady := make(chan bool)
 	hostReceived := make(chan bool, 2)
 	clientReceived := make(chan bool, 1)
@@ -55,9 +56,11 @@ func TestConnectSession_Real(t *testing.T) {
 		}
 
 		session := &ConnectSession{
-			conn: conn,
-			key:  key,
-			ctx:  ctx,
+			outputDir: outDir,
+			approve:   func(name string, size int64) bool { return name == "test.txt" && size == 31 },
+			conn:      conn,
+			key:       key,
+			ctx:       ctx,
 			sendMsg: func(msg tea.Msg) {
 				// We expect to receive a text and a file
 				hostReceived <- true
@@ -120,5 +123,8 @@ func TestConnectSession_Real(t *testing.T) {
 		t.Fatal("Client timeout waiting for text msg")
 	}
 
+	data, err := os.ReadFile(filepath.Join(outDir, "test.txt"))
+	assert.NoError(t, err)
+	assert.Equal(t, "Hello from the client test file", string(data))
 	conn.CloseWithError(0, "done")
 }

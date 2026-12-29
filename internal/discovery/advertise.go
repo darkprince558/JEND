@@ -1,6 +1,7 @@
 package discovery
 
 import (
+	"context"
 	"fmt"
 )
 
@@ -8,6 +9,11 @@ import (
 // It uses mDNS (primary) and a TCP scan listener (fallback) for discovery.
 // It returns a shutdown function that should be called when advertising is no longer needed.
 func StartAdvertising(port int, code string) (func(), error) {
+	return StartAdvertisingContext(context.Background(), port, code)
+}
+
+// StartAdvertisingContext binds synchronous registry registration to the sender deadline.
+func StartAdvertisingContext(ctx context.Context, port int, code string) (func(), error) {
 	// Instance name: "JendSender-<Hash[:8]>"
 	codeHash := ComputeHash(code)
 	instanceName := fmt.Sprintf("JendSender-%s", codeHash[:8])
@@ -32,9 +38,8 @@ func StartAdvertising(port int, code string) (func(), error) {
 		fmt.Printf("Warning: Scan listener failed: %v\n", scanErr)
 	}
 
-	// Register with Cloud Registry (AWS) in parallel
-	// Log errors but do not block execution.
-	if err := RegisterWithCloud(code, "", port); err != nil {
+	// Registration failure still permits local discovery.
+	if err := NewRegistryClient().RegisterContext(ctx, code, "", port, nil); err != nil {
 		fmt.Printf("Warning: Cloud registration failed: %v\n", err)
 	}
 

@@ -34,7 +34,7 @@ Have an idea for a new feature? We'd love to hear it. Please open an issue outli
 
 ### CLI Core (Go)
 
-JEND is written in Go (1.23+).
+The CLI requires Go 1.24.2 or newer (see [go.mod](go.mod)). CI uses golangci-lint v1.64.8 with the v1 configuration in `.golangci.yml`.
 
 ```bash
 # Clone the repository
@@ -50,6 +50,8 @@ make build
 # Run
 make run
 ```
+
+Run `python3 scripts/test_install.py` to test release archive selection and checksum checks offline. It uses fixtures and a stub install command.
 
 ### Web Receiver (React)
 

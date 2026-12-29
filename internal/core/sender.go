@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -37,9 +38,10 @@ import (
 // 2. Accepting Connections (P2P/Direct)
 // 3. PAKE Authentication
 // 4. Secure File Transfer (Zipping/Tarring if needed)
-func RunSender(ctx context.Context, p *tea.Program, role ui.Role, filePath, textContent string, isText bool, code string, port string, timeout time.Duration, forceTar, forceZip bool, noHistory bool, turnCfg *transport.CustomTurnConfig, useS3 bool) {
+func RunSender(ctx context.Context, p *tea.Program, role ui.Role, filePath, textContent string, isText bool, code string, port string, timeout time.Duration, forceTar, forceZip bool, noHistory bool, turnCfg *transport.CustomTurnConfig, useS3 bool, pair *transport.DirectPair) (finalErr error) {
 	startTime := time.Now()
-	var finalErr error
+	ctx, endSession := context.WithTimeout(ctx, timeout)
+	defer endSession()
 	var fileSize int64
 	var fileHash string
 
@@ -100,20 +102,26 @@ func RunSender(ctx context.Context, p *tea.Program, role ui.Role, filePath, text
 		if isText {
 			tmpFile, err := os.CreateTemp("", "jend-text-*.txt")
 			if err != nil {
+				finalErr = err
 				sendMsg(ui.DetailedErrorMsg{Err: err, Level: ui.LevelFatal})
 				return
 			}
 			defer func() { _ = os.Remove(tmpFile.Name()) }()
 			if _, err := tmpFile.WriteString(textContent); err != nil {
+				_ = tmpFile.Close()
+				finalErr = err
 				sendMsg(ui.DetailedErrorMsg{Err: err, Level: ui.LevelFatal})
 				return
 			}
-			_ = tmpFile.Close()
+			if err := tmpFile.Close(); err != nil {
+				return err
+			}
 			filePath = tmpFile.Name()
 		}
 
 		key, err := transfer.UploadToS3(ctx, filePath, code, identityPoolID, region)
 		if err != nil {
+			finalErr = err
 			sendMsg(ui.DetailedErrorMsg{Err: fmt.Errorf("S3 Upload Failed: %w", err), Level: ui.LevelFatal})
 			return
 		}
@@ -133,36 +141,16 @@ func RunSender(ctx context.Context, p *tea.Program, role ui.Role, filePath, text
 		}
 		metaBytes, _ := json.Marshal(meta)
 
-		err = regClient.Register(code, "", portInt, metaBytes)
+		err = regClient.RegisterContext(ctx, code, "", portInt, metaBytes)
 		if err != nil {
+			finalErr = err
 			sendMsg(ui.DetailedErrorMsg{Err: fmt.Errorf("registry registration failed: %w", err), Level: ui.LevelFatal})
 			return
 		}
 
 		sendMsg(ui.StatusMsg("File is ready for pickup. Waiting for receiver..."))
 
-		// Poll the registry every few seconds to see if the receiver picked it up
-		pollTicker := time.NewTicker(5 * time.Second)
-		defer pollTicker.Stop()
-		pollTimeout := time.After(timeout)
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-pollTimeout:
-				sendMsg(ui.StatusMsg("S3 transfer timed out. Exiting."))
-				return
-			case <-pollTicker.C:
-				// Check if the registry entry is still there
-				_, err := regClient.Lookup(code)
-				if err != nil {
-					// Entry gone = receiver picked it up
-					sendMsg(ui.StatusMsg("Receiver downloaded the file! Transfer complete."))
-					sendMsg(ui.ProgressMsg{SentBytes: fileSize, TotalBytes: fileSize})
-					return
-				}
-			}
-		}
+		return waitForPickup(ctx, code, 5*time.Second, regClient.LookupContext)
 	}
 
 	var file io.Reader
@@ -253,9 +241,10 @@ func RunSender(ctx context.Context, p *tea.Program, role ui.Role, filePath, text
 				return
 			}
 
-			// Try to Lock (Best Effort)
+			// The file is read through another handle. An exclusive Windows
+			// LockFileEx would block our own hashing and range reads.
 			fileLock := flock.New(filePath)
-			locked, err := fileLock.TryLock()
+			locked, err := fileLock.TryRLock()
 			if err != nil {
 				sendMsg(ui.DetailedErrorMsg{Err: fmt.Errorf("could not enable file lock: %v", err), Level: ui.LevelWarning})
 			} else if !locked {
@@ -271,6 +260,7 @@ func RunSender(ctx context.Context, p *tea.Program, role ui.Role, filePath, text
 			}
 		}
 		file = fileObj
+		fileSize = info.Size() // The compressed payload can differ from the original source.
 		startModTime = info.ModTime()
 	}
 	defer cleanup()
@@ -306,6 +296,10 @@ func RunSender(ctx context.Context, p *tea.Program, role ui.Role, filePath, text
 		}
 	}
 
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
 	// Start Listener
 	tr := transport.NewQUICTransport()
 
@@ -314,7 +308,12 @@ func RunSender(ctx context.Context, p *tea.Program, role ui.Role, filePath, text
 	defer func() { _ = multiListener.Close() }()
 
 	// 1. Direct Listener
-	directListener, err := tr.Listen(port)
+	var directListener transport.QUICListener
+	if pair != nil {
+		directListener, err = pair.Listen(port)
+	} else {
+		directListener, err = tr.Listen(port)
+	}
 	if err != nil {
 		finalErr = err
 		sendMsg(ui.DetailedErrorMsg{Err: err, Level: ui.LevelFatal})
@@ -322,106 +321,105 @@ func RunSender(ctx context.Context, p *tea.Program, role ui.Role, filePath, text
 	}
 	multiListener.Add(directListener)
 
-	// Start Advertising
-	portInt := 9000
-	_, _ = fmt.Sscanf(port, "%d", &portInt)
-	stopAdvertising, err := discovery.StartAdvertising(portInt, code)
-	if err != nil {
-		sendMsg(ui.DetailedErrorMsg{Err: fmt.Errorf("failed to advertise on local network: %v", err), Level: ui.LevelWarning})
+	var webDone chan struct{}
+	if pair == nil {
+		// Start Advertising
+		portInt := 9000
+		_, _ = fmt.Sscanf(port, "%d", &portInt)
+		stopAdvertising, err := discovery.StartAdvertisingContext(ctx, portInt, code)
+		if err != nil {
+			sendMsg(ui.DetailedErrorMsg{Err: fmt.Errorf("failed to advertise on local network: %v", err), Level: ui.LevelWarning})
+		} else {
+			defer stopAdvertising()
+			// StartAdvertising has already registered the direct address.
+			sendMsg(ui.StatusMsg("Broadcasting on local network..."))
+		}
+
+		// Keep the signaling client and any selected ICE socket scoped to this sender.
+		iceCtx, stopICE := context.WithCancel(ctx)
+		defer stopICE()
+		go func() {
+			sendMsg(ui.StatusMsg("Connecting to Signaling Network..."))
+			sigClient, err := signaling.NewIoTClient(iceCtx, "sender-"+code)
+			if err != nil {
+				sendMsg(ui.DetailedErrorMsg{Err: fmt.Errorf("cloud signaling unavailable (%v). Using local network only", err), Level: ui.LevelWarning})
+				return
+			}
+			defer sigClient.Disconnect()
+
+			p2p := transport.NewP2PManager(sigClient, code, turnCfg)
+
+			pc, err := p2p.EstablishConnection(iceCtx, false)
+			if err != nil {
+				sendMsg(ui.DetailedErrorMsg{Err: fmt.Errorf("P2P Signaling failed: %v", err), Level: ui.LevelWarning})
+				return
+			}
+			context.AfterFunc(iceCtx, func() { _ = pc.Close() })
+			sendMsg(ui.StatusMsg(p2p.SelectedRoute()))
+
+			iceListener, err := tr.ListenPacket(pc)
+			if err != nil {
+				_ = pc.Close()
+				sendMsg(ui.DetailedErrorMsg{Err: fmt.Errorf("failed to listen on ICE: %v", err), Level: ui.LevelWarning})
+				return
+			}
+
+			multiListener.Add(iceListener)
+		}()
+
+		sendMsg(ui.StatusMsg(fmt.Sprintf("Waiting for receiver (timeout: %s)...", timeout)))
+
+		// Start WebRTC DataChannel Server (for Browser Receivers)
+		webDone = make(chan struct{})
+		var webDoneOnce sync.Once
+		go func() {
+			sigClientWeb, err := signaling.NewIoTClient(ctx, "sender-web-"+code)
+			if err != nil {
+				return
+			}
+			defer sigClientWeb.Disconnect()
+
+			webSender := transport.NewWebRTCSender(sigClientWeb, transport.WebRTCSenderConfig{
+				Token:       code,
+				FilePath:    filePath,
+				FileName:    fileName,
+				FileSize:    fileSize,
+				FileHash:    fileHash,
+				IsText:      isText,
+				TextContent: textContent,
+				OnProgress: func(sent, total int64) {
+					if sent >= total {
+						return
+					}
+					var speed float64
+					elapsed := time.Since(startTime).Seconds()
+					if elapsed > 0 {
+						speed = float64(sent) / elapsed
+					}
+					sendMsg(ui.ProgressMsg{
+						SentBytes:  sent,
+						TotalBytes: total,
+						Speed:      speed,
+						Protocol:   "WebRTC (Browser)",
+					})
+				},
+				OnComplete: func(downloadCount int) {
+					webDoneOnce.Do(func() { close(webDone) })
+				},
+			})
+			_ = webSender.Run(ctx)
+		}()
+
 	} else {
-		defer stopAdvertising()
-		sendMsg(ui.StatusMsg("Broadcasting on local network..."))
-
-		regClient := discovery.NewRegistryClient()
-		portInt, _ := strconv.Atoi(port)
-		_ = regClient.Register(code, "", portInt, nil)
+		sendMsg(ui.StatusMsg("Direct-only listener ready. Waiting for the selected peer."))
 	}
-
-	// Start Signaling (MQTT)
-	go func() {
-		sendMsg(ui.StatusMsg("Connecting to Signaling Network..."))
-		sigClient, err := signaling.NewIoTClient(context.Background(), "sender-"+code)
-		if err != nil {
-			sendMsg(ui.DetailedErrorMsg{Err: fmt.Errorf("cloud signaling unavailable (%v). Using local network only", err), Level: ui.LevelWarning})
-			return
-		}
-		defer sigClient.Disconnect()
-
-		p2p := transport.NewP2PManager(sigClient, code, turnCfg)
-
-		pc, err := p2p.EstablishConnection(ctx, false)
-		if err != nil {
-			sendMsg(ui.DetailedErrorMsg{Err: fmt.Errorf("P2P Signaling failed: %v", err), Level: ui.LevelWarning})
-			return
-		}
-		sendMsg(ui.StatusMsg("P2P (ICE) Connected! Joining listener pool..."))
-
-		iceListener, err := tr.ListenPacket(pc)
-		if err != nil {
-			sendMsg(ui.DetailedErrorMsg{Err: fmt.Errorf("failed to listen on ICE: %v", err), Level: ui.LevelWarning})
-			return
-		}
-
-		multiListener.Add(iceListener)
-		sendMsg(ui.StatusMsg("ICE Tunnel Active (Dual-Mode)"))
-	}()
-
-	sendMsg(ui.StatusMsg(fmt.Sprintf("Waiting for receiver (timeout: %s)...", timeout)))
-
-	// Start WebRTC DataChannel Server (for Browser Receivers)
-	webDone := make(chan struct{})
-	go func() {
-		sigClientWeb, err := signaling.NewIoTClient(context.Background(), "sender-web-"+code)
-		if err != nil {
-			return
-		}
-		defer sigClientWeb.Disconnect()
-
-		webSender := transport.NewWebRTCSender(sigClientWeb, transport.WebRTCSenderConfig{
-			Token:       code,
-			FilePath:    filePath,
-			FileName:    fileName,
-			FileSize:    fileSize,
-			FileHash:    fileHash,
-			IsText:      isText,
-			TextContent: textContent,
-			OnProgress: func(sent, total int64) {
-				var speed float64
-				elapsed := time.Since(startTime).Seconds()
-				if elapsed > 0 {
-					speed = float64(sent) / elapsed
-				}
-				sendMsg(ui.ProgressMsg{
-					SentBytes:  sent,
-					TotalBytes: total,
-					Speed:      speed,
-					Protocol:   "WebRTC (Browser)",
-				})
-			},
-			OnComplete: func(downloadCount int) {
-				close(webDone)
-			},
-		})
-		_ = webSender.Run(ctx)
-	}()
-
 	var currentOffset int64 = 0
 
 	for {
-		if time.Since(startTime) > timeout {
-			finalErr = fmt.Errorf("session timed out")
-			sendMsg(ui.DetailedErrorMsg{Err: finalErr, Level: ui.LevelFatal})
-			return
+		if err := ctx.Err(); err != nil {
+			return err
 		}
-
-		// Check cancellation
-		select {
-		case <-ctx.Done():
-			return
-		default:
-		}
-
-		acceptCtx, cancel := context.WithTimeout(ctx, timeout-time.Since(startTime))
+		acceptCtx, cancel := context.WithCancel(ctx)
 
 		// Run Accept in a goroutine so we can preempt it with webDone
 		type acceptResult struct {
@@ -438,7 +436,8 @@ func RunSender(ctx context.Context, p *tea.Program, role ui.Role, filePath, text
 		var err error
 		select {
 		case <-webDone:
-			sendMsg(ui.StatusMsg("Transfer complete via Web Application!"))
+			sendMsg(ui.StatusMsg("Sent via WebRTC. Check the receiving device."))
+			sendMsg(ui.ProgressMsg{SentBytes: fileSize, TotalBytes: fileSize, Protocol: "WebRTC (Browser)"})
 			cancel()
 			return
 		case res := <-accChan:
@@ -446,20 +445,14 @@ func RunSender(ctx context.Context, p *tea.Program, role ui.Role, filePath, text
 			err = res.err
 		}
 		cancel()
-
 		if err != nil {
-			// If context canceled (timeout or manual), we exit
-			if acceptCtx.Err() == context.Canceled {
-				return
-			}
-			if acceptCtx.Err() == context.DeadlineExceeded {
-				finalErr = fmt.Errorf("code has expired or connection lost")
-				sendMsg(ui.DetailedErrorMsg{Err: finalErr, Level: ui.LevelFatal})
-				return
-			}
-			finalErr = err
-			sendMsg(ui.DetailedErrorMsg{Err: err, Level: ui.LevelFatal})
+			finalErr = fmt.Errorf("waiting for receiver: %w", err)
+			sendMsg(ui.DetailedErrorMsg{Err: finalErr, Level: ui.LevelFatal})
 			return
+		}
+		if pair != nil && !pair.Allows(conn.RemoteAddr()) {
+			_ = conn.CloseWithError(1, "unexpected peer")
+			continue
 		}
 
 		sendMsg(ui.StatusMsg(fmt.Sprintf("Receiver connected (%s)! Opening stream...", conn.RemoteAddr())))
@@ -467,8 +460,9 @@ func RunSender(ctx context.Context, p *tea.Program, role ui.Role, filePath, text
 		var wg sync.WaitGroup
 		var streamID = 0
 		var transferDone bool
-		acceptCtx, cancelAccept := context.WithCancel(context.Background())
-		defer cancelAccept()
+		acceptCtx, cancelAccept := context.WithCancel(ctx)
+		var firstErr error
+		stopConn := context.AfterFunc(ctx, func() { _ = conn.CloseWithError(1, "transfer cancelled") })
 
 		for {
 			stream, err := conn.AcceptStream(acceptCtx)
@@ -476,6 +470,8 @@ func RunSender(ctx context.Context, p *tea.Program, role ui.Role, filePath, text
 				break
 			}
 
+			deadline, _ := ctx.Deadline()
+			_ = stream.SetDeadline(deadline)
 			isFirst := (streamID == 0)
 			streamID++
 
@@ -488,14 +484,26 @@ func RunSender(ctx context.Context, p *tea.Program, role ui.Role, filePath, text
 					}
 				}()
 
-				done, _ := handleConnection(ctx, s, file, isText, fileName, code, fileHash, currentOffset, fileSize, startTime, startModTime, sendMsg, false)
-				if done {
+				done, sendErr := handleConnection(ctx, s, file, isText, fileName, code, fileHash, currentOffset, fileSize, startTime, startModTime, sendMsg, false, pair != nil && first)
+				// A range stream completes only its own slice. The original
+				// stream signals completion after the receiver verifies the file.
+				if first && sendErr != nil && (pair != nil || errors.Is(sendErr, errPeerDeclined)) {
+					firstErr = sendErr
+					cancelAccept()
+					_ = conn.CloseWithError(1, "transfer failed")
+				}
+				if first && done {
 					cancelAccept()
 					transferDone = true
 				}
 			}(stream, isFirst)
 		}
 		wg.Wait()
+		cancelAccept()
+		stopConn()
+		if firstErr != nil {
+			return firstErr
+		}
 
 		if transferDone {
 			sendMsg(ui.ProgressMsg{SentBytes: fileSize, TotalBytes: fileSize})
@@ -504,9 +512,33 @@ func RunSender(ctx context.Context, p *tea.Program, role ui.Role, filePath, text
 		}
 
 		if ctx.Err() != nil {
-			return
+			return ctx.Err()
 		}
 		sendMsg(ui.StatusMsg("Session finished or disconnected."))
+	}
+}
+
+var errPeerDeclined = errors.New("receiver declined transfer")
+
+// The registry has no pickup receipt. An absent record may simply have
+// expired. Never turn disappearance or a failed lookup into an audit success.
+func waitForPickup(ctx context.Context, code string, interval time.Duration, lookup func(context.Context, string) (*discovery.RegistryItem, error)) error {
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("S3 upload succeeded, pickup unconfirmed: %w", ctx.Err())
+		case <-ticker.C:
+			item, err := lookup(ctx, code)
+			if ctx.Err() != nil {
+				return fmt.Errorf("S3 upload succeeded, pickup unconfirmed: %w", ctx.Err())
+			}
+			if err != nil || item == nil || (item.ExpiresAt != 0 && item.ExpiresAt <= time.Now().Unix()) {
+				// Don't leak registry URLs, transfer codes or response bodies to history.
+				return errors.New("S3 upload succeeded, pickup unconfirmed: registry entry unavailable or expired")
+			}
+		}
 	}
 }
 
@@ -525,7 +557,7 @@ func handleConnection(
 	startTime time.Time,
 	startModTime time.Time,
 	sendMsg func(tea.Msg),
-	skipAuth bool,
+	skipAuth bool, requireReceipt bool,
 ) (bool, error) {
 
 	// PAKE Authentication
@@ -565,7 +597,9 @@ func handleConnection(
 	if err := protocol.EncodeHeader(stream, protocol.TypeHandshake, uint32(len(metaBytes))); err != nil {
 		return false, err
 	}
-	_, _ = stream.Write(metaBytes)
+	if _, err := stream.Write(metaBytes); err != nil {
+		return false, err
+	}
 
 	// Wait for Ack OR Range Request
 	sendMsg(ui.StatusMsg("Handshake sent. Waiting for response..."))
@@ -578,10 +612,21 @@ func handleConnection(
 	var byteLimit int64 = -1 // -1 means until EOF
 
 	switch pType {
+	case protocol.TypeCancel:
+		if length != 0 {
+			return false, errors.New("invalid refusal frame")
+		}
+		return false, errPeerDeclined
 	case protocol.TypeAck:
+		if length != 0 && length != 8 {
+			return false, fmt.Errorf("invalid acknowledgement length")
+		}
 		if length == 8 {
 			if err := binary.Read(stream, binary.LittleEndian, &offset); err != nil {
 				return false, err
+			}
+			if offset < 0 || offset > fileSize {
+				return false, fmt.Errorf("invalid resume offset")
 			}
 			if offset > 0 {
 				sendMsg(ui.StatusMsg(fmt.Sprintf("Resuming transfer from %d bytes...", offset)))
@@ -599,6 +644,9 @@ func handleConnection(
 		if err := binary.Read(stream, binary.LittleEndian, &lenReq); err != nil {
 			return false, err
 		}
+		if startOff < 0 || startOff > fileSize || lenReq <= 0 || lenReq > fileSize-startOff {
+			return false, fmt.Errorf("invalid requested range")
+		}
 		offset = startOff
 		byteLimit = lenReq
 		sendMsg(ui.StatusMsg(fmt.Sprintf("Parallel worker sending bytes %d-%d", offset, offset+byteLimit)))
@@ -606,6 +654,9 @@ func handleConnection(
 		return false, fmt.Errorf("unexpected packet type: %d", pType)
 	}
 
+	if requireReceipt && (pType != protocol.TypeAck || (fileSize > config.ParallelThreshold && offset != fileSize)) {
+		return false, fmt.Errorf("missing control stream acknowledgement")
+	}
 	var dataReader io.Reader
 	if readerAt, ok := file.(io.ReaderAt); ok {
 		limit := fileSize - offset
@@ -627,14 +678,13 @@ func handleConnection(
 	}
 
 	buf := make([]byte, config.ChunkSize)
-	var totalSent int64 = 0
 
-	var bytesRemaining int64 = -1
+	bytesRemaining := fileSize - offset
 	if byteLimit > 0 {
 		bytesRemaining = byteLimit
 	}
 
-	for {
+	for bytesRemaining > 0 {
 		select {
 		case <-ctx.Done():
 			_ = protocol.EncodeHeader(stream, protocol.TypeCancel, 0)
@@ -649,7 +699,7 @@ func handleConnection(
 		}
 
 		readSize := config.ChunkSize
-		if bytesRemaining > 0 && int64(readSize) > bytesRemaining {
+		if int64(readSize) > bytesRemaining {
 			readSize = int(bytesRemaining)
 		}
 
@@ -661,20 +711,29 @@ func handleConnection(
 			if _, err := stream.Write(buf[:n]); err != nil {
 				return false, err
 			}
-			totalSent += int64(n)
 
-			if bytesRemaining > 0 {
-				bytesRemaining -= int64(n)
-			}
+			bytesRemaining -= int64(n)
 		}
 		if bytesRemaining == 0 {
 			break
 		}
 		if err == io.EOF {
-			break
+			return false, io.ErrUnexpectedEOF
 		}
 		if err != nil {
 			return false, err
+		}
+	}
+	// Strict single-file mode waits for the receiver to verify and publish.
+	// Parallel transfers already acknowledge the entire file on this stream.
+	if requireReceipt && fileSize <= config.ParallelThreshold {
+		kind, n, err := protocol.DecodeHeader(stream)
+		if err != nil {
+			return false, fmt.Errorf("missing delivery receipt: %w", err)
+		}
+		var count int64
+		if kind != protocol.TypeAck || n != 8 || binary.Read(stream, binary.LittleEndian, &count) != nil || count != fileSize {
+			return false, fmt.Errorf("invalid delivery receipt")
 		}
 	}
 	return true, nil

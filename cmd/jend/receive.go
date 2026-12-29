@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -45,25 +46,34 @@ var (
 
 var receiveCmd = &cobra.Command{
 	Use:   "receive [code]",
-	Short: "Receive a file using a code",
-	Long: `Receive a file from a sender using the 3-word code they provided.
-You can also use --qr to receive files from a phone via QR code.
-Example:
-  jend receive confident-blue-eagle
-  jend receive --qr
-  jend receive --qr --qr-mode=cloud
-  jend receive --qr --dir ~/Downloads
-  jend receive --relay-url "turn:my.relay.click" ...`,
-	Args: cobra.MaximumNArgs(1),
-	Run: func(cmd *cobra.Command, args []string) {
+	Short: "Join a sender by code or accept uploads from a browser",
+	Long: `Enter a sender's code, or run without arguments for the receive menu.
+If discovery fails, specify the sender's LAN or Tailscale IP or DNS name
+with --host. Use --port separately if the sender changed the port.
+Direct transfers with --headless skip the approval prompt.
+Use --qr without a code to let a phone upload to this computer.`,
+	Example: `  jend receive happy-delta-seven --dir "Trip photos"
+  jend receive happy-delta-seven --host 100.101.102.103
+  jend receive happy-delta-seven --host fd7a:115c:a1e0::1 --port 9010
+  jend receive --qr --qr-limit 1 --qr-expire 10m
+  jend receive --qr --qr-mode cloud`,
+	Args: validateReceive,
+	RunE: func(cmd *cobra.Command, args []string) error {
+		if recIncognito {
+			recNoHistory = true
+			recNoClipboard = true
+		}
 		code := ""
 
 		// Interactive unified menu if no args and no QR flag are supplied
 		if len(args) == 0 && !recUseQR && !headless {
 			opts, err := ui.RunReceivePrompt()
-			if err != nil || opts.Cancelled {
+			if err != nil {
+				return err
+			}
+			if opts.Cancelled {
 				fmt.Println("Cancelled.")
-				return
+				return nil
 			}
 
 			if opts.Mode == "code" {
@@ -72,7 +82,7 @@ Example:
 				recUseQR = true
 				recQRLimit = opts.QROpts.MaxDownloads
 				recQRExpire = opts.QROpts.ExpireAfter
-				recAutoApprove = opts.QROpts.AutoApprove
+				recAutoApprove = recAutoApprove || opts.QROpts.AutoApprove
 				if opts.QROpts.Mode == "cloud" {
 					recQRMode = "cloud"
 				}
@@ -81,64 +91,55 @@ Example:
 
 		// QR mode: start upload server instead of P2P receiver
 		if recUseQR {
-			// Show interactive QR prompt if no explicit flags were set AND not headless
-			// (If they came from the unified menu above, this prompt is skipped because flags like qr-limit are logically "set" by the struct logic, but cobra Flags().Changed() checks actual CLI flags. Let's fix that by ensuring the unified menu bypasses this inner prompt.)
-			needsPrompt := !cmd.Flags().Changed("qr-limit") && !cmd.Flags().Changed("qr-expire") && !cmd.Flags().Changed("qr-mode") && !headless
-
-			// We only need the inner prompt if they ran `jend receive --qr` directly.
-			if needsPrompt && len(args) > 0 { // len(args) > 0 check ensures it didn't come from unified menu
-				opts, err := ui.RunQRPrompt()
-				if err != nil || opts.Cancelled {
-					fmt.Println("Cancelled.")
-					return
-				}
-				recQRLimit = opts.MaxDownloads
-				recQRExpire = opts.ExpireAfter
-				recAutoApprove = opts.AutoApprove
-
-				if opts.Mode == "cloud" {
-					recQRMode = "cloud"
-				}
-			}
-
 			// Ensure output directory exists
 			absDir, err := filepath.Abs(outputDir)
 			if err != nil {
-				fmt.Printf("Error resolving output directory: %v\n", err)
-				os.Exit(1)
+				return fmt.Errorf("resolving output directory: %w", err)
 			}
 			if err := os.MkdirAll(absDir, 0o755); err != nil {
-				fmt.Printf("Error creating output directory: %v\n", err)
-				os.Exit(1)
+				return fmt.Errorf("creating output directory: %w", err)
 			}
 
 			if recQRMode == "cloud" {
 				startCloudQRReceiver(absDir)
 			} else {
-				startQRReceiver(absDir)
+				host, err := localQRHost()
+				if err != nil {
+					return err
+				}
+				port := 8888
+				if cmd.Flags().Changed("port") {
+					port, _ = strconv.Atoi(flagPort) // validated by validateTransfer
+				}
+				startQRReceiver(absDir, host, port)
 			}
-			return
+			return nil
 		}
 
 		// Normal P2P receive — code is required
 		if code == "" && len(args) > 0 {
-			code = args[0]
+			code = strings.TrimSpace(args[0])
 		}
 
 		if code == "" {
-			fmt.Println("Error: code argument is required (use --qr for phone upload mode)")
-			os.Exit(1)
+			return fmt.Errorf("provide a transfer code or use --qr for browser uploads")
 		}
 
-		// Handle Incognito
-		if recIncognito {
-			recNoHistory = true
-			recNoClipboard = true
+		if directBind != "" {
+			pair, err := transport.NewDirectPair(directBind, recHost)
+			if err != nil {
+				return err
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), timeout)
+			defer cancel()
+			return core.RunReceiver(ctx, nil, code, recHost, flagPort, outputDir, false, true, true, concurrency, nil, true, pair)
 		}
-
 		// Handle Relay Config
 		// 1. Try Config File
-		cfg, _ := config.Load()
+		cfg, err := config.Load()
+		if err != nil {
+			return fmt.Errorf("loading configuration: %w", err)
+		}
 
 		// 2. Override with Config File if flags missing
 		// Note: We intentionally reuse the global vars recRelayURL etc.
@@ -157,16 +158,14 @@ Example:
 			}
 		}
 
-		if flagPort == "" {
-			flagPort = "9000"
-		}
-		startReceiver(code, headless, recHost, flagPort, outputDir, autoUnzip, recNoClipboard, recNoHistory, concurrency, turnCfg, recAutoApprove)
+		return startReceiver(code, headless, recHost, flagPort, outputDir, autoUnzip, recNoClipboard, recNoHistory, concurrency, turnCfg, recAutoApprove)
 	},
 }
 
 func init() {
 	rootCmd.AddCommand(receiveCmd)
 
+	receiveCmd.Flags().StringVar(&directBind, "direct-bind", "", "Bind only to this Tailscale IP or test loopback. Requires --headless and a peer IP. No discovery or cloud.")
 	receiveCmd.Flags().StringVar(&outputDir, "dir", ".", "Output directory")
 	receiveCmd.Flags().BoolVar(&autoUnzip, "unzip", false, "Automatically unzip received archives")
 	receiveCmd.Flags().BoolVar(&recNoClipboard, "no-clipboard", false, "Disable clipboard copy")
@@ -179,43 +178,35 @@ func init() {
 	receiveCmd.Flags().StringVar(&recRelayUser, "relay-user", "", "TURN Relay Username")
 	receiveCmd.Flags().StringVar(&recRelayPass, "relay-pass", "", "TURN Relay Password")
 	receiveCmd.Flags().BoolVarP(&recAutoApprove, "yes", "y", false, "Automatically accept file transfer without prompt")
-	receiveCmd.Flags().StringVar(&flagPort, "port", "9000", "Port to connect to (default 9000)")
-	receiveCmd.Flags().StringVar(&recHost, "host", "", "Connect directly to host (skip discovery)")
+	receiveCmd.Flags().StringVar(&flagPort, "port", "9000", "Direct sender UDP port or local QR upload TCP port (QR default 8888)")
+	receiveCmd.Flags().StringVar(&recHost, "host", "", "Skip discovery using the sender's LAN or Tailscale IP or DNS name")
 
 	// QR Receive Flags
 	receiveCmd.Flags().BoolVar(&recUseQR, "qr", false, "Start a QR upload server to receive files from a phone")
-	receiveCmd.Flags().IntVar(&recQRLimit, "qr-limit", 0, "Max number of uploads allowed (0 = unlimited)")
+	receiveCmd.Flags().StringVar(&qrIP, "qr-ip", "", "Advertise this computer's LAN or Tailscale IP in a local QR link")
+	receiveCmd.Flags().IntVar(&recQRLimit, "qr-limit", 0, "Stop after this many files (0 = unlimited, oversized local batches are refused)")
 	receiveCmd.Flags().DurationVar(&recQRExpire, "qr-expire", 0, "Auto-expire the QR server after duration (e.g. 15m, 1h)")
 	receiveCmd.Flags().StringVar(&recQRMode, "qr-mode", "local", "QR transfer mode: local or cloud")
 }
 
 // startReceiver initializes the receiver process.
 // It connects using the provided code and starts the TUI or Headless mode.
-func startReceiver(code string, headless bool, host string, port string, outputDir string, autoUnzip bool, noClipboard bool, noHistory bool, concurrency int, turnCfg *transport.CustomTurnConfig, autoApprove bool) {
-	if headless {
-		// Headless Mode
-		core.RunReceiver(nil, code, host, port, outputDir, autoUnzip, noClipboard, noHistory, concurrency, turnCfg, autoApprove)
-	} else {
-		model := ui.NewModel(ui.RoleReceiver, "", code)
-		p := tea.NewProgram(model, tea.WithAltScreen())
-
-		// Transfer Logic
-		go func() {
-			core.RunReceiver(p, code, host, port, outputDir, autoUnzip, noClipboard, noHistory, concurrency, turnCfg, autoApprove)
-			// p.Quit() removed to keep UI open for text viewing.
-			// The UI model will handle the decision to quit or stay open.
-		}()
-
-		if _, err := p.Run(); err != nil {
-			fmt.Printf("Error: %v\n", err)
-			os.Exit(1)
-		}
+func startReceiver(code string, headless bool, host string, port string, outputDir string, autoUnzip bool, noClipboard bool, noHistory bool, concurrency int, turnCfg *transport.CustomTurnConfig, autoApprove bool) error {
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	run := func(p *tea.Program) error {
+		return core.RunReceiver(ctx, p, code, host, port, outputDir, autoUnzip, noClipboard, noHistory, concurrency, turnCfg, autoApprove, nil)
 	}
+	if headless {
+		return run(nil)
+	}
+	p := tea.NewProgram(ui.NewModel(ui.RoleReceiver, "", code), tea.WithAltScreen())
+	return runInteractive(p, cancel, func() error { return run(p) })
 }
 
 // startQRReceiver starts a local HTTP upload server and prints a QR code.
 // Users scan the QR on their phone to upload files to the laptop.
-func startQRReceiver(outputDir string) {
+func startQRReceiver(outputDir, host string, port int) {
 	// Context for cancellation
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -235,14 +226,16 @@ func startQRReceiver(outputDir string) {
 
 	srv := core.NewQRUploadServer(core.QRUploadServerConfig{
 		OutputDir:   outputDir,
-		Port:        8888,
+		Port:        port,
 		MaxUploads:  recQRLimit,
 		ExpireAfter: recQRExpire,
 		OnUploadStart: func(filename string) {
-			fmt.Printf("\r  %s %s\033[K", logActiveStyle.Render("⬇"), filename)
+			if !headless {
+				fmt.Printf("\r  %s %s\033[K", logActiveStyle.Render("⬇"), terminalText(filename))
+			}
 		},
 		OnProgress: func(recv, total int64) {
-			if total > 0 {
+			if !headless && total > 0 {
 				pct := float64(recv) / float64(total) * 100
 				fmt.Printf("\r  %s %-30s %.0f%%\033[K", logActiveStyle.Render("⬇"), "Receiving...", pct)
 			}
@@ -251,10 +244,10 @@ func startQRReceiver(outputDir string) {
 			if recAutoApprove {
 				return true
 			}
-			return ui.PromptApproval(name, formatBytesReceive(size))
+			return ui.PromptApproval(terminalText(name), formatBytesReceive(size))
 		},
 		OnComplete: func(filename string, uploadCount int) {
-			fmt.Printf("\r  %s %s %s\033[K\n", logSuccessStyle.Render("✓"), filename, logMutedStyle.Render(fmt.Sprintf("(file #%d)", uploadCount)))
+			qrStatus("%s %s %s", logSuccessStyle.Render("✓"), terminalText(filename), logMutedStyle.Render(fmt.Sprintf("(file #%d)", uploadCount)))
 			if recQRLimit > 0 {
 				remaining := recQRLimit - uploadCount
 				if remaining > 0 {
@@ -265,7 +258,8 @@ func startQRReceiver(outputDir string) {
 			}
 		},
 		OnTextComplete: func(text string) {
-			fmt.Printf("\r  %s Received Text:\033[K\n\n%s\n\n", logSuccessStyle.Render("✓"), ui.CodeStyle.Render(text))
+			qrStatus("%s Received text", logSuccessStyle.Render("✓"))
+			fmt.Println(terminalText(text))
 			if !recNoClipboard {
 				if err := clipboard.WriteAll(text); err == nil {
 					fmt.Printf("  %s\n", logMutedStyle.Render("(Copied to clipboard)"))
@@ -285,18 +279,8 @@ func startQRReceiver(outputDir string) {
 		},
 	})
 
-	ipv4URL, ipv6URL := srv.URLs()
-
-	// Use IPv4 for QR code (Safari/mobile browsers don't support IPv6 link-local URLs)
-	qrURL := ipv4URL
-
-	// Print banner and QR
-	fmt.Println(ui.RenderBanner())
-	fmt.Println()
-	for _, line := range strings.Split(ui.RenderQR(qrURL), "\n") {
-		fmt.Println("    " + line)
-	}
-	fmt.Println()
+	qrURL := fmt.Sprintf("http://%s:%d/u/%s", host, port, srv.Token())
+	printQR(qrURL)
 
 	// Print info below QR
 	hintStyle := lipgloss.NewStyle().Foreground(ui.ColorSubtext).Faint(true)
@@ -306,10 +290,7 @@ func startQRReceiver(outputDir string) {
 
 	fmt.Printf("  %s %s\n", hintStyle.Render("Mode:"), modeStyle.Render("Receive (QR Upload)"))
 	fmt.Printf("  %s %s\n", hintStyle.Render("URL:"), urlStyle.Render(qrURL))
-	if ipv6URL != "" && ipv4URL != "" {
-		fmt.Printf("  %s %s\n", hintStyle.Render("IPv4:"), urlStyle.Render(ipv4URL))
-	}
-	fmt.Printf("  %s %s\n", hintStyle.Render("Save to:"), dirStyle.Render(outputDir))
+	fmt.Printf("  %s %s\n", hintStyle.Render("Save to:"), dirStyle.Render(terminalText(outputDir)))
 	if recQRLimit > 0 {
 		fmt.Printf("  %s %d allowed\n", hintStyle.Render("Uploads:"), recQRLimit)
 	}
@@ -319,16 +300,16 @@ func startQRReceiver(outputDir string) {
 	fmt.Println()
 
 	warnStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("#ff6b6b")).Bold(true)
-	fmt.Println("  " + warnStyle.Render("⚠️  WARNING: Anyone on your local WiFi network with this QR"))
+	fmt.Println("  " + warnStyle.Render("⚠️  WARNING: Anyone who can reach this computer with this QR"))
 	fmt.Println("  " + warnStyle.Render("             code or URL can upload files directly to your laptop."))
 	fmt.Println("  " + warnStyle.Render("             Executables and scripts are renamed to .jend-quarantine"))
 
 	fmt.Println()
-	fmt.Println(hintStyle.Render("  Scan the QR code on your phone to upload files. (Ctrl+C to cancel)"))
+	fmt.Println(hintStyle.Render("  Open the URL on your phone to upload files. (Ctrl+C to cancel)"))
 	fmt.Println()
 
 	if err := srv.Start(ctx); err != nil {
-		fmt.Printf("Server error: %v\n", err)
+		fmt.Fprintf(os.Stderr, "Server error: %v\n", err)
 		os.Exit(1)
 	}
 }
@@ -341,7 +322,7 @@ func startCloudQRReceiver(outputDir string) {
 	token := generateReceiveTransferCode()
 
 	// Connect to MQTT signaling.
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := cloudQRContext(recQRExpire)
 	defer cancel()
 
 	signalClient, err := signaling.NewIoTClient(ctx, "jend-qr-recv-"+token)
@@ -363,13 +344,15 @@ func startCloudQRReceiver(outputDir string) {
 		Token:     token,
 		OutputDir: outputDir,
 		OnConnected: func() {
-			fmt.Printf("\r  %s Phone connected via WebRTC\033[K\n", logSuccessStyle.Render("✓"))
+			qrStatus("%s Phone connected via WebRTC", logSuccessStyle.Render("✓"))
 		},
 		OnFileStart: func(name string, size int64) {
-			fmt.Printf("\r  %s %s %s\033[K", logActiveStyle.Render("⬇"), name, logMutedStyle.Render("("+formatBytesReceive(size)+")"))
+			if !headless {
+				fmt.Printf("\r  %s %s %s\033[K", logActiveStyle.Render("⬇"), terminalText(name), logMutedStyle.Render("("+formatBytesReceive(size)+")"))
+			}
 		},
 		OnProgress: func(recv, total int64) {
-			if total > 0 {
+			if !headless && total > 0 {
 				pct := float64(recv) / float64(total) * 100
 				fmt.Printf("\r  %s %-30s %.0f%%\033[K", logActiveStyle.Render("⬇"), "Receiving...", pct)
 			}
@@ -378,10 +361,10 @@ func startCloudQRReceiver(outputDir string) {
 			if recAutoApprove {
 				return true
 			}
-			return ui.PromptApproval(name, formatBytesReceive(size))
+			return ui.PromptApproval(terminalText(name), formatBytesReceive(size))
 		},
 		OnFileComplete: func(name string, fileCount int) {
-			fmt.Printf("\r  %s %s %s\033[K\n", logSuccessStyle.Render("✓"), name, logMutedStyle.Render(fmt.Sprintf("(file #%d)", fileCount)))
+			qrStatus("%s %s %s", logSuccessStyle.Render("✓"), terminalText(name), logMutedStyle.Render(fmt.Sprintf("(file #%d)", fileCount)))
 			if recQRLimit > 0 && fileCount >= recQRLimit {
 				fmt.Printf("\n  %s %s\n", logWarnStyle.Render("!"), logWarnStyle.Render(fmt.Sprintf("Limit of %d files reached. Shutting down...", recQRLimit)))
 				cancel()
@@ -390,7 +373,8 @@ func startCloudQRReceiver(outputDir string) {
 			}
 		},
 		OnTextComplete: func(text string) {
-			fmt.Printf("\r  %s Received Text:\033[K\n\n%s\n\n", logSuccessStyle.Render("✓"), ui.CodeStyle.Render(text))
+			qrStatus("%s Received text", logSuccessStyle.Render("✓"))
+			fmt.Println(terminalText(text))
 			if !recNoClipboard {
 				if err := clipboard.WriteAll(text); err == nil {
 					fmt.Printf("  %s\n", logMutedStyle.Render("(Copied to clipboard)"))
@@ -399,7 +383,7 @@ func startCloudQRReceiver(outputDir string) {
 			fmt.Printf("  %s %s\n", logMutedStyle.Render("..."), logMutedStyle.Render("Waiting for more... (Ctrl+C to stop)"))
 		},
 		OnError: func(err error) {
-			fmt.Printf("\n  %s %s\n", logErrorStyle.Render("✗"), logErrorStyle.Render(err.Error()))
+			fmt.Printf("\n  %s %s\n", logErrorStyle.Render("✗"), logErrorStyle.Render(terminalText(err.Error())))
 		},
 	})
 
@@ -415,13 +399,7 @@ func startCloudQRReceiver(outputDir string) {
 	// Generate QR code pointing to the CloudFront upload page.
 	cloudURL := fmt.Sprintf("https://d36yyit6n9gsha.cloudfront.net/qr/upload.html#%s", token)
 
-	// Print banner and QR.
-	fmt.Println(ui.RenderBanner())
-	fmt.Println()
-	for _, line := range strings.Split(ui.RenderQR(cloudURL), "\n") {
-		fmt.Println("    " + line)
-	}
-	fmt.Println()
+	printQR(cloudURL)
 
 	// Print info below QR.
 	hintStyle := lipgloss.NewStyle().Foreground(ui.ColorSubtext).Faint(true)
@@ -436,8 +414,8 @@ func startCloudQRReceiver(outputDir string) {
 		MarginLeft(2)
 
 	fmt.Printf("  %s %s\n", hintStyle.Render("Mode:"), modeStyle.Render("Cloud Receive (WebRTC)"))
-	fmt.Printf("  %s %s\n", hintStyle.Render("URL:"), urlStyle.Render("d36yyit6n9gsha.cloudfront.net/qr/upload"))
-	fmt.Printf("  %s %s\n", hintStyle.Render("Save to:"), dirStyle.Render(outputDir))
+	fmt.Printf("  %s %s\n", hintStyle.Render("URL:"), urlStyle.Render(strings.SplitN(cloudURL, "#", 2)[0]))
+	fmt.Printf("  %s %s\n", hintStyle.Render("Save to:"), dirStyle.Render(terminalText(outputDir)))
 	fmt.Println()
 	fmt.Printf("  %s\n", hintStyle.Render("No QR scanner? Enter this code at the URL above:"))
 	fmt.Println(codeStyle.Render(token))

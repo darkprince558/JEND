@@ -1,136 +1,126 @@
-# JEND CLI Reference
+# JEND CLI reference
 
-This document outlines the commands and flags available in the JEND CLI.
+Run `jend` for a quick start, `jend --help` for all commands, or
+`jend send --help` and `jend receive --help` for the full flag lists.
+Only `send` and `receive` open transfer menus without arguments.
 
-## Global Flags
+## Choose a transfer
 
-These flags can be appended to almost any command.
+| Goal | On the computer | On the other device |
+| --- | --- | --- |
+| Computer to computer | `jend send "Trip photos"` | `jend receive happy-delta-seven` with the sender's actual code |
+| Computer to iPhone | `jend send --qr --qr-mode local report.pdf` | Scan the QR or open the printed URL in Safari |
+| iPhone to computer | `jend receive --qr --dir "Trip photos"` | Scan the QR, select the files and upload |
+| Browser on another network | Use `jend receive --qr --qr-mode cloud` for browser uploads | Scan or enter the six-character code on the printed web page |
 
-* `--help`, `-h`: Show help for a command.
+Keep the sender running. Share codes and URLs privately. A local QR link uses
+HTTP. Use it on a trusted network. Stop sharing with Ctrl+C.
 
----
+## Direct transfers and discovery
 
-## Interactive Launch
+Use one code argument and preserve its case. `receive --qr` opens an upload
+page and takes no code. To join a CLI sender use `receive CODE`.
 
-```bash
-jend
+If discovery fails, choose the **sender's** address explicitly. An IP address
+or a DNS name works. With Tailscale connected on both computers, use the
+sender's Tailscale IP or its machine name when MagicDNS is enabled. Replace
+the sample addresses and code below.
+
+```sh
+jend send --port 9010 "Trip photos"
+# On the receiving computer, choose one of these
+jend receive happy-delta-seven --host 100.101.102.103 --port 9010
+jend receive happy-delta-seven --host my-mac --port 9010
+jend receive happy-delta-seven --host fd7a:115c:a1e0::1 --port 9010
 ```
 
-Running `jend` without any arguments launches the interactive TUI (Terminal UI) wizard. You can browse for files, type text snippets, or toggle features visually.
+Pass the port separately. The direct UDP port defaults to 9000. Both bare and
+bracketed IPv6 work, including a local interface scope such as `fe80::1%12`.
+The receiver skips discovery with `--host`. This does not disable the
+sender's discovery or other background checks. Check reachability and network
+policy if direct connection fails. Guest Wi-Fi can isolate clients.
 
----
+## Paths and text
 
-## Send Command
+Use native paths and quote spaces. For a Windows ZIP release, extract the
+archive first. Run the following in PowerShell from the folder with
+`jend.exe`. Use `jend` instead of `.\jend.exe` when it is on PATH.
 
-Send a file, folder, or text snippet to a peer.
-
-```bash
-jend send <path> [flags]
+```powershell
+.\jend.exe send "C:\Users\Anish\Trip photos\東京.jpg"
+.\jend.exe receive happy-delta-seven --dir "$HOME\Downloads\Trip photos"
 ```
 
-### Examples
-
-* `jend send my_project.zip` (Send a single file)
-* `jend send folder/ data.sql` (Send multiple files/folders; JEND auto-zips them)
-* `cat error.log | jend send` (Send generic text from STDIN)
-
-### Flags
-
-#### Transfer Modes
-
-* `--s3`: Uploads the file to an encrypted, temporary cloud bucket instead of a live P2P transfer. The receiver can download it at their leisure. Best for async workflows or very large files that fail over P2P.
-* `--qr`: Generates a URL and prints a QR code in the terminal. The receiver can scan the code to download the file directly in their web browser without installing JEND.
-
-#### QR Specific Flags
-
-* `--qr-mode <local|cloud>`:
-  * `local` (Default): Runs a lightweight web server on your machine. The receiver must be on the same Wi-Fi network.
-  * `cloud`: Uses WebRTC to punch through the internet. The receiver can be located anywhere in the world.
-* `--qr-limit <int>`: (Default: 1). The number of times the QR link can be downloaded before it automatically expires.
-* `--qr-expire <duration>`: (Default: 1h). How long the QR code remains valid. Valid units: `m`, `h` (e.g., `30m`, `12h`).
-
-#### Privacy
-
-* `--incognito`: Enables stealth mode. Disables saving the transfer to the local audit log (`jend history`) and prevents JEND from automatically copying the transfer code to your clipboard.
-* `--no-clipboard`: Prevents JEND from copying the generated code to your clipboard.
-* `--no-history`: Prevents JEND from recording the transfer in the local audit log.
-
-#### Compression
-
-By default, sending a single file does not compress it. Sending multiple items auto-compresses them into a ZIP archive.
-
-* `--zip`: Forces the payload to be compressed into a `.zip` file on-the-fly, even if it's just a single file.
-* `--tar`: Forces the payload to be compressed into a `.tar.gz` archive.
-
----
-
-## Receive Command
-
-Receive a file or text snippet using a transfer code.
-
-```bash
-jend receive <code> [flags]
+```sh
+jend send -- -report.pdf
+jend send "Trip photos/" notes.txt
+jend send --text "Hello world"
+cat notes.txt | jend send
+jend receive happy-delta-seven --dir "$HOME/Downloads"
 ```
 
-### Examples
+- Put flags before `--` when a path starts with a dash.
+- Explicit paths and `--text` are mutually exclusive. Either takes precedence
+  over stdin. Direct text is limited to 1 MiB. Use paths for binary files.
+- Multiple paths form one ZIP. A directory sent alone uses tar.gz. To
+  compress a single file, choose `--tar` or `--zip`. On receive, `--unzip`
+  requests automatic extraction for supported transfers.
+- `--dir` names a directory, defaulting to the current directory.
+  `--concurrency` sets the parallel stream count for large direct downloads
+  and defaults to 4.
+- `--s3` uses a temporary upload with a 200 MiB limit. Use the sender's
+  three-word code to receive it. `--web` requires a local development signaler.
+  Choose at most one of `--qr`, `--web` and `--s3`.
 
-* `jend receive happy-delta-seven`
-* `jend receive 4aF92b`
+## QR options
 
-### Flags
+- `send --qr PATH` prompts for QR options unless a QR setting, port or
+  `--headless` is supplied. `receive --qr` starts local uploads by default.
+- `--qr-mode local` uses TCP port 9000 for downloads and 8888 for uploads.
+  Set `--port` to change the local QR port.
+- On a computer with several adapters, use `--qr-ip` to put **this
+  computer's** LAN or Tailscale IP in the QR link. The address must be
+  assigned locally. A phone using a Tailscale address needs access to that
+  device through Tailscale. This flag only selects the advertised address.
+  The HTTP server still listens on all interfaces.
+- `--qr-mode cloud` uses WebRTC and requires internet access for signaling.
+- `--qr-expire 10m` stops the session after ten minutes. Default 0 means
+  no expiry. `--qr-limit 1` requests shutdown after one local download or
+  one uploaded file. Default 0 means unlimited. Cloud downloads do not
+  support a count limit. Local batches exceeding the remaining allowance are refused.
+  Simultaneous cloud uploads can exceed the limit. Text does not count as a file.
 
-* `--out <path>`: Specifies exactly where to save the received file. By default, JEND saves files in the current working directory, avoiding naming collisions.
-  * Example: `jend receive <code> --out ~/Downloads/my_file.zip`
-* `--incognito`: Disables saving the transfer in the local audit log.
-
----
-
-## Configuration Commands
-
-Manage your global JEND configuration preferences.
-
-```bash
-jend config <subcommand>
+```sh
+jend send --qr --qr-ip 100.101.102.103 --qr-expire 10m report.pdf
+jend receive --qr --port 8088 --qr-limit 1 --qr-expire 5m
 ```
 
-### Subcommands
+## Automation and privacy
 
-* `jend config set-relay`: Interactive prompt to configure a custom TURN/STUN relay server for traversing impossible firewalls.
-* `jend config clear-relay`: Resets network traversal to JEND's default public/cloud infrastructure.
-* `jend profile`: Displays your current configuration, theme, and network settings.
+- `--headless` skips the transfer menus and QR artwork. It still prints
+  sensitive links or codes. Direct headless receives skip interactive
+  approval. QR file uploads use a separate prompt. Use `--yes` or `-y`
+  only to automatically accept files from trusted senders. QR text uses the same approval setting.
+- `--incognito` combines `--no-history` and `--no-clipboard`. It does not
+  clear terminal output or shell history.
+- `--timeout 10m` sets how long the sender waits for direct or S3 pickup.
+  QR expiry has its own flag.
+- `--theme` overrides the saved display theme. Use `jend theme` for the picker.
+- For a custom TURN relay, use `--relay-url`, `--relay-user` and
+  `--relay-pass`. Command-line credentials can appear in shell history.
 
----
+## Other commands
 
-## Theme Command
-
-Launch the visual interactive theme picker.
-
-```bash
-jend theme
-```
-
-Allows you to preview and select different color palettes for the Terminal UI. Available themes include: Default, Dark, Light, Dracula, Nord, Solarized, Catppuccin, Ocean, and Matrix.
-
----
-
-## History Command
-
-View a local audit log of all your past sent and received transfers.
-
-```bash
-jend history [flags]
-```
-
-### Flags
-
-* `--headless`: Prints the audit log to STDOUT as a text table instead of launching the interactive TUI viewer. Useful for piping logs into grep or saving to a file.
-
----
-
-## Version Command
-
-Print the current version of the JEND CLI.
-
-```bash
-jend version
-```
+| Command | Purpose |
+| --- | --- |
+| `jend config show` | Display saved settings |
+| `jend config set-relay --help` | Show relay settings and flags |
+| `jend config set-theme dark` | Save a theme, or use `auto` for detection |
+| `jend config set-color primary "#FF6B6B"` | Override a theme color |
+| `jend config clear-colors` | Remove custom color overrides |
+| `jend config clear` | Reset **all** saved settings |
+| `jend history [code]` | Browse history or view a transfer |
+| `jend history --headless` | Print the history table |
+| `jend history --clear` | Delete local history |
+| `jend version` | Show version, commit and build date |
+| `jend update` | Check for a release and update the executable |

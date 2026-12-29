@@ -36,7 +36,7 @@ func (z *ZeroconfProvider) Browse(ctx context.Context, serviceType, domain strin
 	go func() {
 		defer close(entriesCh)
 		for entry := range zcfEntries {
-			entriesCh <- &MDNSServiceEntry{
+			candidate := &MDNSServiceEntry{
 				Instance: entry.Instance,
 				Service:  entry.Service,
 				Domain:   entry.Domain,
@@ -45,6 +45,11 @@ func (z *ZeroconfProvider) Browse(ctx context.Context, serviceType, domain strin
 				Text:     entry.Text,
 				AddrIPv4: entry.AddrIPv4,
 				AddrIPv6: entry.AddrIPv6,
+			}
+			select {
+			case entriesCh <- candidate:
+			case <-ctx.Done():
+				// Drain pending synchronous sends until zeroconf closes zcfEntries.
 			}
 		}
 	}()

@@ -66,6 +66,12 @@ type wsPayload struct {
 	Payload interface{} `json:"payload"`
 }
 
+func (s *WebRTCWebSender) writeSignal(msg wsPayload) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.ws.WriteJSON(msg)
+}
+
 func (s *WebRTCWebSender) Run(ctx context.Context) error {
 	var err error
 	s.ws, _, err = websocket.DefaultDialer.Dial(s.wsURL, nil)
@@ -80,11 +86,11 @@ func (s *WebRTCWebSender) Run(ctx context.Context) error {
 		Type:    "join",
 		Payload: nil,
 	}
-	if err := s.ws.WriteJSON(joinMsg); err != nil {
+	if err := s.writeSignal(joinMsg); err != nil {
 		return err
 	}
 
-	done := make(chan error, 1)
+	done := make(chan error, 4)
 
 	// 2. Setup PeerConnection
 	s.pc, err = webrtc.NewPeerConnection(webrtc.Configuration{
@@ -101,7 +107,7 @@ func (s *WebRTCWebSender) Run(ctx context.Context) error {
 		if c == nil {
 			return
 		}
-		s.ws.WriteJSON(wsPayload{
+		s.writeSignal(wsPayload{
 			Room:    s.token,
 			Type:    "candidate",
 			Payload: c.ToJSON(),
@@ -109,7 +115,7 @@ func (s *WebRTCWebSender) Run(ctx context.Context) error {
 	})
 
 	s.pc.OnConnectionStateChange(func(state webrtc.PeerConnectionState) {
-		if state == webrtc.PeerConnectionStateFailed || state == webrtc.PeerConnectionStateClosed {
+		if state == webrtc.PeerConnectionStateFailed {
 			done <- fmt.Errorf("connection lost")
 		}
 	})
@@ -126,6 +132,7 @@ func (s *WebRTCWebSender) Run(ctx context.Context) error {
 
 	// 3. Listen for WebSocket messages (wait for peer-joined)
 	go func() {
+		var pending []webrtc.ICECandidateInit
 		for {
 			var msg wsPayload
 			if err := s.ws.ReadJSON(&msg); err != nil {
@@ -145,7 +152,7 @@ func (s *WebRTCWebSender) Run(ctx context.Context) error {
 					done <- err
 					return
 				}
-				s.ws.WriteJSON(wsPayload{
+				s.writeSignal(wsPayload{
 					Room:    s.token,
 					Type:    "offer",
 					Payload: offer,
@@ -155,14 +162,27 @@ func (s *WebRTCWebSender) Run(ctx context.Context) error {
 				payloadBytes, _ := json.Marshal(msg.Payload)
 				var answer webrtc.SessionDescription
 				if err := json.Unmarshal(payloadBytes, &answer); err == nil {
-					_ = s.pc.SetRemoteDescription(answer)
+					if err := s.pc.SetRemoteDescription(answer); err != nil {
+						done <- err
+						return
+					}
+					for _, c := range pending {
+						_ = s.pc.AddICECandidate(c)
+					}
+					pending = nil
 				}
 
 			case "candidate":
 				payloadBytes, _ := json.Marshal(msg.Payload)
 				var candidate webrtc.ICECandidateInit
 				if err := json.Unmarshal(payloadBytes, &candidate); err == nil {
-					_ = s.pc.AddICECandidate(candidate)
+					if s.pc.RemoteDescription() == nil {
+						if len(pending) < 128 {
+							pending = append(pending, candidate)
+						}
+					} else {
+						_ = s.pc.AddICECandidate(candidate)
+					}
 				}
 			}
 		}
@@ -179,6 +199,10 @@ func (s *WebRTCWebSender) Run(ctx context.Context) error {
 func (s *WebRTCWebSender) sendMetaAndWait(dc *webrtc.DataChannel, done chan error) {
 	// Hack: to match the new React JS behavior, we embed 'totalChunks' in the JSON instead of just emitting raw sizes.
 	const chunkSize = 16 * 1024
+	if s.isText {
+		s.streamFile(dc, int64(chunkSize), done)
+		return
+	}
 	totalChunks := (s.fileSize + int64(chunkSize) - 1) / int64(chunkSize)
 
 	type reactMetaMsg struct {
@@ -196,7 +220,10 @@ func (s *WebRTCWebSender) sendMetaAndWait(dc *webrtc.DataChannel, done chan erro
 	}
 
 	metaJSON, _ := json.Marshal(reactMeta)
-	_ = dc.SendText(string(metaJSON))
+	if err := dc.SendText(string(metaJSON)); err != nil {
+		done <- err
+		return
+	}
 
 	// In the new React Receiver, we don't send "ready", it just accepts chunks directly.
 	// So we can stream the file immediately after meta.
@@ -213,12 +240,15 @@ func (s *WebRTCWebSender) streamFile(dc *webrtc.DataChannel, chunkSize int64, do
 		}
 		tm := textMsg{Type: "text", Payload: s.textData}
 		b, _ := json.Marshal(tm)
-		_ = dc.SendText(string(b))
+		if err := dc.SendText(string(b)); err != nil {
+			done <- err
+			return
+		}
 
 		if s.onComplete != nil {
 			s.onComplete(1)
 		}
-		
+
 		time.Sleep(500 * time.Millisecond) // buffer timeout so react app receives it before closing
 		done <- nil
 		return

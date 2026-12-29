@@ -18,9 +18,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"os"
 	"path/filepath"
-	"strings"
 	"sync"
 	"time"
 
@@ -228,18 +226,102 @@ func (r *WebRTCUploadReceiver) handleOffer(_ context.Context, topic string, offe
 // receiveFiles handles the DataChannel message stream from the browser.
 // It receives file metadata, binary chunks, and EOF markers.
 func (r *WebRTCUploadReceiver) receiveFiles(dc *webrtc.DataChannel) {
-	var (
-		outFile  *os.File
-		fileName string
-		fileSize int64
-		received int64
-	)
-
+	var lock sync.Mutex
+	var dst *osutils.IncomingFile
+	var size, received int64
+	closed := false
+	dc.OnClose(func() {
+		lock.Lock()
+		defer lock.Unlock()
+		closed = true
+		dst.Abort()
+	})
 	dc.OnMessage(func(msg webrtc.DataChannelMessage) {
-		if msg.IsString {
-			r.handleTextMessage(dc, string(msg.Data), &outFile, &fileName, &fileSize, &received)
-		} else {
-			r.handleBinaryChunk(msg.Data, outFile, &received, fileSize)
+		lock.Lock()
+		defer lock.Unlock()
+		if closed {
+			return
+		}
+		reject := func(reason string) {
+			dst.Abort()
+			dst = nil
+			_ = dc.SendText("file-error:" + reason)
+		}
+		if !msg.IsString {
+			if dst == nil {
+				return
+			}
+			n, err := dst.Write(msg.Data)
+			if err != nil {
+				reject("Could not save file")
+				r.emitError(err)
+				return
+			}
+			received += int64(n)
+			if r.config.OnProgress != nil {
+				r.config.OnProgress(received, size)
+			}
+			return
+		}
+		data := string(msg.Data)
+		if data == "EOF" {
+			if dst == nil {
+				return
+			}
+			if err := dst.Finish(); err != nil {
+				reject("Incomplete file")
+				r.emitError(err)
+				return
+			}
+			name := dst.Name()
+			dst = nil
+			r.mu.Lock()
+			r.fileCount++
+			count := r.fileCount
+			r.mu.Unlock()
+			_ = dc.SendText("file-ok")
+			if r.config.OnFileComplete != nil {
+				r.config.OnFileComplete(name, count)
+			}
+			return
+		}
+		if dst != nil {
+			reject("Previous file incomplete")
+			return
+		}
+		if data == "done" {
+			return
+		}
+		var text uploadTextMeta
+		if json.Unmarshal(msg.Data, &text) == nil && text.Type == "text" {
+			if text.Content == "" || r.config.OnTextComplete == nil ||
+				(r.config.OnApprovalRequired != nil && !r.config.OnApprovalRequired("Incoming text", int64(len(text.Content)))) {
+				reject("Text declined")
+				return
+			}
+			r.config.OnTextComplete(text.Content)
+			_ = dc.SendText("text-ok")
+			return
+		}
+		var meta uploadFileMeta
+		if json.Unmarshal(msg.Data, &meta) != nil || meta.Type != "file-meta" {
+			reject("Invalid metadata")
+			return
+		}
+		if r.config.OnApprovalRequired != nil && !r.config.OnApprovalRequired(meta.Name, meta.Size) {
+			reject("Rejected by user")
+			return
+		}
+		f, err := osutils.BeginIncoming(r.config.OutputDir, sanitizeUploadFilename(meta.Name), meta.Size, "", nil)
+		if err != nil {
+			reject("Could not create file")
+			r.emitError(err)
+			return
+		}
+		dst = f
+		size, received = meta.Size, 0
+		if r.config.OnFileStart != nil {
+			r.config.OnFileStart(dst.Name(), size)
 		}
 	})
 }
@@ -256,121 +338,6 @@ type uploadTextMeta struct {
 	Type    string `json:"type"` // "text"
 	Content string `json:"content"`
 }
-
-// handleTextMessage processes string messages from the browser DataChannel.
-func (r *WebRTCUploadReceiver) handleTextMessage(
-	dc *webrtc.DataChannel,
-	data string,
-	outFile **os.File,
-	fileName *string,
-	fileSize *int64,
-	received *int64,
-) {
-	// Handle EOF — file transfer complete.
-	if data == "EOF" {
-		if *outFile != nil {
-			_ = (*outFile).Close()
-			*outFile = nil
-
-			r.mu.Lock()
-			r.fileCount++
-			count := r.fileCount
-			r.mu.Unlock()
-
-			if r.config.OnFileComplete != nil {
-				r.config.OnFileComplete(*fileName, count)
-			}
-
-			_ = dc.SendText("file-ok")
-		}
-		*received = 0
-		return
-	}
-
-	// Handle "done" — all files sent, session complete.
-	if data == "done" {
-		return
-	}
-
-	// Handle raw text snippets
-	var textMeta uploadTextMeta
-	if err := json.Unmarshal([]byte(data), &textMeta); err == nil && textMeta.Type == "text" {
-		if textMeta.Content != "" && r.config.OnTextComplete != nil {
-			r.config.OnTextComplete(textMeta.Content)
-		}
-		_ = dc.SendText("text-ok")
-		return
-	}
-
-	// Handle file metadata — start receiving a new file.
-	var meta uploadFileMeta
-	if err := json.Unmarshal([]byte(data), &meta); err != nil {
-		return
-	}
-
-	if meta.Type != "file-meta" {
-		return
-	}
-
-	// Ask for user approval before accepting the file
-	if r.config.OnApprovalRequired != nil {
-		if !r.config.OnApprovalRequired(meta.Name, meta.Size) {
-			// Immediately tell the browser we rejected it so it skips sending chunks
-			_ = dc.SendText("file-error:Rejected by user")
-			return
-		}
-	}
-
-	// Sanitize and resolve the destination path.
-	safeName := sanitizeUploadFilename(meta.Name)
-
-	uploadMu.Lock()
-	destPath := resolveUploadPath(r.config.OutputDir, safeName)
-	f, err := os.Create(destPath)
-	uploadMu.Unlock()
-
-	*fileName = filepath.Base(destPath)
-	*fileSize = meta.Size
-	*received = 0
-
-	if r.config.OnFileStart != nil {
-		r.config.OnFileStart(*fileName, meta.Size)
-	}
-
-	if err != nil {
-		r.emitError(fmt.Errorf("failed to create file %s: %w", *fileName, err))
-		_ = dc.SendText("file-error:" + err.Error())
-		return
-	}
-	*outFile = f
-}
-
-// handleBinaryChunk writes a binary chunk to the current output file.
-func (r *WebRTCUploadReceiver) handleBinaryChunk(
-	data []byte,
-	outFile *os.File,
-	received *int64,
-	fileSize int64,
-) {
-	if outFile == nil {
-		return
-	}
-
-	n, err := outFile.Write(data)
-	if err != nil {
-		r.emitError(fmt.Errorf("write error: %w", err))
-		return
-	}
-
-	*received += int64(n)
-	if r.config.OnProgress != nil {
-		r.config.OnProgress(*received, fileSize)
-	}
-}
-
-// ── Helpers ──────────────────────────────────────────────────────────────────
-
-var uploadMu sync.Mutex
 
 // sendICECandidate publishes an ICE candidate to the MQTT topic.
 func (r *WebRTCUploadReceiver) sendICECandidate(topic, sessionID string, c *webrtc.ICECandidate) {
@@ -418,21 +385,4 @@ func sanitizeUploadFilename(raw string) string {
 	}
 
 	return name
-}
-
-// resolveUploadPath returns a non-conflicting path in the output directory.
-func resolveUploadPath(dir, name string) string {
-	dest := filepath.Join(dir, name)
-	if _, err := os.Stat(dest); os.IsNotExist(err) {
-		return dest
-	}
-
-	ext := filepath.Ext(name)
-	base := strings.TrimSuffix(name, ext)
-	for i := 1; ; i++ {
-		candidate := filepath.Join(dir, fmt.Sprintf("%s (%d)%s", base, i, ext))
-		if _, err := os.Stat(candidate); os.IsNotExist(err) {
-			return candidate
-		}
-	}
 }

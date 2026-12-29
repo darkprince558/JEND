@@ -2,8 +2,10 @@ package core
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"io"
 	"io/fs"
@@ -16,9 +18,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/darkprince558/jend/internal/web"
 	"github.com/darkprince558/jend/internal/config"
-	"github.com/google/uuid"
+	"github.com/darkprince558/jend/internal/web"
 )
 
 // QRServerConfig holds the configuration for the QR download server.
@@ -41,16 +42,17 @@ type QRServerConfig struct {
 
 // QRServer is a lightweight HTTP server that serves a single file for download.
 type QRServer struct {
-	config        QRServerConfig
-	server        *http.Server
-	mu            sync.Mutex
-	downloadCount int
+	config          QRServerConfig
+	server          *http.Server
+	mu              sync.Mutex
+	downloadCount   int
+	activeDownloads int
 }
 
 // NewQRServer creates a new QR download server.
 func NewQRServer(cfg QRServerConfig) *QRServer {
 	if cfg.Token == "" {
-		cfg.Token = uuid.New().String()[:12]
+		cfg.Token = rand.Text()
 	}
 	if cfg.Port == 0 {
 		cfg.Port = 8888
@@ -63,11 +65,11 @@ func (s *QRServer) Start(ctx context.Context) error {
 	mux := http.NewServeMux()
 
 	prefix := fmt.Sprintf("/d/%s", s.config.Token)
-	
+
 	// Handle the exact prefix without trailing slash AND the one with trailing slash
 	mux.HandleFunc(prefix, s.handlePage)
 	mux.HandleFunc(prefix+"/", s.handlePage)
-	
+
 	mux.HandleFunc(prefix+"/download", s.handleDownload)
 	mux.HandleFunc(prefix+"/info", s.handleInfo)
 
@@ -79,7 +81,6 @@ func (s *QRServer) Start(ctx context.Context) error {
 	mux.Handle(prefix+"/assets/", http.StripPrefix(prefix+"/", http.FileServer(http.FS(fsys))))
 	mux.Handle(prefix+"/logo-arrow.png", http.StripPrefix(prefix+"/", http.FileServer(http.FS(fsys))))
 	mux.Handle(prefix+"/vite.svg", http.StripPrefix(prefix+"/", http.FileServer(http.FS(fsys))))
-
 
 	addr := fmt.Sprintf(":%d", s.config.Port)
 	s.server = &http.Server{
@@ -167,27 +168,38 @@ func (s *QRServer) handleInfo(w http.ResponseWriter, r *http.Request) {
 		hostname = strings.TrimSuffix(hostname, ".local")
 	}
 
-	fmt.Fprintf(w, `{"name":"%s","size":%d,"type":"%s","hash":"%s","target":"%s","version":"%s"}`,
-		s.config.FileName, s.config.FileSize, fileType, s.config.FileHash, hostname, config.AppVersion)
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"name": s.config.FileName, "size": s.config.FileSize, "type": fileType,
+		"hash": s.config.FileHash, "target": hostname, "version": config.AppVersion,
+	})
 }
 
 func (s *QRServer) handleDownload(w http.ResponseWriter, r *http.Request) {
-	// Enforce download limit
+	if r.Method != http.MethodGet {
+		w.Header().Set("Allow", "GET")
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	// Reserve one slot until we finish or abort the response.
 	if s.config.MaxDownloads > 0 {
 		s.mu.Lock()
-		if s.downloadCount >= s.config.MaxDownloads {
+		if s.downloadCount+s.activeDownloads >= s.config.MaxDownloads {
 			s.mu.Unlock()
 			http.Error(w, "Download limit reached", http.StatusGone)
 			return
 		}
+		s.activeDownloads++
 		s.mu.Unlock()
+		defer func() { s.mu.Lock(); s.activeDownloads--; s.mu.Unlock() }()
 	}
 
 	if s.config.IsText {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, "jend-text.txt"))
 		w.Header().Set("Content-Length", fmt.Sprintf("%d", len(s.config.TextContent)))
-		_, _ = w.Write([]byte(s.config.TextContent))
+		if n, err := io.WriteString(w, s.config.TextContent); err != nil || n != len(s.config.TextContent) {
+			return
+		}
 
 		s.mu.Lock()
 		s.downloadCount++
@@ -209,6 +221,10 @@ func (s *QRServer) handleDownload(w http.ResponseWriter, r *http.Request) {
 	}
 	defer f.Close()
 
+	if info, err := f.Stat(); err != nil || info.Size() != s.config.FileSize {
+		http.Error(w, "File changed. Ask the sender to start again.", http.StatusConflict)
+		return
+	}
 	// Detect content type
 	contentType := mime.TypeByExtension(filepath.Ext(s.config.FileName))
 	if contentType == "" {
@@ -216,7 +232,7 @@ func (s *QRServer) handleDownload(w http.ResponseWriter, r *http.Request) {
 	}
 
 	w.Header().Set("Content-Type", contentType)
-	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, s.config.FileName))
+	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": s.config.FileName}))
 	w.Header().Set("Content-Length", fmt.Sprintf("%d", s.config.FileSize))
 
 	// Stream with progress tracking
@@ -225,8 +241,8 @@ func (s *QRServer) handleDownload(w http.ResponseWriter, r *http.Request) {
 	for {
 		n, err := f.Read(buf)
 		if n > 0 {
-			_, writeErr := w.Write(buf[:n])
-			if writeErr != nil {
+			written, writeErr := w.Write(buf[:n])
+			if writeErr != nil || written != n {
 				return
 			}
 			sent += int64(n)
@@ -242,6 +258,9 @@ func (s *QRServer) handleDownload(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	if sent != s.config.FileSize {
+		return
+	}
 	s.mu.Lock()
 	s.downloadCount++
 	count := s.downloadCount
@@ -266,7 +285,7 @@ func (s *QRServer) handlePage(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Failed to load page", http.StatusInternalServerError)
 		return
 	}
-	
+
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	_, _ = w.Write(indexHTML)
 }

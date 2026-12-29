@@ -1,19 +1,14 @@
 package core
 
 import (
-	"archive/tar"
-	"archive/zip"
 	"bytes"
-	"compress/gzip"
 	"context"
 	"crypto/sha256"
-	"encoding/binary"
-	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 
 	"github.com/atotto/clipboard"
@@ -37,7 +32,7 @@ import (
 // 3. Secure Stream Upgrade (AES-256-GCM)
 // 4. File Download (Sequential or Parallel)
 // 5. Checksum Verification
-func RunReceiver(p *tea.Program, code string, host string, port string, outputDir string, autoUnzip bool, noClipboard bool, noHistory bool, concurrency int, turnCfg *transport.CustomTurnConfig, autoApprove bool) {
+func RunReceiver(parent context.Context, p *tea.Program, code string, host string, port string, outputDir string, autoUnzip bool, noClipboard bool, noHistory bool, concurrency int, turnCfg *transport.CustomTurnConfig, autoApprove bool, pair *transport.DirectPair) (finalErr error) {
 	sendMsg := func(msg tea.Msg) {
 		if p != nil {
 			p.Send(msg)
@@ -60,7 +55,7 @@ func RunReceiver(p *tea.Program, code string, host string, port string, outputDi
 					fmt.Println("Clipboard copy skipped (--no-clipboard)")
 				}
 			case ui.ProgressMsg:
-				if m.TotalBytes > 0 && m.SentBytes == m.TotalBytes {
+				if m.TotalBytes >= 0 && m.SentBytes == m.TotalBytes {
 					fmt.Println("Done!")
 				}
 			}
@@ -68,10 +63,8 @@ func RunReceiver(p *tea.Program, code string, host string, port string, outputDi
 	}
 
 	startTime := time.Now()
-	var finalErr error
 	var fileHash string
 	var fileSize int64
-	var exitCode int
 
 	// Audit Log Defer
 	defer func() {
@@ -81,9 +74,6 @@ func RunReceiver(p *tea.Program, code string, host string, port string, outputDi
 			status = "success"
 		} else {
 			errMsg = finalErr.Error()
-			if p == nil {
-				exitCode = 1
-			}
 		}
 
 		if !noHistory {
@@ -100,44 +90,41 @@ func RunReceiver(p *tea.Program, code string, host string, port string, outputDi
 			})
 		}
 
-		if p == nil && exitCode != 0 {
-			os.Exit(exitCode)
-		}
 	}()
 
 	// Context to cancel QUIC dialer if WebRTC finishes first
-	ctx, cancelAll := context.WithCancel(context.Background())
+	ctx, cancelAll := context.WithCancel(parent)
 	defer cancelAll()
 
 	// Create a transport early
 	tr := transport.NewQUICTransport()
 
-	var dialFunc func(context.Context) (*quic.Conn, error)
-	var connectionDesc string
-
-	// 0. DIRECT HOST: Skip all discovery if --host is specified
-	webDone := make(chan struct{})
-	if host != "" {
-		directAddr := host + ":" + port
-		sendMsg(ui.StatusMsg(fmt.Sprintf("Direct mode: connecting to %s...", directAddr)))
-		connectionDesc = directAddr
-		dialFunc = func(ctx context.Context) (*quic.Conn, error) {
-			return tr.Dial(directAddr)
+	// A bounded native fallback can finish while the parallel browser
+	// transfer is still making progress. Don't cut off an active download.
+	webActivity := make(chan struct{}, 1)
+	webResult := make(chan error, 1)
+	markWebActivity := func() {
+		select {
+		case webActivity <- struct{}{}:
+		default:
 		}
-	} else {
-
-		sendMsg(ui.StatusMsg("Searching for sender on local network..."))
-
+	}
+	if host == "" && pair == nil {
 		// 1. DUAL BROADCAST: Spin up WebRTC Receiver concurrently
 		go func() {
-			sigClientWeb, err := signaling.NewIoTClient(context.Background(), "receiver-web-"+code)
+			sigClientWeb, err := signaling.NewIoTClient(ctx, "receiver-web-"+code)
 			if err != nil {
 				return
 			}
 			defer sigClientWeb.Disconnect()
 
+			var webTotal int64
 			webReceiver := transport.NewWebRTCReceiver(sigClientWeb, code)
 			err = webReceiver.Receive(ctx, outputDir, func(sent, total int64) {
+				markWebActivity()
+				if sent >= total {
+					return
+				} // Wait for verified EOF before reporting completion.
 				var speed float64
 				elapsed := time.Since(startTime).Seconds()
 				if elapsed > 0 {
@@ -150,191 +137,159 @@ func RunReceiver(p *tea.Program, code string, host string, port string, outputDi
 					Protocol:   "WebRTC (Browser)",
 				})
 			}, func(name string, size int64, hash string) bool {
+				markWebActivity()
+				webTotal = size
 				if !autoApprove && p != nil {
-					respChan := make(chan bool)
+					respChan := make(chan bool, 1)
 					p.Send(ui.RequestApprovalMsg{
 						Name: name,
 						Size: size,
 						Resp: respChan,
 					})
-					return <-respChan
+					select {
+					case ok := <-respChan:
+						return ok
+					case <-ctx.Done():
+						return false
+					}
 				}
 				return true
 			})
 
 			if err == nil {
 				sendMsg(ui.StatusMsg("WebRTC stream completed via DataChannel!"))
-				close(webDone)
+				sendMsg(ui.ProgressMsg{SentBytes: webTotal, TotalBytes: webTotal, Protocol: "WebRTC (Browser)"})
 				cancelAll()
 			}
+			webResult <- err
 		}()
+	}
 
-		foundIP, err := discovery.FindSender(code, config.DefaultLocalDiscoveryTimeout)
-		if err == nil {
-			sendMsg(ui.StatusMsg(fmt.Sprintf("Found sender at %s!", foundIP)))
-			dialectAddr := foundIP
-			connectionDesc = foundIP
-			dialFunc = func(ctx context.Context) (*quic.Conn, error) {
-				return tr.Dial(dialectAddr)
+	routes := receiverRoutes{
+		local: func(ctx context.Context) ([]string, error) {
+			return discovery.FindSenders(ctx, code, port, config.DefaultLocalDiscoveryTimeout)
+		},
+		registry: func(ctx context.Context) (*discovery.RegistryItem, error) {
+			return discovery.NewRegistryClient().LookupContext(ctx, code)
+		},
+		dial: tr.DialContext,
+		ice: func(ctx context.Context) (*quic.Conn, error) {
+			sig, err := signaling.NewIoTClient(ctx, "receiver-"+code)
+			if err != nil {
+				return nil, fmt.Errorf("signaling unavailable: %w", err)
 			}
-		} else {
-			sendMsg(ui.StatusMsg("Local discovery timed out, checking Cloud Registry..."))
+			defer sig.Disconnect()
+			manager := transport.NewP2PManager(sig, code, turnCfg)
+			pc, err := manager.EstablishConnection(ctx, true)
+			if err != nil {
+				return nil, err
+			}
+			sendMsg(ui.StatusMsg(manager.SelectedRoute()))
+			conn, err := tr.DialPacketContext(ctx, pc, nil)
+			if err != nil {
+				_ = pc.Close()
+				return nil, err
+			}
+			context.AfterFunc(conn.Context(), func() { _ = pc.Close() })
+			return conn, nil
+		},
+		status: func(msg string) { sendMsg(ui.StatusMsg(msg)) },
+	}
 
-			item, errCloud := discovery.LookupCloud(code)
-			if errCloud == nil {
-				// Check for S3 Metadata via PublicKey
-				var meta map[string]string
-				if len(item.PublicKey) > 0 {
-					if err := json.Unmarshal(item.PublicKey, &meta); err != nil {
-						sendMsg(ui.StatusMsg(fmt.Sprintf("Warning: Failed to parse S3 metadata: %v", err)))
-					}
-				}
-
-				if meta != nil && meta["type"] == "s3" {
-					key := meta["key"]
-					sendMsg(ui.StatusMsg("Found S3 transfer! Downloading..."))
-
-					identityPoolID := config.IdentityPoolID()
-					region := config.DefaultRegion
-
-					downloadPath, err := transfer.DownloadFromS3(context.Background(), key, outputDir, identityPoolID, region)
-					if err != nil {
-						sendMsg(ui.DetailedErrorMsg{Err: fmt.Errorf("S3 Download Failed: %w", err), Level: ui.LevelFatal})
-						return
-					}
-
-					sendMsg(ui.StatusMsg(fmt.Sprintf("Download Complete! Saved to %s", downloadPath)))
-
-					// Deregister the code so the sender stops polling
-					regClient := discovery.NewRegistryClient()
-					if err := regClient.Deregister(code); err != nil {
-						sendMsg(ui.StatusMsg(fmt.Sprintf("Warning: Failed to deregister code: %v", err)))
-					}
-
+	if pair != nil {
+		if host == "" {
+			return fmt.Errorf("explicit peer required")
+		}
+		routes.dial = pair.Dial
+	}
+	for retry := 0; ; retry++ {
+		if retry > config.MaxConnectionRetries {
+			finalErr = fmt.Errorf("session retry limit reached")
+			sendMsg(ui.DetailedErrorMsg{Err: finalErr, Level: ui.LevelFatal})
+			return
+		}
+		conn, meta, err := routes.connect(ctx, host, port)
+		if ctx.Err() != nil { // Browser completion cancels only the child context.
+			if conn != nil {
+				_ = conn.CloseWithError(0, "session ended")
+			}
+			return parent.Err()
+		}
+		if err != nil {
+			select {
+			case <-webActivity:
+				err = awaitBrowser(parent, webActivity, webResult)
+				if err == nil {
 					return
 				}
-
-				// Standard P2P via Cloud
-				port = fmt.Sprintf("%d", item.Port) // Update outer port variable for localhost fallback
-				cloudIP := fmt.Sprintf("%s:%d", item.IP, item.Port)
-				sendMsg(ui.StatusMsg(fmt.Sprintf("Found sender via Cloud at %s!", cloudIP)))
-				dialectAddr := cloudIP
-				connectionDesc = cloudIP
-				dialFunc = func(ctx context.Context) (*quic.Conn, error) {
-					return tr.Dial(dialectAddr)
-				}
-			} else {
-				sendMsg(ui.StatusMsg("Cloud lookup failed. Initiating P2P Signaling (ICE)..."))
-
-				sigClient, errSig := signaling.NewIoTClient(context.Background(), "receiver-"+code)
-				if errSig == nil {
-					p2p := transport.NewP2PManager(sigClient, code, turnCfg)
-					pc, errIce := p2p.EstablishConnection(context.Background(), true)
-
-					sigClient.Disconnect()
-
-					if errIce == nil {
-						sendMsg(ui.StatusMsg("P2P (ICE) Connected! Switching transport..."))
-						connectionDesc = "via P2P ICE"
-						dialFunc = func(ctx context.Context) (*quic.Conn, error) {
-							return tr.DialPacket(pc, nil)
-						}
-					} else {
-						sendMsg(ui.DetailedErrorMsg{Err: fmt.Errorf("P2P ICE Failed: %v", errIce), Level: ui.LevelWarning})
-					}
-				} else {
-					sendMsg(ui.DetailedErrorMsg{Err: fmt.Errorf("signaling auth failed: %v. Using local network only", errSig), Level: ui.LevelWarning})
-				}
+			default:
 			}
+			finalErr = err
+			sendMsg(ui.DetailedErrorMsg{Err: err, Level: ui.LevelFatal})
+			return
 		}
-
-		// Fallback to Localhost if everything failed (Legacy/Testing)
-		if dialFunc == nil {
-			sendMsg(ui.StatusMsg("Fallback exhausted. Defaulting to 127.0.0.1 dial..."))
-			connectionDesc = "127.0.0.1"
-			dialFunc = func(ctx context.Context) (*quic.Conn, error) {
-				return tr.Dial("127.0.0.1:" + port)
-			}
-		}
-
-	} // end of else (discovery path)
-
-	retryCount := 0
-	maxRetries := config.MaxConnectionRetries
-	triedLocalhost := false
-
-	for {
-
-		sendMsg(ui.StatusMsg("Dialing " + connectionDesc + "..."))
-
-		// Preempt dial with webDone
-		type dialResult struct {
-			conn *quic.Conn
-			err  error
-		}
-		dialChan := make(chan dialResult, 1)
-		go func() {
-			c, e := dialFunc(ctx)
-			dialChan <- dialResult{c, e}
-		}()
-
-		var conn *quic.Conn
-		var err error
-		select {
-		case <-webDone:
-			return // WebRTC finished the download successfully!
-		case res := <-dialChan:
-			conn = res.conn
-			err = res.err
-		}
-
-		if err != nil {
-			retryCount++
-			if retryCount > maxRetries {
-				finalErr = err
-				sendMsg(ui.DetailedErrorMsg{Err: fmt.Errorf("max retries exceeded: %v", err), Level: ui.LevelFatal})
+		if meta != nil {
+			if retry != 0 {
+				finalErr = fmt.Errorf("transfer type changed during resume")
+				sendMsg(ui.DetailedErrorMsg{Err: finalErr, Level: ui.LevelFatal})
 				return
 			}
-
-			if retryCount > 2 && !triedLocalhost && connectionDesc != "127.0.0.1" && connectionDesc != "localhost" {
-				sendMsg(ui.StatusMsg("Connection failing. Attempting fallback to 127.0.0.1..."))
-				dialFunc = func(ctx context.Context) (*quic.Conn, error) {
-					return tr.Dial("127.0.0.1:" + port)
-				}
-				connectionDesc = "127.0.0.1 (Fallback)"
-				triedLocalhost = true
-				retryCount = 0
-				time.Sleep(500 * time.Millisecond)
-				continue
+			sendMsg(ui.StatusMsg("Found S3 transfer! Downloading..."))
+			path, err := transfer.DownloadFromS3(ctx, meta["key"], outputDir, config.IdentityPoolID(), config.DefaultRegion)
+			if err != nil {
+				finalErr = fmt.Errorf("S3 download failed: %w", err)
+				sendMsg(ui.DetailedErrorMsg{Err: finalErr, Level: ui.LevelFatal})
+				return
 			}
-
-			sendMsg(ui.StatusMsg(fmt.Sprintf("Connection failed. Retrying in %d seconds...", retryCount)))
-			time.Sleep(time.Duration(retryCount) * time.Second)
-			continue
+			sendMsg(ui.StatusMsg("Download Complete! Saved to " + path))
+			if err := discovery.NewRegistryClient().Deregister(code); err != nil {
+				sendMsg(ui.StatusMsg(fmt.Sprintf("Warning: Failed to deregister code: %v", err)))
+			}
+			sendMsg(ui.ProgressMsg{})
+			return
 		}
 
-		retryCount = 0
 		sendMsg(ui.StatusMsg("Connected! Opening stream..."))
 
-		stream, err := conn.OpenStreamSync(context.Background())
+		stopClose := context.AfterFunc(ctx, func() { _ = conn.CloseWithError(1, "session ended") })
+		stream, err := conn.OpenStreamSync(ctx)
 		if err != nil {
+			stopClose()
+			if ctx.Err() != nil {
+				_ = conn.CloseWithError(1, "session ended")
+				return parent.Err()
+			}
 			sendMsg(ui.DetailedErrorMsg{Err: fmt.Errorf("failed to open stream: %v", err), Level: ui.LevelWarning})
 			conn.CloseWithError(0, "stream open failed") //nolint:errcheck
-			time.Sleep(time.Second)
+			select {
+			case <-ctx.Done():
+				return parent.Err()
+			case <-time.After(time.Second):
+			}
 			continue
 		}
 
 		// Handle Session
-		done, size, hash, err := handleReceiveSession(conn, stream, code, outputDir, autoUnzip, noClipboard, sendMsg, concurrency, autoApprove, p)
+		done, size, hash, err := handleReceiveSession(conn, stream, code, outputDir, autoUnzip, noClipboard, sendMsg, concurrency, autoApprove, p, pair != nil)
+		stopClose()
 		fileSize = size
 		fileHash = hash
+		if !done && ctx.Err() != nil {
+			_ = conn.CloseWithError(1, "session ended")
+			return parent.Err()
+		}
 
 		if done {
-			return
+			if pair != nil {
+				_ = conn.CloseWithError(0, "complete")
+			}
+			return err
 		}
 
 		if err != nil {
-			if strings.Contains(err.Error(), "transfer cancelled by sender") {
+			if errors.Is(err, errReceive) {
+				_ = stream.Close()
+				_ = conn.CloseWithError(0, "transfer failed")
 				finalErr = err
 				sendMsg(ui.DetailedErrorMsg{Err: err, Level: ui.LevelFatal})
 				return
@@ -342,7 +297,11 @@ func RunReceiver(p *tea.Program, code string, host string, port string, outputDi
 			sendMsg(ui.DetailedErrorMsg{Err: fmt.Errorf("transfer interrupted (%v). retrying", err), Level: ui.LevelWarning})
 			stream.Close()                        //nolint:errcheck
 			conn.CloseWithError(0, "interrupted") //nolint:errcheck
-			time.Sleep(time.Second)
+			select {
+			case <-ctx.Done():
+				return parent.Err()
+			case <-time.After(time.Second):
+			}
 			continue
 		}
 	}
@@ -359,7 +318,7 @@ func handleReceiveSession(
 	sendMsg func(tea.Msg),
 	concurrency int,
 	autoApprove bool,
-	p *tea.Program,
+	p *tea.Program, requireReceipt bool,
 ) (bool, int64, string, error) {
 	var fileSize int64
 	var fileHash string
@@ -380,356 +339,144 @@ func handleReceiveSession(
 	// Handshake
 	sendMsg(ui.StatusMsg("Authenticated! Waiting for handshake..."))
 
-	pType, length, err := protocol.DecodeHeader(stream)
-	if err != nil || pType != protocol.TypeHandshake {
-		return false, 0, "", fmt.Errorf("invalid handshake")
-	}
-
-	metaBytes := make([]byte, length)
-	if _, err := io.ReadFull(stream, metaBytes); err != nil {
+	meta, err := readOffer(stream)
+	if err != nil {
 		return false, 0, "", err
 	}
-
-	var meta FileMeta
-	if err := json.Unmarshal(metaBytes, &meta); err != nil {
-		return false, 0, "", err
+	if requireReceipt && meta.Type != "file" {
+		return false, 0, "", fmt.Errorf("%w: only a file is allowed", errReceive)
 	}
 	fileSize = meta.Size
 
 	// ---- CONFIRMATION PROMPT ----
 	if !autoApprove {
 		if p != nil {
-			respChan := make(chan bool)
+			respChan := make(chan bool, 1)
 			p.Send(ui.RequestApprovalMsg{
 				Name: meta.Name,
 				Size: meta.Size,
 				Resp: respChan,
 			})
 
-			accepted := <-respChan
+			var accepted bool
+			select {
+			case accepted = <-respChan:
+			case <-conn.Context().Done():
+				return false, 0, "", fmt.Errorf("%w: connection ended during approval", errReceive)
+			}
 			if !accepted {
-				protocol.EncodeHeader(stream, protocol.TypeCancel, 0) //nolint:errcheck
-				return false, 0, "", fmt.Errorf("transfer cancelled by user")
+				// QUIC connection close can discard queued stream data. Let
+				// the authenticated peer consume the refusal before closing.
+				if err := protocol.EncodeHeader(stream, protocol.TypeCancel, 0); err == nil {
+					if control, ok := secureStream.rw.(*quic.Stream); ok {
+						if err := control.SetReadDeadline(time.Now().Add(750 * time.Millisecond)); err == nil {
+							_, _ = control.Read(make([]byte, 1))
+						}
+					}
+				}
+				return false, 0, "", fmt.Errorf("%w: transfer cancelled by user", errReceive)
 			}
 		}
 	}
 	// -----------------------------
 
 	if meta.Type == "text" {
-		sendMsg(ui.StatusMsg("Receiving text snippet..."))
-
-		limit := int64(config.MaxTextSize)
-		if meta.Size > limit {
-			return false, meta.Size, "", fmt.Errorf("text content too large (>1MB)")
+		if meta.Size > config.MaxTextSize {
+			return false, meta.Size, "", fmt.Errorf("%w: text content too large (>1MB)", errReceive)
 		}
-	}
-
-	// Prepare Output
-	safeName := filepath.Base(meta.Name)
-	if safeName == "." || safeName == "/" {
-		safeName = "received_file"
-	}
-
-	// Ensure output directory exists
-	if outputDir != "." {
-		if err := os.MkdirAll(outputDir, 0755); err != nil {
-			return false, fileSize, "", fmt.Errorf("failed to create output dir: %w", err)
+		if err := sendOffset(stream, 0); err != nil {
+			return false, fileSize, "", err
 		}
-	}
-
-	useParallel := meta.Size > config.ParallelThreshold && meta.Type != "text"
-
-	if useParallel {
-		sendMsg(ui.StatusMsg(fmt.Sprintf("Large file detected (%d MB). Using %d parallel streams...", meta.Size/1024/1024, concurrency)))
-		return downloadParallel(conn, stream, meta, outputDir, safeName, sendMsg, code, concurrency) // Call specialized function
-	}
-
-	// Sequential Download
-	partialPath := filepath.Join(outputDir, safeName+".partial")
-	var offset int64 = 0
-
-	if meta.Type != "text" {
-		if info, err := os.Stat(partialPath); err == nil {
-			if info.Size() < meta.Size && info.Size() > 0 {
-				offset = info.Size()
-				sendMsg(ui.StatusMsg(fmt.Sprintf("Partial download found. Resuming from %d bytes...", offset)))
-			}
+		var text bytes.Buffer
+		if err := receiveRange(stream, &text, meta.Size, func(int64) {}); err != nil {
+			return false, fileSize, "", err
 		}
+		if fmt.Sprintf("%x", sha256.Sum256(text.Bytes())) != meta.Hash {
+			return false, fileSize, "", fmt.Errorf("%w: text integrity check failed", errReceive)
+		}
+		content := text.String()
+		clipOK := !noClipboard && clipboard.WriteAll(content) == nil
+		sendMsg(ui.TextReceivedMsg{Content: content, ClipboardOk: clipOK})
+		sendMsg(ui.ProgressMsg{SentBytes: meta.Size, TotalBytes: meta.Size})
+		return true, fileSize, meta.Hash, nil
 	}
 
-	if err := protocol.EncodeHeader(stream, protocol.TypeAck, 8); err != nil {
+	if err := os.MkdirAll(outputDir, 0755); err != nil {
+		return false, fileSize, "", fmt.Errorf("%w: create output directory: %w", errReceive, err)
+	}
+	f, err := stageFile(outputDir, meta)
+	if err != nil {
+		return false, fileSize, "", fmt.Errorf("%w: stage download: %w", errReceive, err)
+	}
+	defer f.release()
+	parallel := meta.Size > config.ParallelThreshold
+	if parallel {
+		err = downloadParallel(conn, f, meta, sendMsg, code, concurrency)
+	} else {
+		err = downloadSequential(stream, f, meta, sendMsg)
+	}
+	if err != nil {
 		return false, fileSize, "", err
 	}
-	if err := binary.Write(stream, binary.LittleEndian, offset); err != nil {
-		return false, 0, "", fmt.Errorf("handshake failed: %w", err)
+
+	// Progress at 100% terminates the TUI. Only report it after publication.
+	sendMsg(ui.StatusMsg("Verifying downloaded file..."))
+	finalPath, err := f.verifyAndPublish(outputDir, meta)
+	if err != nil {
+		return false, fileSize, "", fmt.Errorf("%w: %w", errReceive, err)
 	}
-	sendMsg(ui.StatusMsg("Authenticated! Waiting for transfer info..."))
-
-	var textBuf *bytes.Buffer
-	var outFile io.WriteCloser
-	if meta.Type == "text" {
-		textBuf = new(bytes.Buffer)
-		outFile = &nopCloser{textBuf}
-	} else {
-		var f *os.File
-		if offset > 0 {
-			f, err = os.OpenFile(partialPath, os.O_WRONLY|os.O_APPEND, 0644)
-		} else {
-			f, err = os.Create(partialPath)
-		}
-		if err != nil {
-			return false, fileSize, "", err
-		}
-		outFile = f
-	}
-	defer outFile.Close() //nolint:errcheck
-
-	buf := make([]byte, config.ChunkSize)
-	var totalRecv = offset
-	startTime := time.Now()
-
-	hasher := sha256.New()
-
-	if offset > 0 {
-		existingFile, err := os.Open(partialPath)
-		if err != nil {
-			return false, fileSize, "", err
-		}
-		if _, err := io.CopyN(hasher, existingFile, offset); err != nil {
-			_ = existingFile.Close()
-			return false, fileSize, "", err
-		}
-		_ = existingFile.Close()
-	}
-
-	mw := io.MultiWriter(outFile, hasher)
-
-	for {
-		pType, length, err := protocol.DecodeHeader(stream)
-		if err != nil {
-			if err == io.EOF {
-				break
+	if parallel || requireReceipt {
+		// Complete the original control stream only after all ranges verify.
+		if err := sendOffset(stream, meta.Size); err != nil {
+			if requireReceipt {
+				return true, fileSize, meta.Hash, fmt.Errorf("saved locally but receipt failed: %w", err)
 			}
-			// If we received all data but connection dropped, treat as success
-			if totalRecv == meta.Size {
-				break
-			}
-			return false, fileSize, "", err
-		}
-
-		if pType == protocol.TypeCancel {
-			return false, fileSize, "", fmt.Errorf("transfer cancelled by sender")
-		}
-
-		if pType == protocol.TypeData {
-			if uint32(len(buf)) < length {
-				buf = make([]byte, length)
-			}
-			if _, err := io.ReadFull(stream, buf[:length]); err != nil {
-				return false, fileSize, "", err
-			}
-			_, _ = mw.Write(buf[:length])
-			totalRecv += int64(length)
-
-			// Telemetry
-			elapsed := time.Since(startTime).Seconds()
-			var speed float64
-			var eta time.Duration
-			if elapsed > 0 {
-				speed = float64(totalRecv) / elapsed
-				if speed > 0 {
-					eta = time.Duration(float64(meta.Size-totalRecv)/speed) * time.Second
-				}
-			}
-
-			if totalRecv < meta.Size {
-				sendMsg(ui.ProgressMsg{
-					SentBytes:  totalRecv,
-					TotalBytes: meta.Size,
-					Speed:      speed,
-					ETA:        eta,
-					Protocol:   "QUIC (Direct)",
-				})
+			sendMsg(ui.StatusMsg("Saved locally but could not notify sender"))
+		} else if control, ok := secureStream.rw.(*quic.Stream); ok {
+			// Give QUIC time to deliver the final offset before the CLI exits.
+			// The sender closes its side once it consumes the acknowledgement.
+			if err := control.SetReadDeadline(time.Now().Add(2 * time.Second)); err == nil {
+				_, _ = control.Read(make([]byte, 1))
 			}
 		}
 	}
-
-	if c, ok := stream.(io.Closer); ok {
-		_ = c.Close()
-	}
-	// Don't send 100% progress yet — text/file handling below needs to
-	// run before the TUI quits (ProgressMsg with ratio>=1.0 triggers tea.Quit)
-
-	_ = outFile.Close()
-
-	finalPath := filepath.Join(outputDir, safeName)
-	if meta.Hash != "" {
-		recvHash := fmt.Sprintf("%x", hasher.Sum(nil))
-		if recvHash == meta.Hash {
-			sendMsg(ui.StatusMsg("Integrity Check: PASSED"))
-
-			if meta.Type == "text" {
-				content := textBuf.String()
-				clipOk := false
-				if !noClipboard {
-					if err := clipboard.WriteAll(content); err == nil {
-						clipOk = true
-					}
-				}
-				sendMsg(ui.TextReceivedMsg{Content: content, ClipboardOk: clipOk})
-				sendMsg(ui.ProgressMsg{SentBytes: meta.Size, TotalBytes: meta.Size})
-				return true, fileSize, meta.Hash, nil
-			}
-
-			counter := 0
-			for {
-				if _, err := os.Stat(finalPath); os.IsNotExist(err) {
-					break
-				}
-				counter++
-				ext := filepath.Ext(safeName)
-				nameBox := strings.TrimSuffix(safeName, ext)
-				finalPath = filepath.Join(outputDir, fmt.Sprintf("%s (%d)%s", nameBox, counter, ext))
-			}
-
-			if err := os.Rename(partialPath, finalPath); err != nil {
-				return false, fileSize, "", fmt.Errorf("failed to save final file: %v", err)
-			}
-			fileHash = meta.Hash
-			sendMsg(ui.StatusMsg("Saved to: " + filepath.Base(finalPath)))
-			sendMsg(ui.ProgressMsg{SentBytes: meta.Size, TotalBytes: meta.Size})
-
-		} else {
-			return false, fileSize, "", fmt.Errorf("integrity check: FAILED (expected %s, got %s)", meta.Hash, recvHash)
-		}
-	} else {
-		if meta.Type == "text" {
-			content := textBuf.String()
-			clipOk := false
-			if !noClipboard {
-				if err := clipboard.WriteAll(content); err == nil {
-					clipOk = true
-				}
-			}
-			sendMsg(ui.TextReceivedMsg{Content: content, ClipboardOk: clipOk})
-			sendMsg(ui.ProgressMsg{SentBytes: meta.Size, TotalBytes: meta.Size})
-			return true, fileSize, "", nil
-		}
-
-		// No hash provided, move file without verification
-		_ = os.Rename(partialPath, finalPath)
-		sendMsg(ui.StatusMsg("Integrity Check: SKIPPED (No hash provided)"))
-		sendMsg(ui.ProgressMsg{SentBytes: meta.Size, TotalBytes: meta.Size})
-	}
-
-	time.Sleep(time.Second)
-
-	// Auto-Unzip Logic
+	fileHash = meta.Hash
+	sendMsg(ui.StatusMsg("Integrity Check: PASSED"))
+	sendMsg(ui.StatusMsg("Saved to: " + filepath.Base(finalPath)))
 	if autoUnzip {
-		ext := filepath.Ext(safeName)
-		if strings.HasSuffix(safeName, ".tar.gz") {
-			sendMsg(ui.StatusMsg("Unzipping .tar.gz archive..."))
-			f, err := os.Open(finalPath)
-			if err != nil {
-				return true, fileSize, fileHash, err // Return true because transfer succeeded, unzip failed
-			}
-			defer func() { _ = f.Close() }()
-
-			gzr, err := gzip.NewReader(f)
-			if err != nil {
-				return true, fileSize, fileHash, err
-			}
-			defer func() { _ = gzr.Close() }()
-
-			tr := tar.NewReader(gzr)
-
-			for {
-				header, err := tr.Next()
-				if err == io.EOF {
-					break
-				}
-				if err != nil {
-					return true, fileSize, fileHash, err
-				}
-
-				target := filepath.Join(outputDir, header.Name)
-				if !strings.HasPrefix(target, filepath.Clean(outputDir)+string(os.PathSeparator)) {
-					sendMsg(ui.DetailedErrorMsg{Err: fmt.Errorf("zip slip attempt detected: %s", target), Level: ui.LevelError})
-					return true, fileSize, fileHash, fmt.Errorf("zip slip attempt detected: %s", target)
-				}
-
-				switch header.Typeflag {
-				case tar.TypeDir:
-					if err := os.MkdirAll(target, 0755); err != nil {
-						return true, fileSize, fileHash, err
-					}
-				case tar.TypeReg:
-					f, err := os.Create(target)
-					if err != nil {
-						return true, fileSize, fileHash, err
-					}
-					if _, err := io.Copy(f, tr); err != nil {
-						_ = f.Close()
-						return true, fileSize, fileHash, err
-					}
-					_ = f.Close()
-				}
-			}
-			sendMsg(ui.StatusMsg("Extracted successfully!"))
-
-		} else if ext == ".zip" {
-			sendMsg(ui.StatusMsg("Unzipping .zip archive..."))
-
-			zr, err := zip.OpenReader(finalPath)
-			if err != nil {
-				return true, fileSize, fileHash, err
-			}
-			defer func() { _ = zr.Close() }()
-
-			for _, f := range zr.File {
-				fpath := filepath.Join(outputDir, f.Name)
-
-				// Zip Slip protection
-				if !strings.HasPrefix(fpath, filepath.Clean(outputDir)+string(os.PathSeparator)) {
-					continue
-				}
-
-				if f.FileInfo().IsDir() {
-					_ = os.MkdirAll(fpath, os.ModePerm)
-					continue
-				}
-
-				if err := os.MkdirAll(filepath.Dir(fpath), os.ModePerm); err != nil {
-					return true, fileSize, fileHash, err
-				}
-
-				outFile, err := os.OpenFile(fpath, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, f.Mode())
-				if err != nil {
-					return true, fileSize, fileHash, err
-				}
-
-				rc, err := f.Open()
-				if err != nil {
-					_ = outFile.Close()
-					return true, fileSize, fileHash, err
-				}
-
-				_, err = io.Copy(outFile, rc)
-				_ = outFile.Close()
-				_ = rc.Close()
-				if err != nil {
-					return true, fileSize, fileHash, err
-				}
-			}
+		if err := extractArchive(finalPath, meta.Name, outputDir); err != nil {
+			return true, fileSize, fileHash, fmt.Errorf("archive saved but extraction failed: %w", err)
 		}
 	}
+	sendMsg(ui.ProgressMsg{SentBytes: meta.Size, TotalBytes: meta.Size})
 	return true, fileSize, fileHash, nil
 }
 
-type nopCloser struct {
-	io.Writer
-}
-
-func (n *nopCloser) Close() error {
-	return nil
+func downloadSequential(stream io.ReadWriter, f *stagedFile, meta FileMeta, sendMsg func(tea.Msg)) error {
+	offset, err := f.Seek(0, io.SeekEnd)
+	if err != nil {
+		return fmt.Errorf("%w: %w", errReceive, err)
+	}
+	if offset > meta.Size {
+		return fmt.Errorf("%w: oversized partial file %q", errReceive, f.Name())
+	}
+	if offset > 0 {
+		sendMsg(ui.StatusMsg(fmt.Sprintf("Resuming from %d bytes...", offset)))
+	}
+	if err := sendOffset(stream, offset); err != nil {
+		return err
+	}
+	start := time.Now()
+	total := offset
+	return receiveRange(stream, f, meta.Size-offset, func(n int64) {
+		total += n
+		if total < meta.Size {
+			speed := float64(total-offset) / time.Since(start).Seconds()
+			sendMsg(ui.ProgressMsg{
+				SentBytes: total, TotalBytes: meta.Size, Speed: speed,
+				ETA:      time.Duration(float64(meta.Size-total)/speed) * time.Second,
+				Protocol: "QUIC",
+			})
+		}
+	})
 }

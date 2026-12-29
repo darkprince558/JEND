@@ -39,9 +39,23 @@ scoop bucket add darkprince558 https://github.com/darkprince558/homebrew-tap
 scoop install jend
 ```
 
+### Install a release from a checkout (Linux and macOS)
+
+For x86_64 or arm64, run these commands from the repository root. Choose a directory on your PATH.
+
+```sh
+mkdir -p "$HOME/.local/bin"
+JEND_INSTALL_DIR="$HOME/.local/bin" sh scripts/install.sh
+"$HOME/.local/bin/jend" --help
+```
+
+The script needs curl, tar, install, and either sha256sum or shasum. It checks the archive against the latest release’s `checksums.txt` before extraction. This detects mismatched downloads. Anyone who can replace both release assets can also replace the checksum.
+
+Without `JEND_INSTALL_DIR`, the script targets `/usr/local/bin` and requests sudo if needed. For a user install, set `JEND_INSTALL_DIR` to an existing, writable absolute path.
+
 ### From Source (Developers)
 
-If you have Go installed:
+Use Go 1.24.2 or newer, as specified in [go.mod](go.mod).
 
 ```bash
 go install github.com/darkprince558/jend/cmd/jend@latest
@@ -77,7 +91,7 @@ The easiest way to share a file with someone who does not have JEND installed, s
 * **Local Mode:** For sharing on the same WiFi.
 
   ```bash
-  jend send --qr report.pdf
+  jend send --qr --qr-mode local report.pdf
   ```
 
   This runs a lightweight local server and displays a QR code in your terminal. When the receiver scans it, the file downloads directly in their browser.
@@ -90,21 +104,21 @@ The easiest way to share a file with someone who does not have JEND installed, s
 
   Instead of a local server, JEND establishes an encrypted WebRTC connection directly to the receiver's browser anywhere in the world. It provides a 6-character transfer code (e.g. `Af38HJ`) that they can enter at the pairing website, or they can simply scan the QR code.
 
-### Receiving via WebRTC (Browser)
-
-If someone sends a file using `--qr --qr-mode cloud`, the receiving user can also quickly receive it directly via the terminal (instead of the browser) if they have JEND installed:
+### Send from a phone to your computer
 
 ```bash
-jend receive --qr <6-character-code>
+jend receive --qr --dir "Trip photos" --qr-expire 10m
 ```
 
-This will connect P2P via WebRTC, display file details, and prompt for manual approval before saving, providing a secure and fast way to accept web-initiated transfers directly to the command line.
+Scan the QR with your phone or open the printed URL. Select files in the browser and approve the upload on the computer. Keep the link private. Local QR uses HTTP, so use a trusted network. The six-character cloud QR code belongs on the printed browser page. Running `receive --qr` opens an upload page and takes no code.
 
-### Security Features
+### If automatic discovery fails
 
-* **Quarantine:** By default, JEND quarantines potentially dangerous executable files (like `.exe`, `.sh`, `.bat`) by removing their execute permissions upon download to prevent accidental running.
-* **Manual Approval:** JEND displays the file name, size, type, and an SHA-256 hash preview, requiring the user to explicitly type `y` to accept the transfer.
-* **Auto-Approve:** For automated scripts, you can pass `--auto-approve` to skip the manual confirmation prompt.
+Use the sender's LAN or Tailscale address with `jend receive happy-delta-seven --host 100.101.102.103`, replacing both example values. For local QR on a computer with several interfaces, `--qr-ip` selects this computer's advertised IP. See the [CLI reference](docs/CLI_REFERENCE.md) for Windows PowerShell, IPv6 and iPhone examples.
+
+### Approval
+
+Interactive direct file transfers ask for approval. Use `--yes` or `-y` to automatically accept trusted files. Direct headless receives skip the prompt. QR text uploads use the same approval setting as QR file uploads. QR uploads with recognized dangerous file extensions are renamed with a `.jend-quarantine` suffix.
 
 ### Power User Workflows
 
@@ -140,7 +154,7 @@ This will connect P2P via WebRTC, display file details, and prompt for manual ap
 Persistent configuration to save your preferences globally.
 
 * `jend config set-relay` — Save your private TURN server credentials for custom routing.
-* `jend config clear-relay` — Reset to default relay settings.
+* `jend config clear` — Reset all saved settings, including relay and theme.
 
 ### Custom Themes (`jend theme`)
 

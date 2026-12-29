@@ -9,9 +9,9 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/pem"
+	"errors"
 	"math/big"
 	"net"
-
 	"time"
 
 	"github.com/quic-go/quic-go"
@@ -72,15 +72,29 @@ func getQuicConfig() *quic.Config {
 
 // Dial connects to a QUIC listener.
 func (t *QUICTransport) Dial(addr string) (*quic.Conn, error) {
-	tlsConf := getTLSConfig()
-	return quic.DialAddr(context.Background(), addr, tlsConf, nil)
+	return t.DialContext(context.Background(), addr)
+}
+
+func (t *QUICTransport) DialContext(ctx context.Context, addr string) (*quic.Conn, error) {
+	return quic.DialAddr(ctx, addr, getTLSConfig(), nil)
 }
 
 // DialPacket connects via an existing PacketConn (e.g. ICE).
-// The addr arg is technically unused for routing if conn is bound, but required by API.
 func (t *QUICTransport) DialPacket(conn net.PacketConn, addr net.Addr) (*quic.Conn, error) {
-	tlsConf := getTLSConfig()
-	return quic.Dial(context.Background(), conn, addr, tlsConf, nil)
+	return t.DialPacketContext(context.Background(), conn, addr)
+}
+
+func (t *QUICTransport) DialPacketContext(ctx context.Context, conn net.PacketConn, addr net.Addr) (*quic.Conn, error) {
+	// QUIC still needs a peer address when ICE owns packet routing.
+	if addr == nil {
+		if peer, ok := conn.(interface{ RemoteAddr() net.Addr }); ok {
+			addr = peer.RemoteAddr()
+		}
+		if addr == nil {
+			return nil, errors.New("no selected QUIC peer address")
+		}
+	}
+	return quic.Dial(ctx, conn, addr, getTLSConfig(), nil)
 }
 
 func getTLSConfig() *tls.Config {

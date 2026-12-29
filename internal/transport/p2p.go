@@ -5,7 +5,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"net"
+	"net/netip"
+	"time"
 
+	"github.com/darkprince558/jend/internal/discovery"
 	"github.com/darkprince558/jend/internal/signaling"
 	mqtt "github.com/eclipse/paho.mqtt.golang"
 	"github.com/pion/ice/v2"
@@ -46,40 +49,44 @@ func (m *P2PManager) EstablishConnection(ctx context.Context, isOfferer bool) (n
 	}
 	m.Agent = agent
 
+	connected := false
+	defer func() {
+		if !connected {
+			_ = agent.Close()
+		}
+	}()
+
 	topic := fmt.Sprintf("jend/signal/%s", m.Code)
+	localType, peerType := signaling.TypeOffer, signaling.TypeAnswer
+	connect := agent.Dial
+	if !isOfferer {
+		localType, peerType = peerType, localType
+		connect = agent.Accept
+	}
 
-	remoteCandidates := make(chan string, 10)
-	remoteUfrag := make(chan string, 1)
-	remotePwd := make(chan string, 1)
-
-	err = m.Signaling.Subscribe(topic, func(client mqtt.Client, msg mqtt.Message) {
-		var sigMsg signaling.SignalMessage
-		if err := json.Unmarshal(msg.Payload(), &sigMsg); err != nil {
-			fmt.Printf("Invalid signal msg: %v\n", err)
+	// Keep credentials together. A partial message must never block
+	// cancellation or get paired with a different message's password.
+	credentials := make(chan signaling.SignalMessage, 1)
+	err = m.Signaling.Subscribe(topic, func(_ mqtt.Client, msg mqtt.Message) {
+		var peer signaling.SignalMessage
+		if ctx.Err() != nil || json.Unmarshal(msg.Payload(), &peer) != nil || peer.Type != peerType {
 			return
 		}
-
-		// Filter own messages (simple logic: check type vs role)
-		if isOfferer && sigMsg.Type == signaling.TypeOffer {
-			return
-		}
-		if !isOfferer && sigMsg.Type == signaling.TypeAnswer {
-			return
-		}
-
-		if sigMsg.Candidate != "" {
-			remoteCandidates <- sigMsg.Candidate
-		}
-		if sigMsg.Ufrag != "" {
+		if peer.Ufrag != "" && peer.Pwd != "" {
 			select {
-			case remoteUfrag <- sigMsg.Ufrag:
+			case credentials <- peer:
 			default:
 			}
 		}
-		if sigMsg.Pwd != "" {
-			select {
-			case remotePwd <- sigMsg.Pwd:
-			default:
+		if peer.Candidate != "" {
+			c, err := ice.UnmarshalCandidate(peer.Candidate)
+			if err != nil {
+				return
+			}
+			ip, err := netip.ParseAddr(c.Address())
+			if err == nil && discovery.AutomaticIP(ip) {
+				// Pion accepts trickled candidates before the checks begin.
+				_ = agent.AddRemoteCandidate(c)
 			}
 		}
 	})
@@ -87,104 +94,93 @@ func (m *P2PManager) EstablishConnection(ctx context.Context, isOfferer bool) (n
 		return nil, fmt.Errorf("mqtt subscribe failed: %w", err)
 	}
 
-	// 4. OnCandidate: Send to peer
-	agent.OnCandidate(func(c ice.Candidate) { //nolint:errcheck
-		if c == nil {
-			return
-		}
-		msg := signaling.SignalMessage{
-			Type:      signaling.TypeCandidate,
-			Candidate: c.Marshal(),
-		}
-		if isOfferer {
-			msg.Type = signaling.TypeOffer
-		} else {
-			msg.Type = signaling.TypeAnswer
-		}
-
+	publish := func(msg signaling.SignalMessage) error {
+		msg.Type = localType
 		payload, err := json.Marshal(msg)
 		if err != nil {
-			fmt.Printf("Failed to marshal candidate: %v\n", err)
-			return
+			return err
 		}
-		if err := m.Signaling.Publish(topic, payload); err != nil {
-			fmt.Printf("Failed to publish candidate: %v\n", err)
+		return m.Signaling.Publish(topic, payload)
+	}
+	if err := agent.OnCandidate(func(c ice.Candidate) {
+		if c != nil && ctx.Err() == nil {
+			if err := publish(signaling.SignalMessage{Candidate: c.Marshal()}); err != nil {
+				fmt.Println("Warning: ICE candidate publication failed")
+			}
 		}
-	})
-
-	if err := agent.GatherCandidates(); err != nil {
+	}); err != nil {
 		return nil, err
 	}
 
-	// 6. Send Initial Credentials (Offer/Answer)
-	ufrag, pwd, _ := agent.GetLocalUserCredentials()
-	initMsg := signaling.SignalMessage{
-		Ufrag: ufrag,
-		Pwd:   pwd,
+	ufrag, pwd, err := agent.GetLocalUserCredentials()
+	if err != nil {
+		return nil, err
 	}
+	local := signaling.SignalMessage{Ufrag: ufrag, Pwd: pwd}
 	if isOfferer {
-		initMsg.Type = signaling.TypeOffer
-	} else {
-		// Answerer (Sender) waits for Offer first.
-		initMsg.Type = signaling.TypeAnswer
+		if err := publish(local); err != nil {
+			return nil, fmt.Errorf("publish ICE offer: %w", err)
+		}
 	}
 
-	// If Offerer, send immediately. If Answerer, wait for Offer.
+	// The registry can be visible before the sender has subscribed. Retry
+	// the same offer twice without creating another ICE agent or session.
+	var retry <-chan time.Time
 	if isOfferer {
-		payload, _ := json.Marshal(initMsg)
-		m.Signaling.Publish(topic, payload) //nolint:errcheck
+		retry = time.After(2 * time.Second)
 	}
-
-	// 7. Wait for Remote Credentials
-	var rUfrag, rPwd string
-	select {
-	case u := <-remoteUfrag:
-		rUfrag = u
-		p := <-remotePwd
-		rPwd = p
-
-		if !isOfferer {
-			// Answerer: Now send our credentials
-			payload, _ := json.Marshal(initMsg)
-			m.Signaling.Publish(topic, payload) //nolint:errcheck
-		}
-		// Set Remote
-		if err := agent.SetRemoteCredentials(u, p); err != nil {
-			return nil, err
-		}
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	}
-
-	// 8. Add Candidates
-	go func() {
-		for {
-			select {
-			case c := <-remoteCandidates:
-				candidate, err := ice.UnmarshalCandidate(c)
-				if err == nil {
-					agent.AddRemoteCandidate(candidate) //nolint:errcheck
-				}
-			case <-ctx.Done():
-				return
+	var peer signaling.SignalMessage
+	for retries := 0; peer.Ufrag == ""; {
+		select {
+		case peer = <-credentials:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-retry:
+			if err := publish(local); err != nil {
+				return nil, fmt.Errorf("retry ICE offer: %w", err)
+			}
+			retries++
+			retry = nil
+			if retries < 2 {
+				retry = time.After(2 * time.Second)
 			}
 		}
-	}()
-
-	// 9. Start Connectivity Checks
-	// Agent automatically starts when remote candidates interacting
-	// We wait for connection via Dial
-
-	// Dial returns the connection. It acts as a "connect until done".
-	// Since we already did SetRemoteCredentials, Dial handles the check loop.
-	// Note: Allow cancel via context.
-
-	conn, err := agent.Dial(ctx, rUfrag, rPwd)
-	if err != nil {
-		return nil, fmt.Errorf("ice dial failed: %w", err)
+	}
+	if !isOfferer {
+		if err := publish(local); err != nil {
+			return nil, fmt.Errorf("publish ICE answer: %w", err)
+		}
 	}
 
+	// MQTT messages are not retained. Gather only after both peers have
+	// subscribed so a sender started earlier doesn't lose its candidates.
+	if err := agent.GatherCandidates(); err != nil {
+		return nil, err
+	}
+	conn, err := connect(ctx, peer.Ufrag, peer.Pwd)
+	if err != nil {
+		return nil, fmt.Errorf("ICE checks failed: %w", err)
+	}
+	connected = true
 	return &IcePacketConn{Conn: conn}, nil
+}
+
+// SelectedRoute describes the nominated pair, not merely configured servers.
+func (m *P2PManager) SelectedRoute() string {
+	if m.Agent != nil {
+		pair, err := m.Agent.GetSelectedCandidatePair()
+		if err == nil && pair != nil && pair.Local != nil && pair.Remote != nil {
+			return iceRoute(pair.Local.Type(), pair.Remote.Type())
+		}
+	}
+	return "ICE connected (relay status unknown)"
+}
+
+func iceRoute(local, remote ice.CandidateType) string {
+	if local == ice.CandidateTypeRelay || remote == ice.CandidateTypeRelay {
+		return "ICE selected a TURN relay"
+	}
+	return "ICE connected without a TURN relay"
 }
 
 // IcePacketConn wraps *ice.Conn to satisfy net.PacketConn.

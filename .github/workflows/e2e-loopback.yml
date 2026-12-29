@@ -6,6 +6,9 @@ on:
   pull_request:
     branches: [ "main" ]
 
+permissions:
+  contents: read
+
 jobs:
   e2e-loopback:
     name: Test on ${{ matrix.os }}
@@ -14,106 +17,41 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest]
     runs-on: ${{ matrix.os }}
-    
+
     steps:
     - name: Checkout Repository
-      uses: actions/checkout@v4
-      
+      uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      with:
+        persist-credentials: false
+
+    - name: Test release installer offline
+      run: python3 scripts/test_install.py
+
     - name: Set up Go
-      uses: actions/setup-go@v5
+      uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
       with:
         go-version-file: 'go.mod'
-        
+
     - name: Build JEND
       run: go build -o jend${{ matrix.os == 'windows-latest' && '.exe' || '' }} ./cmd/jend
-      
-    - name: Create Test Payload (Unix)
-      if: runner.os != 'Windows'
+
+    - name: Transfer and compare test payload
+      shell: bash
+      timeout-minutes: 3
       run: |
         mkdir -p e2e_output
-        echo "Hello from JEND E2E Loopback on ${{ matrix.os }}!" > test_payload.txt
-        
-    - name: Create Test Payload (Windows)
-      if: runner.os == 'Windows'
-      run: |
-        mkdir e2e_output
-        echo "Hello from JEND E2E Loopback on ${{ matrix.os }}!" > test_payload.txt
+        echo "Hello from JEND E2E Loopback on $RUNNER_OS!" > test_payload.txt
+        ./jend send test_payload.txt --headless --no-history --no-clipboard > sender.log 2>&1 &
+        sender=$!
+        trap 'kill "$sender" 2>/dev/null || true' EXIT
 
-    - name: Run Sender Background (Unix)
-      if: runner.os != 'Windows'
-      run: |
-        ./jend send test_payload.txt --headless --no-history > sender.log 2>&1 &
-        # Wait a few seconds for the signaling setup and code generation
+        # Allow the sender to start listening. Keep the code out of step logs and GITHUB_ENV.
         sleep 5
-        cat sender.log
-        CODE=$(grep "Code: " sender.log | head -n 1 | sed 's/Code: //')
-        if [ -z "$CODE" ]; then
-          echo "Error: Failed to extract code from sender logs."
+        code=$(awk '/^Code: [[:alnum:]-]+$/ {print $2; exit}' sender.log)
+        if [ -z "$code" ]; then
+          echo "No transfer code found in sender output." >&2
           exit 1
         fi
-        echo "TRANSFER_CODE=$CODE" >> $GITHUB_ENV
-
-    - name: Disable Windows Firewall
-      if: runner.os == 'Windows'
-      shell: powershell
-      run: |
-        Set-NetFirewallProfile -Profile Domain,Public,Private -Enabled False
-        Write-Output "Windows Firewall disabled for all profiles."
-
-    - name: Run Sender Background (Windows)
-      if: runner.os == 'Windows'
-      shell: powershell
-      run: |
-        Start-Process -FilePath ".\jend.exe" -ArgumentList "send test_payload.txt --headless --no-history" -RedirectStandardOutput "sender.log" -RedirectStandardError "sender_err.log" -WindowStyle Hidden
-        Start-Sleep -Seconds 8
-        Get-Content sender.log
-        $match = Select-String -Path "sender.log" -Pattern "Code: ([\w-]+)"
-        if ($match) {
-            $code = $match.Matches.Groups[1].Value
-            echo "TRANSFER_CODE=$code" >> $env:GITHUB_ENV
-        } else {
-            Write-Error "Failed to extract code from sender logs."
-            if (Test-Path "sender_err.log") { Get-Content sender_err.log }
-            exit 1
-        }
-
-    - name: Verify Sender is Listening (Windows)
-      if: runner.os == 'Windows'
-      shell: powershell
-      run: |
-        Write-Output "--- Sender Process ---"
-        Get-Process jend -ErrorAction SilentlyContinue | Format-Table Id, ProcessName, StartTime
-        Write-Output "--- UDP Listeners on port 9000 ---"
-        netstat -anop UDP | Select-String "9000"
-        Write-Output "--- Sender stderr ---"
-        if (Test-Path "sender_err.log") { Get-Content sender_err.log }
-
-    - name: Run Receiver (Unix)
-      if: runner.os != 'Windows'
-      run: |
-        echo "Receiving with code: ${{ env.TRANSFER_CODE }}"
-        ./jend receive ${{ env.TRANSFER_CODE }} --host 127.0.0.1 --dir ./e2e_output --headless --no-history
-
-    - name: Run Receiver (Windows)
-      if: runner.os == 'Windows'
-      shell: powershell
-      run: |
-        echo "Receiving with code: ${{ env.TRANSFER_CODE }}"
-        .\jend.exe receive ${{ env.TRANSFER_CODE }} --host 127.0.0.1 --dir .\e2e_output --headless --no-history
-
-    - name: Verify Transfer (Unix)
-      if: runner.os != 'Windows'
-      run: |
-        cat e2e_output/test_payload.txt
-        grep "Hello from JEND E2E Loopback" e2e_output/test_payload.txt
-        
-    - name: Verify Transfer (Windows)
-      if: runner.os == 'Windows'
-      shell: powershell
-      run: |
-        Get-Content e2e_output\test_payload.txt
-        $match = Select-String -Path "e2e_output\test_payload.txt" -Pattern "Hello from JEND E2E Loopback"
-        if (-not $match) {
-            Write-Error "Transferred payload does not match expected output!"
-            exit 1
-        }
+        echo "::add-mask::$code"
+        ./jend receive "$code" --host 127.0.0.1 --dir ./e2e_output --headless --no-history --no-clipboard
+        cmp test_payload.txt e2e_output/test_payload.txt

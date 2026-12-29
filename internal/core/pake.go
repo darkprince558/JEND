@@ -1,12 +1,11 @@
-// Package core implements the main business logic of JEND, including the Sender and Receiver state machines,
-// PAKE authentication, and secure stream management.
+// Package core implements the sender, receiver and native transfer protocol.
 package core
 
 import (
+	"bytes"
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
-	"crypto/subtle"
 	"fmt"
 	"io"
 
@@ -14,155 +13,103 @@ import (
 	"golang.org/x/crypto/argon2"
 )
 
-// PAKE Constants
 const (
 	ArgonTime    = 3
-	ArgonMemory  = 64 * 1024 // 64 MB
+	ArgonMemory  = 64 * 1024 // KiB
 	ArgonThreads = 4
 	ArgonKeyLen  = 32
 )
 
-// PerformPAKE executes a custom Mutual Authentication protocol using Argon2id + HMAC-SHA256
-// and a challenge-response mechanism.
-// It establishes that both parties share the same correct code/password without revealing it.
-// Returns the session key K upon success.
-// role: 0 for Sender (Verifier), 1 for Receiver (Prover).
+// PerformPAKE retains its historical name for compatibility. The native wire
+// protocol uses an Argon2id-derived key and mutual HMAC challenges. It lacks
+// the offline-guessing protection of a PAKE such as SPAKE2.
+// Role 0 sends the file and role 1 receives it.
 func PerformPAKE(stream io.ReadWriter, password string, role int) ([]byte, error) {
-
-	// Step 0: Sync Stream (Receiver speaks first to trigger AcceptStream on Server)
-	if role == 1 { // Receiver
-		if err := protocol.EncodeHeader(stream, protocol.TypePAKE, 0); err != nil {
-			return nil, err
-		}
-	} else { // Sender
-		// Sender waits for Hello
-		pType, _, err := protocol.DecodeHeader(stream)
-		if err != nil {
-			return nil, err
-		}
-		if pType != protocol.TypePAKE {
-			return nil, fmt.Errorf("expected PAKE hello")
-		}
+	if role != 0 && role != 1 {
+		return nil, fmt.Errorf("invalid authentication role")
+	}
+	if password == "" {
+		return nil, fmt.Errorf("empty transfer code")
 	}
 
-	// 1. Salt Exchange (Sender generates Salt)
-	var salt []byte
-	if role == 0 { // Sender
-		salt = make([]byte, 16)
-		if _, err := io.ReadFull(rand.Reader, salt); err != nil {
+	var salt [16]byte
+	var nonce [32]byte
+	var proof [sha256.Size]byte
+	if role == 0 {
+		if err := readAuthField(stream, "hello", nil); err != nil {
 			return nil, err
 		}
-		// Send Salt
-		if err := protocol.EncodeHeader(stream, protocol.TypePAKE, uint32(len(salt))); err != nil {
+		for _, field := range [][]byte{salt[:], nonce[:]} {
+			if _, err := io.ReadFull(rand.Reader, field); err != nil {
+				return nil, err
+			}
+			if err := writeAuthField(stream, field); err != nil {
+				return nil, err
+			}
+		}
+		// Wait for a complete, correctly framed proof before spending 64 MiB.
+		if err := readAuthField(stream, "client proof", proof[:]); err != nil {
 			return nil, err
 		}
-		if _, err := stream.Write(salt); err != nil {
+	} else {
+		// The receiver writes first to trigger AcceptStream on the sender.
+		if err := writeAuthField(stream, nil); err != nil {
 			return nil, err
 		}
-	} else { // Receiver
-		// Read Salt
-		pType, length, err := protocol.DecodeHeader(stream)
-		if err != nil {
+		if err := readAuthField(stream, "salt", salt[:]); err != nil {
 			return nil, err
 		}
-		if pType != protocol.TypePAKE {
-			return nil, fmt.Errorf("expected salt")
-		}
-		salt = make([]byte, length)
-		if _, err := io.ReadFull(stream, salt); err != nil {
+		if err := readAuthField(stream, "nonce", nonce[:]); err != nil {
 			return nil, err
 		}
 	}
 
-	// 2. Derive Session Key K = Argon2id(Password, Salt, ...)
-	// Upgraded from SHA256 to Argon2id for brute-force resistance.
-	K := argon2.IDKey([]byte(password), salt, ArgonTime, ArgonMemory, ArgonThreads, ArgonKeyLen)
-
-	// 3. Mutual Challenge-Response
-	// Sender generates Random Nonce N
-	var nonce []byte
-	if role == 0 { // Sender
-		nonce = make([]byte, 32)
-		if _, err := io.ReadFull(rand.Reader, nonce); err != nil {
-			return nil, err
-		}
-		// Send Nonce
-		if err := protocol.EncodeHeader(stream, protocol.TypePAKE, uint32(len(nonce))); err != nil {
-			return nil, err
-		}
-		if _, err := stream.Write(nonce); err != nil {
-			return nil, err
-		}
-	} else { // Receiver
-		// Read Nonce
-		pType, length, err := protocol.DecodeHeader(stream)
-		if err != nil {
-			return nil, err
-		}
-		if pType != protocol.TypePAKE {
-			return nil, fmt.Errorf("expected nonce")
-		}
-		nonce = make([]byte, length)
-		if _, err := io.ReadFull(stream, nonce); err != nil {
-			return nil, err
-		}
-	}
-
-	// 4. Receiver Authenticates First (sends HMAC(K, "client" + Nonce))
-	clientTag := computeHMAC(K, append([]byte("client"), nonce...))
-
-	if role == 1 { // Receiver sends proof
-		if err := protocol.EncodeHeader(stream, protocol.TypePAKE, uint32(len(clientTag))); err != nil {
-			return nil, err
-		}
-		if _, err := stream.Write(clientTag); err != nil {
-			return nil, err
-		}
-	} else { // Sender verifies proof
-		pType, length, err := protocol.DecodeHeader(stream)
-		if err != nil {
-			return nil, err
-		}
-		if pType != protocol.TypePAKE {
-			return nil, fmt.Errorf("expected client proof")
-		}
-		gotTag := make([]byte, length)
-		if _, err := io.ReadFull(stream, gotTag); err != nil {
-			return nil, err
-		}
-		if subtle.ConstantTimeCompare(gotTag, clientTag) != 1 {
+	key := argon2.IDKey([]byte(password), salt[:], ArgonTime, ArgonMemory, ArgonThreads, ArgonKeyLen)
+	clientTag := computeHMAC(key, append([]byte("client"), nonce[:]...))
+	serverTag := computeHMAC(key, append([]byte("server"), nonce[:]...))
+	if role == 0 {
+		if !hmac.Equal(proof[:], clientTag) {
 			return nil, fmt.Errorf("authentication failed: wrong password")
 		}
-	}
-
-	// 5. Sender Authenticates (sends HMAC(K, "server" + Nonce))
-	serverTag := computeHMAC(K, append([]byte("server"), nonce...))
-
-	if role == 0 { // Sender sends proof
-		if err := protocol.EncodeHeader(stream, protocol.TypePAKE, uint32(len(serverTag))); err != nil {
+		if err := writeAuthField(stream, serverTag); err != nil {
 			return nil, err
 		}
-		if _, err := stream.Write(serverTag); err != nil {
+	} else {
+		if err := writeAuthField(stream, clientTag); err != nil {
 			return nil, err
 		}
-	} else { // Receiver verifies proof
-		pType, length, err := protocol.DecodeHeader(stream)
-		if err != nil {
+		if err := readAuthField(stream, "server proof", proof[:]); err != nil {
 			return nil, err
 		}
-		if pType != protocol.TypePAKE {
-			return nil, fmt.Errorf("expected server proof")
-		}
-		gotTag := make([]byte, length)
-		if _, err := io.ReadFull(stream, gotTag); err != nil {
-			return nil, err
-		}
-		if subtle.ConstantTimeCompare(gotTag, serverTag) != 1 {
+		if !hmac.Equal(proof[:], serverTag) {
 			return nil, fmt.Errorf("server authentication failed")
 		}
 	}
+	return key, nil
+}
 
-	return K, nil
+// All authentication fields have fixed sizes. Never allocate from the peer's
+// length or consume part of the next field to satisfy a malformed header.
+func readAuthField(r io.Reader, name string, dst []byte) error {
+	kind, length, err := protocol.DecodeHeader(r)
+	if err != nil {
+		return err
+	}
+	if kind != protocol.TypePAKE || length != uint32(len(dst)) {
+		return fmt.Errorf("invalid %s header: type %d, length %d", name, kind, length)
+	}
+	_, err = io.ReadFull(r, dst)
+	return err
+}
+
+func writeAuthField(w io.Writer, field []byte) error {
+	var frame bytes.Buffer
+	if err := protocol.EncodeHeader(&frame, protocol.TypePAKE, uint32(len(field))); err != nil {
+		return err
+	}
+	frame.Write(field)
+	_, err := frame.WriteTo(w)
+	return err
 }
 
 func computeHMAC(key, data []byte) []byte {

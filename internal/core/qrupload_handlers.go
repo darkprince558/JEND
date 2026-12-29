@@ -10,14 +10,11 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 
-	"github.com/darkprince558/jend/internal/osutils"
 	"github.com/darkprince558/jend/internal/config"
+	"github.com/darkprince558/jend/internal/osutils"
 	"github.com/darkprince558/jend/internal/web"
 )
-
-var uploadMu sync.Mutex
 
 // handleStatus returns a JSON summary of the server's upload state.
 //
@@ -56,7 +53,7 @@ func (s *QRUploadServer) handleInfo(w http.ResponseWriter, _ *http.Request) {
 		hostname = strings.TrimSuffix(hostname, ".local")
 	}
 
-	fmt.Fprintf(w, `{"target":"%s","version":"%s"}`, hostname, config.AppVersion)
+	_ = json.NewEncoder(w).Encode(map[string]string{"target": hostname, "version": config.AppVersion})
 }
 
 // handleUpload processes multipart file uploads from the phone browser.
@@ -83,6 +80,9 @@ func (s *QRUploadServer) handleUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Serialize approval and accounting for this server.
+	s.batchMu.Lock()
+	defer s.batchMu.Unlock()
 	// Enforce upload limit before processing.
 	if s.isUploadLimitReached() {
 		http.Error(w, `{"error":"Upload limit reached"}`, http.StatusGone)
@@ -101,13 +101,13 @@ func (s *QRUploadServer) handleUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Save each file to the output directory.
-	savedFiles, err := s.saveAllFiles(files)
-	if err != nil {
-		http.Error(w, fmt.Sprintf(`{"error":"%s"}`, err.Error()), http.StatusInternalServerError)
+	defer r.MultipartForm.RemoveAll()
+	if s.config.MaxUploads > 0 && len(files) > s.config.MaxUploads-s.getUploadCount() {
+		http.Error(w, `{"error":"Batch exceeds remaining upload limit"}`, http.StatusGone)
 		return
 	}
-
+	// Save each file to the output directory.
+	savedFiles, err := s.saveAllFiles(files)
 	// Update the upload count and fire callbacks.
 	count := s.incrementUploadCount(len(savedFiles))
 
@@ -121,8 +121,18 @@ func (s *QRUploadServer) handleUpload(w http.ResponseWriter, r *http.Request) {
 		go s.config.OnLimitReached()
 	}
 
-	// Respond with JSON success.
-	writeUploadResponse(w, savedFiles, count)
+	status := http.StatusOK
+	reason := ""
+	if err != nil {
+		status = http.StatusInternalServerError
+		reason = "Could not save the entire batch"
+	} else if len(savedFiles) != len(files) {
+		status = http.StatusForbidden
+		reason = fmt.Sprintf("Receiver accepted %d of %d files", len(savedFiles), len(files))
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(map[string]any{"ok": status == http.StatusOK, "files": savedFiles, "total_uploads": count, "error": reason})
 }
 
 // handlePage serves the mobile-friendly HTML upload page.
@@ -163,6 +173,13 @@ func (s *QRUploadServer) handleTextUpload(w http.ResponseWriter, r *http.Request
 		return
 	}
 
+	s.batchMu.Lock()
+	defer s.batchMu.Unlock()
+	if s.isUploadLimitReached() {
+		http.Error(w, "Upload limit reached", http.StatusGone)
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
 	var req textUploadRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		http.Error(w, `{"error":"Invalid JSON"}`, http.StatusBadRequest)
@@ -170,9 +187,15 @@ func (s *QRUploadServer) handleTextUpload(w http.ResponseWriter, r *http.Request
 	}
 	defer r.Body.Close()
 
-	if req.Text != "" && s.config.OnTextComplete != nil {
-		s.config.OnTextComplete(req.Text)
+	if req.Text == "" || s.config.OnTextComplete == nil {
+		http.Error(w, "No text or receiver", http.StatusBadRequest)
+		return
 	}
+	if s.config.OnApprovalRequired != nil && !s.config.OnApprovalRequired("Incoming text", int64(len(req.Text))) {
+		http.Error(w, "Receiver declined text", http.StatusForbidden)
+		return
+	}
+	s.config.OnTextComplete(req.Text)
 
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
@@ -228,35 +251,26 @@ func (s *QRUploadServer) saveOneFile(fh *multipart.FileHeader) (string, error) {
 	// Sanitize filename to prevent directory traversal.
 	name := sanitizeFilename(fh.Filename)
 
-	// Choose a non-conflicting path (appends " (1)", " (2)" etc. if needed).
-	uploadMu.Lock()
-	destPath := resolveNonConflictingPath(s.config.OutputDir, name)
-	dst, err := os.Create(destPath)
-	uploadMu.Unlock()
-
-	if err != nil {
-		return "", fmt.Errorf("failed to create file: %w", err)
-	}
-	defer dst.Close()
-
-	if s.config.OnUploadStart != nil {
-		s.config.OnUploadStart(filepath.Base(destPath))
-	}
-
 	src, err := fh.Open()
 	if err != nil {
-		dst.Close()
-		os.Remove(destPath)
-		return "", fmt.Errorf("failed to open uploaded file: %w", err)
+		return "", err
 	}
 	defer src.Close()
-
-	// Stream the file to disk with progress tracking.
+	dst, err := osutils.BeginIncoming(s.config.OutputDir, name, fh.Size, "", nil)
+	if err != nil {
+		return "", err
+	}
+	defer dst.Abort()
+	if s.config.OnUploadStart != nil {
+		s.config.OnUploadStart(dst.Name())
+	}
 	if err := streamWithProgress(src, dst, fh.Size, s.config.OnProgress); err != nil {
 		return "", err
 	}
-
-	return filepath.Base(destPath), nil
+	if err := dst.Finish(); err != nil {
+		return "", err
+	}
+	return dst.Name(), nil
 }
 
 // sanitizeFilename extracts a safe base filename, falling back to "upload"
@@ -272,24 +286,6 @@ func sanitizeFilename(raw string) string {
 	}
 
 	return name
-}
-
-// resolveNonConflictingPath returns a file path in dir that doesn't conflict
-// with any existing file. If "photo.jpg" exists, it returns "photo (1).jpg", etc.
-func resolveNonConflictingPath(dir, name string) string {
-	dest := filepath.Join(dir, name)
-	if _, err := os.Stat(dest); os.IsNotExist(err) {
-		return dest
-	}
-
-	ext := filepath.Ext(name)
-	base := strings.TrimSuffix(name, ext)
-	for i := 1; ; i++ {
-		candidate := filepath.Join(dir, fmt.Sprintf("%s (%d)%s", base, i, ext))
-		if _, err := os.Stat(candidate); os.IsNotExist(err) {
-			return candidate
-		}
-	}
 }
 
 // streamWithProgress copies bytes from src to dst in 64KB chunks,
@@ -318,16 +314,4 @@ func streamWithProgress(src io.Reader, dst io.Writer, total int64, onProgress fu
 	}
 
 	return nil
-}
-
-// writeUploadResponse writes a JSON success response with the list of saved files.
-func writeUploadResponse(w http.ResponseWriter, savedFiles []string, totalUploads int) {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusOK)
-
-	names := make([]string, len(savedFiles))
-	for i, n := range savedFiles {
-		names[i] = `"` + n + `"`
-	}
-	fmt.Fprintf(w, `{"ok":true,"files":[%s],"total_uploads":%d}`, strings.Join(names, ","), totalUploads)
 }

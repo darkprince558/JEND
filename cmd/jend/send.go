@@ -6,13 +6,11 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
-	"io"
 	"os"
 	"os/signal"
 	"path/filepath"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/atotto/clipboard"
@@ -40,6 +38,7 @@ var (
 	relayUser       string
 	relayPass       string
 	flagPort        string
+	qrIP            string
 	useS3           bool
 	useQR           bool
 	useWeb          bool
@@ -49,43 +48,27 @@ var (
 )
 
 var sendCmd = &cobra.Command{
-	Use:   "send [file] [file2 ...]",
-	Short: "Send a file, directory, or text snippet",
-	Long: `Generate a secure code to send a file or text snippet to another device.
-You can pass multiple files or directories and JEND will bundle them into a zip.
-Piping from stdin is also supported.
-Example:
-  jend send my_file.txt
-  jend send file1.txt file2.txt image.png
-  cat notes.txt | jend send
+	Use:   "send [path ...]",
+	Short: "Send files, directories or text to a peer or browser",
+	Long: `Send paths, --text or piped text. Paths take precedence over stdin.
+Without input, open the send wizard. Multiple paths become one ZIP.
+Use -- before a filename starting with a dash. Keep the code or URL private.`,
+	Example: `  jend send "Trip photos" notes.txt
+  jend send -- -report.pdf
   jend send --text "Hello world"
-  jend send --incognito secret.txt
-  jend send --relay-url "turn:my.relay.click:3478" --relay-user foo --relay-pass bar`,
-	Args: func(cmd *cobra.Command, args []string) error {
-		// Allow no args — file picker will handle it in interactive mode
-		return nil
-	},
-	Run: func(cmd *cobra.Command, args []string) {
+  cat notes.txt | jend send
+  jend send --qr --qr-mode local --qr-limit 1 report.pdf
+  jend send --qr --qr-mode cloud report.pdf`,
+	Args: validateSend,
+	RunE: func(cmd *cobra.Command, args []string) error {
 		isText := false
 		filePath := ""
 
-		// Check if data is being piped in via stdin
-		if textContent == "" {
-			if stdinInfo, err := os.Stdin.Stat(); err == nil {
-				if (stdinInfo.Mode() & os.ModeCharDevice) == 0 {
-					// stdin is a pipe or redirect
-					data, err := io.ReadAll(os.Stdin)
-					if err != nil {
-						fmt.Printf("Error reading from stdin: %v\n", err)
-						os.Exit(1)
-					}
-					if len(data) > 0 {
-						textContent = string(data)
-						isText = true
-					}
-				}
-			}
+		input, err := sendInput(args, textContent, os.Stdin, !useQR && !useWeb && !useS3)
+		if err != nil {
+			return err
 		}
+		textContent = input
 
 		ranWizard := false
 		if textContent != "" {
@@ -95,8 +78,7 @@ Example:
 			fmt.Printf("Bundling %d items into a zip archive...\n", len(args))
 			bundlePath, err := core.BundleFiles(args)
 			if err != nil {
-				fmt.Printf("Error creating bundle: %v\n", err)
-				os.Exit(1)
+				return fmt.Errorf("creating bundle: %w", err)
 			}
 			defer func() { _ = os.Remove(bundlePath) }()
 			filePath = bundlePath
@@ -105,17 +87,15 @@ Example:
 		} else {
 			// No file arg — launch interactive wizard (unless headless)
 			if headless {
-				fmt.Println("Error: file path required in headless mode (use --text for text)")
-				os.Exit(1)
+				return fmt.Errorf("provide a path, --text or piped input in headless mode")
 			}
 			wizResult, err := ui.RunSendWizard()
 			if err != nil {
-				fmt.Printf("Error: %v\n", err)
-				os.Exit(1)
+				return err
 			}
 			if wizResult.Cancelled {
 				fmt.Println("Cancelled.")
-				os.Exit(0)
+				return nil
 			}
 
 			// Map wizard results to send params
@@ -123,11 +103,13 @@ Example:
 			filePath = wizResult.FilePath
 			textContent = wizResult.TextContent
 			isText = wizResult.IsText
-			useS3 = wizResult.UseS3
-			useQR = wizResult.UseQR
-			qrMode = wizResult.QRMode
-			qrLimit = wizResult.QRLimit
-			qrExpire = wizResult.QRExpire
+			if !useQR && !useS3 && !useWeb {
+				useS3 = wizResult.UseS3
+				useQR = wizResult.UseQR
+				qrMode = wizResult.QRMode
+				qrLimit = wizResult.QRLimit
+				qrExpire = wizResult.QRExpire
+			}
 			forceZip = wizResult.ForceZip
 			forceTar = wizResult.ForceTar
 			if wizResult.Incognito {
@@ -147,9 +129,56 @@ Example:
 			sendNoClipboard = true
 		}
 
+		// QR Mode: start local HTTP server instead of P2P sender
+		if useQR {
+			// Show interactive prompt if no explicit flags were set AND we didn't just use the full wizard
+			if !ranWizard && !qrOptionsSet(cmd) && !cmd.Flags().Changed("port") && !headless {
+				opts, err := ui.RunQRPrompt()
+				if err != nil {
+					return err
+				}
+				if opts.Cancelled {
+					fmt.Println("Cancelled.")
+					return nil
+				}
+				qrLimit = opts.MaxDownloads
+				qrExpire = opts.ExpireAfter
+				qrMode = opts.Mode
+			}
+
+			if qrMode == "cloud" {
+				if err := validateDownloadLimit(qrMode, qrLimit); err != nil {
+					return err
+				}
+				startCloudQRSender(filePath, textContent, isText, forceTar, forceZip)
+			} else {
+				host, err := localQRHost()
+				if err != nil {
+					return err
+				}
+				startQRSender(host, filePath, textContent, isText, forceTar, forceZip)
+			}
+			return nil
+		}
+
+		if useWeb {
+			startWebSender(filePath, textContent, isText, forceTar, forceZip)
+			return nil
+		}
+
+		if directBind != "" {
+			pair, err := transport.NewDirectPair(directBind, sendPeer)
+			if err != nil {
+				return err
+			}
+			return startSender(filePath, "", false, true, flagPort, timeout, false, false, true, true, nil, false, pair)
+		}
 		// Handle Relay Config
 		// 1. Try Config File
-		cfg, _ := config.Load()
+		cfg, err := config.Load()
+		if err != nil {
+			return fmt.Errorf("loading configuration: %w", err)
+		}
 
 		// 2. Override with Config File if flags missing
 		if relayURL == "" && cfg.RelayURL != "" {
@@ -167,47 +196,17 @@ Example:
 			}
 		}
 
-		timeout := getTimeout()
-		if flagPort == "" {
-			flagPort = "9000"
-		}
-
-		// QR Mode: start local HTTP server instead of P2P sender
-		if useQR {
-			// Show interactive prompt if no explicit flags were set AND we didn't just use the full wizard
-			if !ranWizard && !cmd.Flags().Changed("qr-limit") && !cmd.Flags().Changed("qr-expire") && !cmd.Flags().Changed("qr-mode") && !headless {
-				opts, err := ui.RunQRPrompt()
-				if err != nil || opts.Cancelled {
-					fmt.Println("Cancelled.")
-					return
-				}
-				qrLimit = opts.MaxDownloads
-				qrExpire = opts.ExpireAfter
-				qrMode = opts.Mode
-			}
-
-			if qrMode == "cloud" {
-				startCloudQRSender(filePath, textContent, isText, forceTar, forceZip)
-			} else {
-				startQRSender(filePath, textContent, isText, forceTar, forceZip)
-			}
-			return
-		}
-
-		if useWeb {
-			startWebSender(filePath, textContent, isText, forceTar, forceZip)
-			return
-		}
-
-		startSender(filePath, textContent, isText, headless, flagPort, timeout, forceTar, forceZip, sendNoHistory, sendNoClipboard, turnCfg, useS3)
+		return startSender(filePath, textContent, isText, headless, flagPort, timeout, forceTar, forceZip, sendNoHistory, sendNoClipboard, turnCfg, useS3, nil)
 	},
 }
 
 func init() {
 	rootCmd.AddCommand(sendCmd)
 
+	sendCmd.Flags().StringVar(&directBind, "direct-bind", "", "Bind only to this Tailscale IP or test loopback. Requires --headless and a peer IP. No discovery or cloud.")
+	sendCmd.Flags().StringVar(&sendPeer, "peer", "", "Only accept this peer IP with --direct-bind")
 	sendCmd.Flags().BoolVar(&forceTar, "tar", false, "Force tar.gz compression")
-	sendCmd.Flags().BoolVar(&forceZip, "zip", false, "Force zip compression")
+	sendCmd.Flags().BoolVar(&forceZip, "zip", false, "Compress a single file as ZIP (directories use tar.gz)")
 	sendCmd.Flags().StringVar(&textContent, "text", "", "Send text content directly")
 	sendCmd.Flags().BoolVar(&sendNoHistory, "no-history", false, "Disable audit logging")
 	sendCmd.Flags().BoolVar(&sendNoClipboard, "no-clipboard", false, "Disable clipboard copy of code")
@@ -217,18 +216,19 @@ func init() {
 	sendCmd.Flags().StringVar(&relayURL, "relay-url", "", "Custom TURN Relay URL (e.g. turn:host:port)")
 	sendCmd.Flags().StringVar(&relayUser, "relay-user", "", "TURN Relay Username")
 	sendCmd.Flags().StringVar(&relayPass, "relay-pass", "", "TURN Relay Password")
-	sendCmd.Flags().StringVar(&flagPort, "port", "9000", "Port to listen on (default 9000)")
+	sendCmd.Flags().StringVar(&flagPort, "port", "9000", "UDP port for direct sends or TCP port for local QR")
 	sendCmd.Flags().BoolVar(&useS3, "s3", false, "Use S3 for file transfer (limit 200MB)")
 	sendCmd.Flags().BoolVar(&useQR, "qr", false, "Generate a QR code for browser-based download (no JEND needed on receiver)")
-	sendCmd.Flags().BoolVar(&useWeb, "web", false, "Generate a 6-character code and connect to JEND Web using WebRTC signaling")
-	sendCmd.Flags().IntVar(&qrLimit, "qr-limit", 0, "Max number of QR downloads allowed (0 = unlimited)")
+	sendCmd.Flags().BoolVar(&useWeb, "web", false, "Experimental web sender (requires a local signaling server)")
+	sendCmd.Flags().StringVar(&qrIP, "qr-ip", "", "Advertise this computer's LAN or Tailscale IP in a local QR link")
+	sendCmd.Flags().IntVar(&qrLimit, "qr-limit", 0, "Local QR download limit (0 = unlimited)")
 	sendCmd.Flags().DurationVar(&qrExpire, "qr-expire", 0, "Auto-expire the QR server after duration (e.g. 15m, 1h)")
 	sendCmd.Flags().StringVar(&qrMode, "qr-mode", "local", "QR transfer mode: local or cloud")
 }
 
 // startSender initializes the sender process.
 // It generates a code, optionally copies it to clipbaord, and starts the TUI or Headless mode.
-func startSender(filePath string, textContent string, isText bool, headless bool, port string, timeout time.Duration, forceTar, forceZip bool, noHistory bool, noClipboard bool, turnCfg *transport.CustomTurnConfig, useS3 bool) {
+func startSender(filePath string, textContent string, isText bool, headless bool, port string, timeout time.Duration, forceTar, forceZip bool, noHistory bool, noClipboard bool, turnCfg *transport.CustomTurnConfig, useS3 bool, pair *transport.DirectPair) error {
 	// Generate Code (3 words)
 	code := petname.Generate(3, "-")
 
@@ -237,21 +237,12 @@ func startSender(filePath string, textContent string, isText bool, headless bool
 		_ = clipboard.WriteAll(code) // Ignore error, just try best effort
 	}
 
-	// Context for cancellation
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := signal.NotifyContext(context.Background(), osutils.ShutdownSignals...)
 	defer cancel()
-
-	// Handle Signals
-	sigChan := make(chan os.Signal, 1)
-	signal.Notify(sigChan, osutils.ShutdownSignals...)
-	go func() {
-		<-sigChan
-		cancel()
-	}()
 
 	if headless {
 		fmt.Printf("Code: %s\n", code)
-		core.RunSender(ctx, nil, ui.RoleSender, filePath, textContent, isText, code, port, timeout, forceTar, forceZip, noHistory, turnCfg, useS3)
+		return core.RunSender(ctx, nil, ui.RoleSender, filePath, textContent, isText, code, port, timeout, forceTar, forceZip, noHistory, turnCfg, useS3, pair)
 	} else {
 		// Init UI
 		var displayName string
@@ -263,28 +254,46 @@ func startSender(filePath string, textContent string, isText bool, headless bool
 		model := ui.NewModel(ui.RoleSender, displayName, code)
 		p := tea.NewProgram(model, tea.WithAltScreen())
 
-		var wg sync.WaitGroup
-		wg.Add(1)
-
-		// Transfer Logic
-		go func() {
-			defer wg.Done()
-			core.RunSender(ctx, p, ui.RoleSender, filePath, textContent, isText, code, port, timeout, forceTar, forceZip, noHistory, turnCfg, useS3)
-		}()
-
-		if _, err := p.Run(); err != nil {
-			fmt.Printf("Error: %v\n", err)
-			os.Exit(1)
-		}
-
-		// When TUI exits, cancel context to stop sender
-		cancel()
-		wg.Wait()
+		return runInteractive(p, cancel, func() error {
+			return core.RunSender(ctx, p, ui.RoleSender, filePath, textContent, isText, code, port, timeout, forceTar, forceZip, noHistory, turnCfg, useS3, pair)
+		})
 	}
 }
 
+// Keep text viewing interactive, but don't lose the transfer's exit status
+// when the UI finishes or a worker fails without another progress message.
+func runInteractive(p *tea.Program, cancel context.CancelFunc, run func() error) error {
+	result := make(chan error, 1)
+	go func() {
+		err := run()
+		result <- err
+		if err != nil {
+			p.Quit()
+		}
+	}()
+	final, uiErr := p.Run()
+	model, ok := final.(ui.Model)
+	if uiErr == nil && ok && model.State == ui.StateConfirm && model.Exit {
+		// Give the worker a bounded chance to deliver the user's refusal
+		// before cancellation closes the underlying connection.
+		select {
+		case err := <-result:
+			return err
+		case <-time.After(time.Second):
+		}
+	}
+	if uiErr != nil || !ok || model.State != ui.StateDone {
+		cancel()
+	}
+	err := <-result
+	if uiErr != nil {
+		return uiErr
+	}
+	return err
+}
+
 // startQRSender handles the --qr mode: starts a local HTTP server and prints a QR code.
-func startQRSender(filePath string, textContent string, isText bool, forceTar, forceZip bool) {
+func startQRSender(host, filePath string, textContent string, isText bool, forceTar, forceZip bool) {
 	var fileName string
 	var fileSize int64
 	var fileHash string
@@ -311,8 +320,8 @@ func startQRSender(filePath string, textContent string, isText bool, forceTar, f
 				os.Exit(1)
 			}
 			defer func() { _ = os.Remove(tempPath) }()
-			filePath = tempPath
 			fileName = filepath.Base(filePath) + ".tar.gz"
+			filePath = tempPath
 		} else if forceZip {
 			fmt.Println("Compressing to .zip...")
 			tempPath, err := core.CompressPath(filePath, "zip")
@@ -321,8 +330,8 @@ func startQRSender(filePath string, textContent string, isText bool, forceTar, f
 				os.Exit(1)
 			}
 			defer func() { _ = os.Remove(tempPath) }()
-			filePath = tempPath
 			fileName = filepath.Base(filePath) + ".zip"
+			filePath = tempPath
 		} else {
 			fileName = info.Name()
 		}
@@ -369,6 +378,9 @@ func startQRSender(filePath string, textContent string, isText bool, forceTar, f
 		MaxDownloads: qrLimit,
 		ExpireAfter:  qrExpire,
 		OnProgress: func(sent, total int64) {
+			if headless || total <= 0 {
+				return
+			}
 			pct := float64(sent) / float64(total) * 100
 			fmt.Printf("\r  Sending... %.0f%%", pct)
 		},
@@ -395,19 +407,8 @@ func startQRSender(filePath string, textContent string, isText bool, forceTar, f
 		},
 	})
 
-	ipv4URL, ipv6URL := srv.URLs()
-
-	// Use IPv4 for QR code (Safari/mobile browsers don't support IPv6 link-local URLs)
-	qrURL := ipv4URL
-
-	// Print banner and QR
-	fmt.Println(ui.RenderBanner())
-	fmt.Println()
-	// Indent QR code by 4 spaces to align with banner/text
-	for _, line := range strings.Split(ui.RenderQR(qrURL), "\n") {
-		fmt.Println("    " + line)
-	}
-	fmt.Println()
+	qrURL := srv.URL(host)
+	printQR(qrURL)
 
 	// Print info below QR
 	hintStyle := lipgloss.NewStyle().Foreground(ui.ColorSubtext).Faint(true)
@@ -416,10 +417,7 @@ func startQRSender(filePath string, textContent string, isText bool, forceTar, f
 	sizeStyle := lipgloss.NewStyle().Foreground(ui.ColorSubtext)
 
 	fmt.Printf("  %s %s\n", hintStyle.Render("URL:"), urlStyle.Render(qrURL))
-	if ipv6URL != "" && ipv4URL != "" {
-		fmt.Printf("  %s %s\n", hintStyle.Render("IPv4:"), urlStyle.Render(ipv4URL))
-	}
-	fmt.Printf("  %s %s\n", hintStyle.Render("File:"), nameStyle.Render(fileName)+" "+sizeStyle.Render("("+formatBytesLocal(fileSize)+")"))
+	fmt.Printf("  %s %s\n", hintStyle.Render("File:"), nameStyle.Render(terminalText(fileName))+" "+sizeStyle.Render("("+formatBytesLocal(fileSize)+")"))
 	if qrLimit > 0 {
 		fmt.Printf("  %s %s\n", hintStyle.Render("Downloads:"), sizeStyle.Render(fmt.Sprintf("%d allowed", qrLimit)))
 	}
@@ -431,7 +429,7 @@ func startQRSender(filePath string, textContent string, isText bool, forceTar, f
 	fmt.Println()
 
 	if err := srv.Start(ctx); err != nil {
-		fmt.Printf("Server error: %v\n", err)
+		fmt.Fprintf(os.Stderr, "Server error: %v\n", err)
 		os.Exit(1)
 	}
 }
@@ -464,8 +462,8 @@ func startCloudQRSender(filePath string, textContent string, isText bool, forceT
 				os.Exit(1)
 			}
 			defer func() { _ = os.Remove(tempPath) }()
-			filePath = tempPath
 			fileName = filepath.Base(filePath) + ".tar.gz"
+			filePath = tempPath
 		} else if forceZip {
 			fmt.Println("Compressing to .zip...")
 			tempPath, err := core.CompressPath(filePath, "zip")
@@ -474,8 +472,8 @@ func startCloudQRSender(filePath string, textContent string, isText bool, forceT
 				os.Exit(1)
 			}
 			defer func() { _ = os.Remove(tempPath) }()
-			filePath = tempPath
 			fileName = filepath.Base(filePath) + ".zip"
+			filePath = tempPath
 		} else {
 			fileName = info.Name()
 		}
@@ -498,7 +496,7 @@ func startCloudQRSender(filePath string, textContent string, isText bool, forceT
 	token := generateTransferCode()
 
 	// Connect to MQTT signaling
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := cloudQRContext(qrExpire)
 	defer cancel()
 
 	signalClient, err := signaling.NewIoTClient(ctx, "jend-qr-"+token)
@@ -519,6 +517,9 @@ func startCloudQRSender(filePath string, textContent string, isText bool, forceT
 		IsText:      isText,
 		TextContent: textContent,
 		OnProgress: func(sent, total int64) {
+			if headless || total <= 0 {
+				return
+			}
 			pct := float64(sent) / float64(total) * 100
 			fmt.Printf("\r  Sending... %.0f%%", pct)
 		},
@@ -540,13 +541,7 @@ func startCloudQRSender(filePath string, textContent string, isText bool, forceT
 	// Generate QR code pointing to the public web app
 	cloudURL := fmt.Sprintf("https://jend.app/qr#%s", token)
 
-	// Print banner and QR
-	fmt.Println(ui.RenderBanner())
-	fmt.Println()
-	for _, line := range strings.Split(ui.RenderQR(cloudURL), "\n") {
-		fmt.Println("    " + line)
-	}
-	fmt.Println()
+	printQR(cloudURL)
 
 	hintStyle := lipgloss.NewStyle().Foreground(ui.ColorSubtext).Faint(true)
 	urlStyle := lipgloss.NewStyle().Foreground(ui.ColorAccent).Bold(true)
@@ -561,8 +556,8 @@ func startCloudQRSender(filePath string, textContent string, isText bool, forceT
 		MarginLeft(2)
 
 	fmt.Printf("  %s %s\n", hintStyle.Render("Mode:"), modeStyle.Render("Cloud (WebRTC)"))
-	fmt.Printf("  %s %s\n", hintStyle.Render("URL:"), urlStyle.Render("jend.app/qr"))
-	fmt.Printf("  %s %s\n", hintStyle.Render("File:"), nameStyle.Render(fileName)+" "+sizeStyle.Render("("+formatBytesLocal(fileSize)+")"))
+	fmt.Printf("  %s %s\n", hintStyle.Render("URL:"), urlStyle.Render(strings.SplitN(cloudURL, "#", 2)[0]))
+	fmt.Printf("  %s %s\n", hintStyle.Render("File:"), nameStyle.Render(terminalText(fileName))+" "+sizeStyle.Render("("+formatBytesLocal(fileSize)+")"))
 	fmt.Printf("  %s %s\n", hintStyle.Render("SHA-256:"), sizeStyle.Render(fileHash[:16]+"..."))
 	fmt.Println()
 	fmt.Printf("  %s\n", hintStyle.Render("No QR scanner? Enter this code at the URL above:"))
@@ -617,8 +612,8 @@ func startWebSender(filePath string, textContent string, isText bool, forceTar, 
 				os.Exit(1)
 			}
 			defer func() { _ = os.Remove(tempPath) }()
-			filePath = tempPath
 			fileName = filepath.Base(filePath) + ".tar.gz"
+			filePath = tempPath
 		} else if forceZip {
 			fmt.Println("Compressing to .zip...")
 			tempPath, err := core.CompressPath(filePath, "zip")
@@ -627,8 +622,8 @@ func startWebSender(filePath string, textContent string, isText bool, forceTar, 
 				os.Exit(1)
 			}
 			defer func() { _ = os.Remove(tempPath) }()
-			filePath = tempPath
 			fileName = filepath.Base(filePath) + ".zip"
+			filePath = tempPath
 		} else {
 			fileName = info.Name()
 		}
@@ -671,6 +666,9 @@ func startWebSender(filePath string, textContent string, isText bool, forceTar, 
 		IsText:      isText,
 		TextContent: textContent,
 		OnProgress: func(sent, total int64) {
+			if headless || total <= 0 {
+				return
+			}
 			pct := float64(sent) / float64(total) * 100
 			fmt.Printf("\r  Sending... %.0f%%", pct)
 		},
@@ -683,8 +681,10 @@ func startWebSender(filePath string, textContent string, isText bool, forceTar, 
 		},
 	})
 
-	fmt.Println(ui.RenderBanner())
-	fmt.Println()
+	if !headless {
+		fmt.Println(ui.RenderBanner())
+		fmt.Println()
+	}
 
 	hintStyle := lipgloss.NewStyle().Foreground(ui.ColorSubtext).Faint(true)
 	nameStyle := lipgloss.NewStyle().Foreground(ui.ColorText).Bold(true)
@@ -696,7 +696,7 @@ func startWebSender(filePath string, textContent string, isText bool, forceTar, 
 		Padding(0, 2).
 		MarginLeft(2)
 
-	fmt.Printf("  %s %s\n", hintStyle.Render("File:"), nameStyle.Render(fileName)+" "+sizeStyle.Render("("+formatBytesLocal(fileSize)+")"))
+	fmt.Printf("  %s %s\n", hintStyle.Render("File:"), nameStyle.Render(terminalText(fileName))+" "+sizeStyle.Render("("+formatBytesLocal(fileSize)+")"))
 	fmt.Println()
 	fmt.Printf("  %s\n", hintStyle.Render("Go to jend.app and enter this code:"))
 	fmt.Println(codeStyle.Render(token))

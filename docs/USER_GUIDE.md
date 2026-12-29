@@ -4,6 +4,8 @@ Welcome to the JEND User Guide. While the CLI reference gives you a dictionary o
 
 Below are some common scenarios and the exact commands you need to seamlessly transfer files and text.
 
+For PowerShell examples and manual LAN or Tailscale addressing, see the [CLI reference](CLI_REFERENCE.md).
+
 ## Scenario 1: The quickest way to send a file
 
 **Goal:** You have a file on your laptop and want to send it to a friend's laptop right now.
@@ -31,7 +33,7 @@ Below are some common scenarios and the exact commands you need to seamlessly tr
 ### To send files FROM your PC TO your phone
 
 ```bash
-jend send my_document.pdf --qr
+jend send my_document.pdf --qr --qr-mode local
 ```
 
 * **What happens:** JEND prints a giant QR code in your terminal.
@@ -44,7 +46,7 @@ jend receive
 ```
 
 * **What happens:** The JEND interactive menu appears. Use your arrow keys to select `Scan QR (Upload from Phone)`.
-* **Next step:** JEND spins up a secure, temporary web server and prints a QR code. Scan it with your phone, and a clean web interface will appear on your screen allowing you to select photos or type text to send directly to your computer.
+* **Next step:** In local mode JEND starts a temporary HTTP server on your trusted network and prints a QR code. Scan it with your phone, and a clean web interface will appear on your screen allowing you to select photos or type text to send directly to your computer.
 
 ## Scenario 3: Sending entire folders
 
@@ -58,14 +60,14 @@ jend send ./my_project_folder
 
 ## Scenario 4: The async transfer (Cloud Mode)
 
-**Goal:** You want to send a file to a coworker, but they are offline or in a meeting. You can't leave your terminal running all day waiting for them.
+**Goal:** You want to send a file to a coworker, but they are offline or in a meeting. You want to use temporary storage for pickup.
 
 ```bash
 jend send quarterly_report.pdf --s3
 ```
 
-* **What happens:** Instead of waiting for a P2P connection, JEND encrypts the file and uploads it to a secure, temporary cloud bucket. It gives you a 6-character code (like `A1b2C3`).
-* **Next step:** Send that short code to your coworker on Slack. Whenever they are ready, they run `jend receive A1b2C3` and download the file.
+* **What happens:** JEND uploads the file to temporary cloud storage and displays a three-word code.
+* **Next step:** Share the code privately. Your coworker runs `jend receive happy-delta-seven` with the actual code before the transfer expires.
 
 ## Scenario 5: Sending text and logs (Piping)
 
@@ -86,14 +88,14 @@ cat error.log | jend send
 jend send secret_keys.txt --incognito
 ```
 
-* **What happens:** JEND disables the automatic clipboard copy feature and it will completely bypass the local audit log (`jend history`). Once the transfer is done, it is gone permanently.
+* **What happens:** JEND disables the automatic clipboard copy feature and it will completely bypass the local audit log (`jend history`). Your terminal output and shell history can still contain sensitive information.
 
 ## Scenario 7: Overriding the save location
 
 **Goal:** You have a specific script running that expects a downloaded payload to land in `/tmp/payloads/`.
 
 ```bash
-jend receive happy-delta-seven --out /tmp/payloads/
+jend receive happy-delta-seven --dir /tmp/payloads/
 ```
 
-* **What happens:** Normally, JEND saves the file in the directory where you ran the command. The `--out` flag lets you force the save destination, which is perfect for automation scripts.
+* **What happens:** Normally, JEND saves the file in the directory where you ran the command. The `--dir` flag lets you force the save destination, which is perfect for automation scripts.

@@ -52,12 +52,20 @@ go run ./cmd/jend receive --headless happy-delta-seven --output ./tmp
 
 ## 3. Resume & State
 
-JEND saves transfer state to `.parallel.meta` (JSON) to allow resuming.
-**To force a clean start**, delete this file:
+Native QUIC downloads use a private `.jend-<id>` folder in the output directory.
+The ID depends on the name, size and SHA-256 checksum. Both peers should use
+this version for parallel transfers. A sender must supply the checksum.
 
-```bash
-rm .parallel.meta
-```
+- `data.partial` contains the unfinished file. A sequential retry appends at
+  its current length. Parallel downloads preallocate the file, so its size
+  alone does not indicate progress.
+- `ranges.json` tracks completed parallel ranges. JEND rechecks those ranges
+  before skipping them and preserves the saved stream count (1–16).
+- To start over, stop the receiver and move its staging directory aside.
+  Legacy `.partial`, `.parallel.part` and `.parallel.meta` files are ignored.
+- JEND verifies the complete file before saving. Existing names get a
+  numbered suffix. If the filesystem cannot create hard links, JEND reports
+  an error and leaves the verified file in the staging directory.
 
 ## 4. Test Hooks
 

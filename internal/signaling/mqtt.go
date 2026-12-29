@@ -22,6 +22,17 @@ const (
 // IoTClient handles MQTT connections to AWS IoT Core.
 type IoTClient struct {
 	client mqtt.Client
+	done   <-chan struct{}
+}
+
+// Wait for the broker or end of this client's session, whichever comes first.
+func (c *IoTClient) wait(token mqtt.Token) error {
+	select {
+	case <-c.done:
+		return context.Canceled
+	case <-token.Done():
+		return token.Error()
+	}
 }
 
 // NewIoTClient creates a new authenticated MQTT client.
@@ -99,25 +110,27 @@ func NewIoTClient(ctx context.Context, clientID string) (*IoTClient, error) {
 	})
 
 	client := mqtt.NewClient(opts)
-	if token := client.Connect(); token.Wait() && token.Error() != nil {
-		return nil, fmt.Errorf("mqtt connect failed: %w", token.Error())
+	c := &IoTClient{client: client, done: ctx.Done()}
+	if err := c.wait(client.Connect()); err != nil {
+		c.Disconnect()
+		return nil, fmt.Errorf("mqtt connect failed: %w", err)
 	}
 
-	return &IoTClient{client: client}, nil
+	return c, nil
 }
 
 // Subscribe listens to a topic.
 func (c *IoTClient) Subscribe(topic string, handler mqtt.MessageHandler) error {
-	if token := c.client.Subscribe(topic, 1, handler); token.Wait() && token.Error() != nil {
-		return fmt.Errorf("subscribe failed: %w", token.Error())
+	if err := c.wait(c.client.Subscribe(topic, 1, handler)); err != nil {
+		return fmt.Errorf("subscribe failed: %w", err)
 	}
 	return nil
 }
 
 // Publish sends a message to a topic.
 func (c *IoTClient) Publish(topic string, payload []byte) error {
-	if token := c.client.Publish(topic, 1, false, payload); token.Wait() && token.Error() != nil {
-		return fmt.Errorf("publish failed: %w", token.Error())
+	if err := c.wait(c.client.Publish(topic, 1, false, payload)); err != nil {
+		return fmt.Errorf("publish failed: %w", err)
 	}
 	return nil
 }

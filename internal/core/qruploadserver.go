@@ -12,6 +12,7 @@ package core
 
 import (
 	"context"
+	"crypto/rand"
 	"fmt"
 	"io/fs"
 	"net"
@@ -20,7 +21,6 @@ import (
 	"time"
 
 	"github.com/darkprince558/jend/internal/web"
-	"github.com/google/uuid"
 )
 
 // QRUploadServerConfig holds the configuration for the QR upload server.
@@ -77,6 +77,7 @@ type QRUploadServer struct {
 	server      *http.Server
 	token       string
 	mu          sync.Mutex
+	batchMu     sync.Mutex
 	uploadCount int
 }
 
@@ -88,7 +89,7 @@ func NewQRUploadServer(cfg QRUploadServerConfig) *QRUploadServer {
 	}
 	return &QRUploadServer{
 		config: cfg,
-		token:  uuid.New().String()[:12],
+		token:  rand.Text(),
 	}
 }
 
@@ -107,7 +108,7 @@ func (s *QRUploadServer) Token() string {
 func (s *QRUploadServer) Start(ctx context.Context) error {
 	mux := http.NewServeMux()
 	prefix := fmt.Sprintf("/u/%s", s.token)
-	
+
 	mux.HandleFunc(prefix, s.handlePage)
 	mux.HandleFunc(prefix+"/", s.handlePage)
 
@@ -124,7 +125,6 @@ func (s *QRUploadServer) Start(ctx context.Context) error {
 	mux.Handle(prefix+"/assets/", http.StripPrefix(prefix+"/", http.FileServer(http.FS(fsys))))
 	mux.Handle(prefix+"/logo-arrow.png", http.StripPrefix(prefix+"/", http.FileServer(http.FS(fsys))))
 	mux.Handle(prefix+"/vite.svg", http.StripPrefix(prefix+"/", http.FileServer(http.FS(fsys))))
-
 
 	addr := fmt.Sprintf(":%d", s.config.Port)
 	s.server = &http.Server{

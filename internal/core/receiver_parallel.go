@@ -1,8 +1,9 @@
 package core
 
 import (
-	"context"
+	"crypto/sha256"
 	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -26,257 +27,200 @@ type FileMeta struct {
 	Type string `json:"type"`
 }
 
-func downloadParallel(
-	conn *quic.Conn,
-	controlStream io.ReadWriter,
-	meta FileMeta,
-	outputDir string,
-	safeName string,
-	sendMsg func(tea.Msg),
-	password string,
-	concurrency int,
-) (bool, int64, string, error) {
+// Each worker performs its own memory-intensive authentication.
+const maxParallelWorkers = 16
 
-	// Setup Output File and Meta File
-	finalPath := filepath.Join(outputDir, safeName)
-	parallelPath := filepath.Join(outputDir, safeName+".parallel.part")
-	metaPath := filepath.Join(outputDir, safeName+".parallel.meta")
-
-	state, err := loadOrInitState(metaPath, meta.Size, concurrency)
+func downloadParallel(conn *quic.Conn, f *stagedFile, meta FileMeta, sendMsg func(tea.Msg), password string, concurrency int) error {
+	state, err := loadOrInitState(f, meta, concurrency)
 	if err != nil {
-		return false, meta.Size, "", fmt.Errorf("metadata error: %w", err)
+		return fmt.Errorf("%w: resume state: %w", errReceive, err)
 	}
-
-	if len(state.Chunks) != concurrency && len(state.Chunks) > 0 {
-		sendMsg(ui.StatusMsg(fmt.Sprintf("Resuming with saved concurrency: %d (ignoring requested %d)", len(state.Chunks), concurrency)))
-		concurrency = len(state.Chunks)
-	}
-
-	f, err := os.OpenFile(parallelPath, os.O_RDWR|os.O_CREATE, 0644)
-	if err != nil {
-		return false, meta.Size, "", err
-	}
-	defer func() { _ = f.Close() }()
-
-	if err := f.Truncate(meta.Size); err != nil {
-		return false, meta.Size, "", fmt.Errorf("failed to pre-allocate file: %w", err)
-	}
-
-	var completedBytes int64 = 0
-	for _, c := range state.Chunks {
-		if c.Done {
-			completedBytes += c.Length
+	concurrency = len(state.Hashes)
+	var completed int64
+	for i, digest := range state.Hashes {
+		if digest != "" {
+			_, size := state.bounds(i)
+			completed += size
 		}
 	}
-
-	if completedBytes > 0 {
-		sendMsg(ui.StatusMsg(fmt.Sprintf("Resuming parallel download... (%d%% done)", (completedBytes*100)/meta.Size)))
+	sendMsg(ui.StatusMsg(fmt.Sprintf("Parallel download (%d streams, %d bytes already verified locally)", concurrency, completed)))
+	if completed == meta.Size {
+		return nil
 	}
 
-	// Launch Workers
 	var wg sync.WaitGroup
-	errChan := make(chan error, concurrency)
-	progressChan := make(chan int64, 100)
-
-	startTime := time.Now()
-
-	activeWorkers := 0
-	for i, chunk := range state.Chunks {
-		if chunk.Done {
+	var once sync.Once
+	var workerErr error
+	progress := make(chan int64, 100)
+	for i, digest := range state.Hashes {
+		if digest != "" {
 			continue
 		}
-		activeWorkers++
+		start, size := state.bounds(i)
 		wg.Add(1)
-
-		go func(id int, start, length int64) {
+		go func() {
 			defer wg.Done()
-
-			// Each worker opens a new stream for robustness on resume.
-			ns, err := conn.OpenStreamSync(context.Background())
+			sum, err := downloadChunk(conn, password, meta, f, start, size, func(n int64) { progress <- n })
+			if err == nil {
+				err = state.checkpoint(f, i, sum)
+			}
 			if err != nil {
-				errChan <- err
-				return
+				once.Do(func() {
+					workerErr = fmt.Errorf("range %d: %w", i, err)
+					// Unblock sibling streams before waiting for them to exit.
+					_ = conn.CloseWithError(0, "range failed")
+				})
 			}
-			defer func() { _ = ns.Close() }()
-
-			key, err := PerformPAKE(ns, password, 1)
-			if err != nil {
-				errChan <- fmt.Errorf("worker %d pake failed: %w", id, err)
-				return
-			}
-
-			secureStream, err := NewSecureStream(ns, key)
-			if err != nil {
-				errChan <- fmt.Errorf("worker %d failed to upgrade stream: %w", id, err)
-				return
-			}
-
-			// Consume sender handshake
-			_, l, err := protocol.DecodeHeader(secureStream)
-			if err != nil {
-				errChan <- err
-				return
-			}
-			_, _ = io.CopyN(io.Discard, secureStream, int64(l))
-
-			if err := protocol.EncodeHeader(secureStream, protocol.TypeRangeReq, 16); err != nil {
-				errChan <- err
-				return
-			}
-			if err := binary.Write(secureStream, binary.LittleEndian, start); err != nil {
-				errChan <- err
-				return
-			}
-			if err := binary.Write(secureStream, binary.LittleEndian, length); err != nil {
-				errChan <- err
-				return
-			}
-
-			buf := make([]byte, 64*1024)
-			var receivedLocal int64 = 0
-			for {
-				pType, l, err := protocol.DecodeHeader(secureStream)
-				if err != nil {
-					if err == io.EOF {
-						break
-					}
-					errChan <- err
-					return
-				}
-				if pType == protocol.TypeData {
-					if int(l) > len(buf) {
-						buf = make([]byte, l)
-					}
-					if _, err := io.ReadFull(secureStream, buf[:l]); err != nil {
-						errChan <- err
-						return
-					}
-					if _, err := f.WriteAt(buf[:l], start+receivedLocal); err != nil {
-						errChan <- err
-						return
-					}
-					receivedLocal += int64(l)
-					progressChan <- int64(l)
-				} else {
-					break
-				}
-			}
-
-			if receivedLocal == length {
-				markChunkDone(metaPath, id)
-			}
-		}(i, chunk.Start, chunk.Length)
+		}()
 	}
-
-	if activeWorkers == 0 {
-		sendMsg(ui.StatusMsg("All chunks already downloaded."))
-	}
-
-	// Progress Monitor
-	monitorDone := make(chan struct{})
 	go func() {
-		var total = completedBytes
-		for n := range progressChan {
-			total += n
-			elapsed := time.Since(startTime).Seconds()
-			speed := 0.0
-			eta := time.Duration(0)
-			if elapsed > 0 {
-				bytesSinceStart := total - completedBytes
-				speed = float64(bytesSinceStart) / elapsed
-				if speed > 0 {
-					eta = time.Duration(float64(meta.Size-total)/speed) * time.Second
-				}
-			}
+		wg.Wait()
+		close(progress)
+	}()
+	start := time.Now()
+	total := completed
+	for n := range progress {
+		total += n
+		if total < meta.Size {
+			speed := float64(total-completed) / time.Since(start).Seconds()
 			sendMsg(ui.ProgressMsg{
-				SentBytes:  total,
-				TotalBytes: meta.Size,
-				Speed:      speed,
-				ETA:        eta,
-				Protocol:   fmt.Sprintf("QUIC (%dx Parallel)", concurrency),
+				SentBytes: total, TotalBytes: meta.Size, Speed: speed,
+				ETA:      time.Duration(float64(meta.Size-total)/speed) * time.Second,
+				Protocol: fmt.Sprintf("QUIC (%dx Parallel)", concurrency),
 			})
 		}
-		close(monitorDone)
-	}()
-
-	wg.Wait()
-	close(progressChan)
-	close(errChan)
-	<-monitorDone
-
-	if len(errChan) > 0 {
-		return false, meta.Size, "", <-errChan
 	}
-
-	_ = os.Rename(parallelPath, finalPath)
-	_ = os.Remove(metaPath)
-
-	sendMsg(ui.StatusMsg("Parallel Download Complete!"))
-	return true, meta.Size, meta.Hash, nil
+	return workerErr
 }
 
-// State Management
+func downloadChunk(conn *quic.Conn, password string, meta FileMeta, f io.WriterAt, start, size int64, progress func(int64)) (string, error) {
+	ns, err := conn.OpenStreamSync(conn.Context())
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = ns.Close() }()
+	key, err := PerformPAKE(ns, password, 1)
+	if err != nil {
+		return "", err
+	}
+	stream, err := NewSecureStream(ns, key)
+	if err != nil {
+		return "", err
+	}
+	return receiveChunk(stream, meta, f, start, size, progress)
+}
+
+func receiveChunk(stream io.ReadWriter, meta FileMeta, f io.WriterAt, start, size int64, progress func(int64)) (string, error) {
+	offer, err := readOffer(stream)
+	if err != nil {
+		return "", err
+	}
+	if offer != meta {
+		return "", fmt.Errorf("%w: range handshake differs from control stream", errReceive)
+	}
+	if err := protocol.EncodeHeader(stream, protocol.TypeRangeReq, 16); err != nil {
+		return "", err
+	}
+	if err := binary.Write(stream, binary.LittleEndian, [2]int64{start, size}); err != nil {
+		return "", err
+	}
+	h := sha256.New()
+	dst := io.MultiWriter(io.NewOffsetWriter(f, start), h)
+	if err := receiveRange(stream, dst, size, progress); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
+// Offsets and lengths are always derived from the authenticated size and a
+// bounded worker count, never from mutable checkpoint data.
 type DownloadState struct {
-	TotalSize int64   `json:"total_size"`
-	Chunks    []Chunk `json:"chunks"`
+	mu        sync.Mutex
+	TotalSize int64    `json:"total_size"`
+	Hash      string   `json:"hash"`
+	Hashes    []string `json:"chunk_hashes"`
 }
 
-type Chunk struct {
-	ID     int   `json:"id"`
-	Start  int64 `json:"start"`
-	Length int64 `json:"length"`
-	Done   bool  `json:"done"`
+func (s *DownloadState) bounds(i int) (start, size int64) {
+	size = s.TotalSize / int64(len(s.Hashes))
+	start = int64(i) * size
+	if i == len(s.Hashes)-1 {
+		size = s.TotalSize - start
+	}
+	return start, size
 }
 
-func loadOrInitState(metaPath string, totalSize int64, chunks int) (*DownloadState, error) {
-	data, err := os.ReadFile(metaPath)
-	if err == nil {
-		var state DownloadState
-		if err := json.Unmarshal(data, &state); err == nil {
-			if state.TotalSize == totalSize {
-				return &state, nil
+func loadOrInitState(f *stagedFile, meta FileMeta, workers int) (*DownloadState, error) {
+	if workers < 1 || workers > maxParallelWorkers || int64(workers) > meta.Size {
+		return nil, fmt.Errorf("parallel stream count must be between 1 and %d and no larger than file size", maxParallelWorkers)
+	}
+	info, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if info.Size() == meta.Size {
+		src, err := openRegular(filepath.Join(f.dir, "ranges.json"), os.O_RDONLY)
+		if err != nil && !os.IsNotExist(err) {
+			return nil, err
+		}
+		if err == nil {
+			defer func() { _ = src.Close() }()
+			data, err := io.ReadAll(io.LimitReader(src, 4097))
+			if err != nil {
+				return nil, err
+			}
+			var saved DownloadState
+			if len(data) <= 4096 && json.Unmarshal(data, &saved) == nil &&
+				saved.TotalSize == meta.Size && saved.Hash == meta.Hash &&
+				len(saved.Hashes) > 0 && len(saved.Hashes) <= maxParallelWorkers && int64(len(saved.Hashes)) <= meta.Size {
+				for i, digest := range saved.Hashes {
+					if digest == "" {
+						continue
+					}
+					start, size := saved.bounds(i)
+					got, err := digestRange(f, start, size)
+					if err != nil {
+						return nil, err
+					}
+					if got != digest {
+						saved.Hashes[i] = ""
+					}
+				}
+				return &saved, nil
 			}
 		}
 	}
-
-	state := &DownloadState{
-		TotalSize: totalSize,
-		Chunks:    make([]Chunk, chunks),
+	if err := f.Truncate(meta.Size); err != nil {
+		return nil, err
 	}
-
-	chunkSize := totalSize / int64(chunks)
-	for i := 0; i < chunks; i++ {
-		start := int64(i) * chunkSize
-		length := chunkSize
-		if i == chunks-1 {
-			length = totalSize - start
-		}
-		state.Chunks[i] = Chunk{
-			ID:     i,
-			Start:  start,
-			Length: length,
-			Done:   false,
-		}
-	}
-
-	saveState(metaPath, state)
-	return state, nil
+	return &DownloadState{TotalSize: meta.Size, Hash: meta.Hash, Hashes: make([]string, workers)}, nil
 }
 
-func saveState(path string, state *DownloadState) {
-	data, _ := json.Marshal(state)
-	_ = os.WriteFile(path, data, 0644)
+func (s *DownloadState) checkpoint(f *stagedFile, i int, digest string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.Hashes[i] = digest
+	if err := s.save(f); err != nil {
+		return fmt.Errorf("%w: save resume state: %w", errReceive, err)
+	}
+	return nil
 }
 
-func markChunkDone(path string, id int) {
-	data, err := os.ReadFile(path)
+func (s *DownloadState) save(f *stagedFile) error {
+	if err := f.Sync(); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(f.dir, "ranges-*")
 	if err != nil {
-		return
+		return err
 	}
-	var state DownloadState
-	_ = json.Unmarshal(data, &state)
-	if id < len(state.Chunks) {
-		state.Chunks[id].Done = true
-		saveState(path, &state)
+	defer func() { _ = os.Remove(tmp.Name()) }()
+	if err := json.NewEncoder(tmp).Encode(s); err != nil {
+		_ = tmp.Close()
+		return err
 	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), filepath.Join(f.dir, "ranges.json"))
 }

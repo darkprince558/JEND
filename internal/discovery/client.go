@@ -4,6 +4,7 @@ package discovery
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -30,16 +31,20 @@ func NewRegistryClient() *RegistryClient {
 }
 
 // RegistryItem represents the data structure stored/retrieved.
-// RegistryItem represents the data structure stored/retrieved.
 type RegistryItem struct {
 	Code      string `json:"code"`
 	IP        string `json:"ip"`
 	Port      int    `json:"port"`
+	ExpiresAt int64  `json:"expires_at,omitempty"`
 	PublicKey []byte `json:"public_key,omitempty"` // Used for S3 Metadata
 }
 
 // Register sends a POST request to register this peer.
 func (c *RegistryClient) Register(code, ip string, port int, pubKey []byte) error {
+	return c.RegisterContext(context.Background(), code, ip, port, pubKey)
+}
+
+func (c *RegistryClient) RegisterContext(ctx context.Context, code, ip string, port int, pubKey []byte) error {
 	item := RegistryItem{
 		Code:      code,
 		IP:        ip,
@@ -53,7 +58,12 @@ func (c *RegistryClient) Register(code, ip string, port int, pubKey []byte) erro
 	}
 
 	url := fmt.Sprintf("%s/register", c.Endpoint)
-	resp, err := c.client.Post(url, "application/json", bytes.NewBuffer(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := c.client.Do(req)
 	if err != nil {
 		return fmt.Errorf("register request failed: %w", err)
 	}
@@ -69,8 +79,16 @@ func (c *RegistryClient) Register(code, ip string, port int, pubKey []byte) erro
 
 // Lookup sends a GET request to find a peer by code.
 func (c *RegistryClient) Lookup(code string) (*RegistryItem, error) {
+	return c.LookupContext(context.Background(), code)
+}
+
+func (c *RegistryClient) LookupContext(ctx context.Context, code string) (*RegistryItem, error) {
 	url := fmt.Sprintf("%s/lookup/%s", c.Endpoint, code)
-	resp, err := c.client.Get(url)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := c.client.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("lookup request failed: %w", err)
 	}
