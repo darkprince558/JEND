@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect, useCallback } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-// @ts-ignore
+// @ts-expect-error StickerPeel is a JS component
 import StickerPeel from '../retro/StickerPeel';
 import TerminalScreen from '../screens/TerminalScreen';
 import { useTerminal } from '../../hooks/useTerminal';
@@ -74,13 +74,13 @@ const PixelCollapseIcon = () => (
 );
 
 export default function Device() {
-  const [activeTab, setActiveTab] = useState<Tab>('TERMINAL');
+  const [activeTab, setActiveTab] = useState<Tab>(location.pathname === '/connect' ? 'CONNECT' : 'TERMINAL');
   const [leds, setLeds] = useState(Array(12).fill(false));
   const [command, setCommand] = useState('');
   const [selectionStart, setSelectionStart] = useState(0);
   const [selectionEnd, setSelectionEnd] = useState(0);
   const [isExpanded, setIsExpanded] = useState(false);
-  const [hasLoaded, setHasLoaded] = useState(false);
+  const [hasLoaded, setHasLoaded] = useState(location.pathname === '/connect');
   const [isTransferring, setIsTransferring] = useState(false);
   const [isDarkMode, setIsDarkMode] = useState(true);
   const [isAppMode, setIsAppMode] = useState(false);
@@ -93,18 +93,6 @@ export default function Device() {
   useEffect(() => {
     document.documentElement.classList.toggle('light-mode', !isDarkMode);
   }, [isDarkMode]);
-
-  // Initialize active tab based on URL path
-  useEffect(() => {
-    const path = window.location.pathname;
-    if (path.startsWith('/u/')) {
-      setActiveTab('SEND');
-    } else if (path.startsWith('/d/') || path === '/receive') {
-      setActiveTab('RECV');
-    } else if (path.startsWith('/c/')) {
-      setActiveTab('CONNECT');
-    }
-  }, []);
 
   const handleShowGuide = useCallback(() => {
     setActiveTab('GUIDE');

@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { motion } from 'motion/react';
-import { ScreenHeader, cn } from '../ui/Shared';
+import { cn } from '../../lib/cn';
+import { ScreenHeader } from '../ui/Shared';
 
 export function InternalsScreen() {
   const [pingData, setPingData] = useState<number[]>(Array(20).fill(25));

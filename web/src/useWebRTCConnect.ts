@@ -1,143 +1,110 @@
-import { useState, useEffect, useRef } from 'react';
-import { JendWebRTC } from './lib/webrtc';
+import { useState, useEffect, useRef } from 'react'
+import { JendWebRTC } from './lib/webrtc'
 
 export interface ConnectMessage {
-  id: string;
-  sender: 'You' | 'Peer' | 'System';
-  content: string;
-  isFile?: boolean;
-  fileName?: string;
-  fileSize?: number;
+  id: string
+  sender: 'You' | 'Peer' | 'System'
+  content: string
+  isFile?: boolean
+  fileName?: string
+  fileSize?: number
 }
 
-export function useWebRTCConnect(token: string, isInitiator: boolean = false) {
-  const [messages, setMessages] = useState<ConnectMessage[]>([]);
-  const [status, setStatus] = useState<"connecting" | "connected" | "disconnected" | "error">("disconnected");
-  const webrtcRef = useRef<JendWebRTC | null>(null);
-
-  const receivedChunksRef = useRef<ArrayBuffer[]>([]);
-  const expectedChunksRef = useRef(0);
-  const incomingMetaRef = useRef<any>(null);
+type State = 'connecting' | 'connected' | 'disconnected' | 'error'
+const limit = 64 * 1024 * 1024
+let sequence = 0
+export function useWebRTCConnect(token: string, isInitiator = false) {
+  const [messages, setMessages] = useState<ConnectMessage[]>([])
+  const [state, setState] = useState<State>('disconnected')
+  const current = useRef<JendWebRTC|null>(null)
+  const sending = useRef(false)
+  const add = (entry: Omit<ConnectMessage, 'id'>) =>
+    setMessages(items => [...items, { ...entry, id: String(++sequence) }])
 
   useEffect(() => {
-    if (!token) return;
-    
-    setStatus("connecting");
-    const rtc = new JendWebRTC();
-    webrtcRef.current = rtc;
-
-    rtc.onSignalDebug = () => {
-       // Uncomment to debug payload exchange
-       // setMessages(prev => [...prev, { id: Math.random().toString(), sender: 'System', content: msg }]);
-    };
-    
-    rtc.onError = (err) => {
-       setStatus("error");
-       setMessages(prev => [...prev, { id: Math.random().toString(), sender: 'System', content: `Error: ${err}` }]);
-    };
-    
-    rtc.onDataChannelOpen = () => {
-       setStatus("connected");
-       setMessages(prev => [...prev, { id: Math.random().toString(), sender: 'System', content: 'Connection securely established.' }]);
-    };
-    
+    if (!token) return
+    let live = true
+    let meta: {name:string,size:number,totalChunks:number} | undefined
+    let parts: ArrayBuffer[] = []
+    const urls: string[] = []
+    let stored = 0
+    const rtc = new JendWebRTC()
+    current.current = rtc
+    const fail = (content:string) => {
+      if (!live) return
+      live = false
+      setState('error')
+      add({sender:'System',content})
+      rtc.disconnect()
+    }
+    rtc.onError = fail
+    rtc.onDataChannelOpen = () => {if(live)setState('connected')}
     rtc.onDataChannelClose = () => {
-       setStatus("disconnected");
-       setMessages(prev => [...prev, { id: Math.random().toString(), sender: 'System', content: 'Peer disconnected.' }]);
-    };
-    
+      if(live){setState('disconnected');add({sender:'System',content:'Peer disconnected.'})}
+    }
     rtc.onMessageReceived = (data) => {
-       if (typeof data === 'string') {
-          try {
-             const parsed = JSON.parse(data);
-             if (parsed.type === 'text') {
-                setMessages(prev => [...prev, { id: Math.random().toString(), sender: 'Peer', content: parsed.payload }]);
-             } else if (parsed.type === 'file-meta') {
-                incomingMetaRef.current = parsed;
-                expectedChunksRef.current = parsed.totalChunks;
-                receivedChunksRef.current = [];
-                setMessages(prev => [...prev, { 
-                   id: Math.random().toString(), 
-                   sender: 'System', 
-                   content: `Receiving file: ${parsed.name} (${(parsed.size / 1024 / 1024).toFixed(2)} MB)...` 
-                }]);
-             }
-          } catch(e) {}
-       } else if (data instanceof ArrayBuffer) {
-          receivedChunksRef.current.push(data);
-          if (receivedChunksRef.current.length === expectedChunksRef.current) {
-             const blob = new Blob(receivedChunksRef.current);
-             const url = URL.createObjectURL(blob);
-             setMessages(prev => [...prev, {
-                 id: Math.random().toString(),
-                 sender: 'Peer',
-                 content: url,
-                 isFile: true,
-                 fileName: incomingMetaRef.current?.name || 'download',
-                 fileSize: incomingMetaRef.current?.size || 0
-             }]);
+      if (!live) return
+      if (typeof data === 'string') {
+        try {
+          const m = JSON.parse(data)
+          if (m.type === 'text' && typeof m.payload === 'string') {
+            add({sender:'Peer',content:m.payload})
+            return
           }
-       }
-    };
-
-    rtc.connectSignalingServer(token, isInitiator).then(() => {
-        if (isInitiator && webrtcRef.current === rtc) {
-           rtc.startAsSender();
-        }
-    }).catch(_err => {
-        if (webrtcRef.current === rtc) setStatus("error");
-    });
-
+          if (meta || m.type !== 'file-meta' || typeof m.name !== 'string' || !m.name ||
+              /[\\/]/.test(m.name) || !Number.isSafeInteger(m.size) || m.size<0 ||
+              m.totalChunks !== Math.ceil(m.size/16384) || stored+m.size>limit) {
+            return fail('Invalid file or session limit exceeded. Start a new session for more files.')
+          }
+          meta = m
+        } catch {return fail('Could not read this message.')}
+      } else {
+        if (!meta || data.byteLength!==Math.min(16384,meta.size-parts.length*16384)) return fail('Unexpected file data.')
+        parts.push(data)
+      }
+      if (meta && parts.length===meta.totalChunks) {
+        const url=URL.createObjectURL(new Blob(parts))
+        urls.push(url)
+        stored+=meta.size
+        add({sender:'Peer',content:url,isFile:true,fileName:meta.name,fileSize:meta.size})
+        meta=undefined
+        parts=[]
+      }
+    }
+    async function join() {
+      if (isInitiator) await rtc.startAsSender()
+      if(live) await rtc.connectSignalingServer(token,isInitiator)
+    }
+    queueMicrotask(()=>{
+      if(live){setState('connecting');void join().catch(()=>fail('Unable to join. Check your network and try again.'))}
+    })
     return () => {
-      webrtcRef.current = null;
-      rtc.onError = rtc.onMessageReceived = rtc.onDataChannelClose = rtc.onDataChannelOpen = undefined;
-      rtc.disconnect();
-      receivedChunksRef.current = [];
-      expectedChunksRef.current = 0;
-      incomingMetaRef.current = null;
-      setMessages([]);
-      setStatus("disconnected");
-    };
-  }, [token, isInitiator]);
-
-  const sendText = (text: string) => {
-    if (webrtcRef.current && status === "connected") {
-       webrtcRef.current.sendData(JSON.stringify({ type: 'text', payload: text }));
-       setMessages(prev => [...prev, { id: Math.random().toString(), sender: 'You', content: text }]);
+      live=false
+      current.current=null
+      sending.current=false
+      rtc.disconnect()
+      urls.forEach(url=>URL.revokeObjectURL(url))
+      setMessages([])
+      setState('disconnected')
     }
-  };
+  }, [token,isInitiator])
 
-  const sendFile = async (file: File) => {
-    if (webrtcRef.current && status === "connected") {
-       setMessages(prev => [...prev, { 
-           id: Math.random().toString(), 
-           sender: 'You', 
-           content: '', 
-           isFile: true, 
-           fileName: file.name, 
-           fileSize: file.size 
-       }]);
-
-       const rtc = webrtcRef.current;
-       const CHUNK_SIZE = 16384;
-       const totalChunks = Math.ceil(file.size / CHUNK_SIZE);
-       webrtcRef.current.sendData(JSON.stringify({ 
-          type: 'file-meta', 
-          name: file.name, 
-          size: file.size, 
-          totalChunks 
-       }));
-       
-       for (let i = 0; i < totalChunks; i++) {
-          const start = i * CHUNK_SIZE;
-          const end = Math.min(start + CHUNK_SIZE, file.size);
-          const chunk = file.slice(start, end);
-          const buffer = await chunk.arrayBuffer();
-          if (webrtcRef.current !== rtc) return;
-          rtc.sendData(buffer);
-       }
-    }
-  };
-
-  return { messages, status, sendText, sendFile };
+  function sendText(content:string) {
+    if(!current.current || state!=='connected')return
+    if(new Blob([content]).size>48000){add({sender:'System',content:'Send longer messages as a file.'});return}
+    current.current.sendData(JSON.stringify({type:'text',payload:content}))
+    add({sender:'You',content})
+  }
+  async function sendFile(file:File) {
+    const peer=current.current
+    if(!peer || state!=='connected')return
+    if(sending.current||file.size>limit){add({sender:'System',content:'Send one file at a time, up to 64 MB per chat.'});return}
+    sending.current=true
+    try {
+      await peer.sendFile(file,()=>{})
+      if(current.current===peer)add({sender:'You',content:'',isFile:true,fileName:file.name,fileSize:file.size})
+    }catch{if(current.current===peer)add({sender:'System',content:'File transfer interrupted.'})}
+    finally{if(current.current===peer)sending.current=false}
+  }
+  return {messages,status:state,sendText,sendFile}
 }

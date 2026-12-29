@@ -22,8 +22,9 @@ func main() {
 		signaling.ServeWs(hub, w, r)
 	})
 
-	fmt.Printf("JEND Signaling Server running on :%s\n", port)
-	if err := http.ListenAndServe(":"+port, nil); err != nil {
+	addr := os.Getenv("JEND_BIND") + ":" + port
+	fmt.Printf("JEND Signaling Server running on %s\n", addr)
+	if err := http.ListenAndServe(addr, nil); err != nil {
 		log.Fatal("ListenAndServe: ", err)
 	}
 }

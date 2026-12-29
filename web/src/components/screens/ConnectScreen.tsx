@@ -1,7 +1,8 @@
 import { isWebCode, makeWebCode, makeWordRoom } from '../../lib/transferCode';
 import React, { useState, useRef, useEffect } from 'react';
 import { motion } from 'motion/react';
-import { cn, ScreenHeader } from '../ui/Shared';
+import { cn } from '../../lib/cn';
+import { ScreenHeader } from '../ui/Shared';
 import { CodeModeToggle, type CodeMode } from '../ui/CodeModeToggle';
 import { useWebRTCConnect } from '../../useWebRTCConnect';
 
@@ -11,7 +12,6 @@ export function ConnectScreen() {
   const [cliWords, setCliWords] = useState(['', '', '']);
   const [status, setStatus] = useState<'SETUP' | 'ACTIVE' | 'ENDED'>('SETUP');
   const [sessionCode, setSessionCode] = useState<string | null>(null);
-  const [mockMessages, setMockMessages] = useState<{ id: number, type: 'file' | 'text', dir: 'in' | 'out', content: string, meta?: string }[]>([]);
   const [input, setInput] = useState('');
   const [isDragging, setIsDragging] = useState(false);
   const feedRef = useRef<HTMLDivElement>(null);
@@ -20,30 +20,19 @@ export function ConnectScreen() {
   const [token, setToken] = useState<string>('');
   const [isInitiator, setIsInitiator] = useState<boolean>(false);
   
-  const { messages: webrtcMessages, sendText, sendFile } = useWebRTCConnect(token, isInitiator);
+  const { messages: webrtcMessages, status: connection, sendText, sendFile } = useWebRTCConnect(token, isInitiator);
 
   const displayMessages = token ? webrtcMessages.map(m => ({
-      id: m.id as any,
+      id: m.id, url: m.content,
       type: m.isFile ? 'file' as const : 'text' as const,
       dir: (m.sender === 'You' ? 'out' : 'in') as 'in'|'out',
       content: m.isFile ? m.fileName! : m.content,
-      meta: m.isFile ? (m.fileSize ? `${(m.fileSize / 1024 / 1024).toFixed(2)} MB` : '') : (m.sender === 'System' ? 'System' : ''),
-  })) : mockMessages;
+      meta: m.isFile ? (m.fileSize !== undefined ? `${(m.fileSize / 1024 / 1024).toFixed(2)} MB` : '') : (m.sender === 'System' ? 'System' : ''),
+  })) : [];
 
   useEffect(() => {
     feedRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [displayMessages]);
-
-  useEffect(() => {
-    const path = window.location.pathname;
-    if (path.startsWith('/c/')) {
-      const parts = path.split('/');
-      setSessionCode(parts[2]);
-      setIsInitiator(false);
-      setToken(parts[2]);
-      setStatus('ACTIVE');
-    }
-  }, []);
+  }, [webrtcMessages]);
 
   const handleStartSession = () => {
     const code = mode === 'WEB' ? makeWebCode() : makeWordRoom();
@@ -133,14 +122,8 @@ export function ConnectScreen() {
     e.preventDefault();
     if (!input.trim()) return;
     
-    if (token) {
-        sendText(input.trim());
-    } else {
-        setMockMessages(prev => [...prev, { id: Date.now(), type: 'text', dir: 'out', content: input.trim() }]);
-        setTimeout(() => {
-          setMockMessages(prev => [...prev, { id: Date.now(), type: 'text', dir: 'in', content: 'Got it.' }]);
-        }, 1500);
-    }
+    if (connection !== 'connected') return;
+    sendText(input.trim());
     setInput('');
   };
 
@@ -157,23 +140,13 @@ export function ConnectScreen() {
     setIsDragging(false);
     if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
       const file = e.dataTransfer.files[0];
-      if (token) {
-          sendFile(file);
-      } else {
-          setMockMessages(prev => [...prev, { 
-            id: Date.now(), 
-            type: 'file', 
-            dir: 'out', 
-            content: file.name,
-            meta: `${(file.size / 1024 / 1024).toFixed(2)} MB`
-          }]);
-      }
+      if (connection === 'connected') void sendFile(file);
     }
   };
 
   return (
     <div className="flex flex-col h-full p-4 overflow-hidden relative">
-      <ScreenHeader title="CONNECT" status={status === 'ACTIVE' ? 'CONNECTED' : undefined} />
+      <ScreenHeader title="CONNECT" status={status === 'ACTIVE' ? ({connected:'CONNECTED', connecting:'CONNECTING', disconnected:'DISCONNECTED', error:'ERROR'} as const)[connection] : undefined} />
 
       {status === 'SETUP' && (
         <div className="flex-1 flex flex-col items-center justify-center space-y-8">
@@ -245,7 +218,7 @@ export function ConnectScreen() {
           <div className="sticky top-0 bg-jend-bg border-b-2 border-jend-fg pb-2 mb-4 flex justify-between items-center z-10">
             <div className="text-xl font-bold tracking-widest text-glow">SESSION: {sessionCode}</div>
             <button 
-              onClick={() => setStatus('ENDED')}
+              onClick={() => { setToken(''); setStatus('ENDED') }}
               className="btn-pixel text-sm"
             >
               [ END ]
@@ -279,14 +252,12 @@ export function ConnectScreen() {
                     <span className="text-xl">{msg.dir === 'out' ? '↑' : '↓'}</span>
                     <div className="flex flex-col">
                       <span className="font-bold truncate max-w-[150px] md:max-w-[250px]">{msg.content}</span>
-                      <span className="text-xs opacity-70">{msg.meta} — {msg.dir === 'out' ? 'SENT' : 'RECEIVED'}</span>
+                      <span className="text-xs opacity-70">{msg.meta} — {msg.dir === 'out' ? 'QUEUED' : 'RECEIVED'}</span>
                     </div>
                     {msg.dir === 'in' && msg.type === 'file' ? (
-                      <a href={msg.content} download={msg.content} className="btn-pixel text-xs ml-2">[ OPEN ]</a>
+                      <a href={msg.url} download={msg.content} className="btn-pixel text-xs ml-2">[ SAVE ]</a>
                     ) : (
-                      <button className="btn-pixel text-xs ml-2">
-                        {msg.dir === 'out' ? '[ RESEND ]' : '[ OPEN ]'}
-                      </button>
+                      null
                     )}
                   </div>
                 )}
@@ -304,7 +275,7 @@ export function ConnectScreen() {
           )}
 
           <form onSubmit={handleSend} className="mt-auto pt-4 border-t-2 border-jend-fg flex space-x-2">
-            <button type="button" className="btn-pixel px-3" title="Attach File" onClick={() => document.getElementById('connect-attach')?.click()}>
+            <button type="button" className="btn-pixel px-3" disabled={connection !== "connected"} title="Attach File" onClick={() => document.getElementById('connect-attach')?.click()}>
               [ + ]
             </button>
             <input type="file" id="connect-attach" className="hidden" onChange={e => { if (e.target.files?.length && token) sendFile(e.target.files[0]); }} />
@@ -315,7 +286,7 @@ export function ConnectScreen() {
               placeholder="MESSAGE..."
               className="flex-1 px-3 py-2 border-2 border-jend-fg bg-jend-bg text-jend-fg focus:bg-jend-fg/10 outline-none"
             />
-            <button type="submit" disabled={!input.trim()} className="btn-pixel px-4 disabled:opacity-50">
+            <button type="submit" disabled={!input.trim() || connection !== 'connected'} className="btn-pixel px-4 disabled:opacity-50">
               [ SEND ]
             </button>
           </form>
@@ -326,7 +297,7 @@ export function ConnectScreen() {
         <div className="flex-1 flex flex-col items-center justify-center space-y-6">
           <div className="text-4xl text-glow-strong">SESSION ENDED</div>
           <button 
-            onClick={() => { setStatus('SETUP'); setSessionCode(null); setMockMessages([]); setCode(''); setCliWords(['', '', '']); setToken(''); }}
+            onClick={() => { setStatus('SETUP'); setSessionCode(null); setToken(''); setCode(''); setCliWords(['', '', '']); setToken(''); }}
             className="btn-pixel mt-8"
           >
             [ START NEW ]

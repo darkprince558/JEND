@@ -7,7 +7,8 @@ export type Incoming = { name: string, blob: Blob };
 export function receiveOne(rtc: Pick<JendWebRTC, 'onMessageReceived' | 'onDataChannelClose' | 'onError' | 'disconnect'>,
   progress: (name: string, percent: number) => void,
   ready: (item: Incoming) => void,
-  failed: (message: string) => void) {
+  failed: (message: string) => void,
+  acknowledge?: (bytes: number) => void) {
   let meta: {name: string, size: number, totalChunks: number} | undefined;
   let chunks: ArrayBuffer[] = [];
   let received = 0;
@@ -24,6 +25,7 @@ export function receiveOne(rtc: Pick<JendWebRTC, 'onMessageReceived' | 'onDataCh
     failed(reason);
   };
   const finish = (item: Incoming) => {
+    acknowledge?.(item.blob.size);
     stop();
     ready(item);
   };
@@ -39,7 +41,7 @@ export function receiveOne(rtc: Pick<JendWebRTC, 'onMessageReceived' | 'onDataCh
           return finish({name: 'jend-text.txt', blob: new Blob([m.payload], {type: 'text/plain'})});
         }
         if (meta || m.type !== 'file-meta' || typeof m.name !== 'string' || !m.name ||
-            /[\\/\x00-\x1f]/.test(m.name) || !Number.isSafeInteger(m.size) || m.size < 0 ||
+            /[\\/]/.test(m.name) || Array.from(String(m.name)).some(c => c.charCodeAt(0) < 32) || m.size > 512 * 1024 * 1024 || !Number.isSafeInteger(m.size) || m.size < 0 ||
             m.totalChunks !== Math.ceil(m.size / 16384)) return fail('Invalid file details.');
         meta = m;
       } else {

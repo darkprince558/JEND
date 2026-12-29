@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useCallback } from 'react';
+import React, { createContext, useState, useCallback } from 'react';
 
 interface ActivityContextType {
   isActive: boolean;
@@ -23,8 +23,4 @@ export function ActivityProvider({ children, onActiveChange }: { children: React
       {children}
     </ActivityContext.Provider>
   );
-}
-
-export function useActivity() {
-  return useContext(ActivityContext);
 }

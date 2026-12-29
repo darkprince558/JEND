@@ -5,7 +5,7 @@
 
 export interface SignalingMessage {
   type: 'offer' | 'answer' | 'candidate' | 'peer-joined';
-  payload: any;
+  payload: RTCSessionDescriptionInit | RTCIceCandidateInit;
 }
 
 export class JendWebRTC {
@@ -24,6 +24,7 @@ export class JendWebRTC {
   public onDataChannelClose?: () => void;
   public onSignalDebug?: (msg: string) => void; // For printing logic to the terminal UI
 
+  private closed = false;
   constructor() {
     this.peerConnection = new RTCPeerConnection({
       iceServers: [
@@ -36,6 +37,7 @@ export class JendWebRTC {
 
   private setupPeerConnection() {
     this.peerConnection.oniceconnectionstatechange = () => {
+      if (!this.closed && this.peerConnection.iceConnectionState === 'failed') this.onError?.('Could not reach the other device. Try the same Wi-Fi or a fresh code.');
       this.onConnectionStateChange?.(this.peerConnection.iceConnectionState);
       this.onSignalDebug?.(`ICE State Changed: ${this.peerConnection.iceConnectionState}`);
     };
@@ -76,25 +78,28 @@ export class JendWebRTC {
     this.roomCode = roomCode;
     this.isInitiator = isSender;
 
+    const env = import.meta.env;
+    const local = ['localhost','127.0.0.1','[::1]'].includes(window.location.hostname);
+    const wsUrl = env?.VITE_SIGNAL_URL || (local ? 'ws://127.0.0.1:8080/ws' : 'wss://signaler.jend.app/ws');
+    if (env?.VITE_TURN_AUTH_URL) {
+      const config = await iceConfiguration(env.VITE_TURN_AUTH_URL, env.VITE_RELAY_ONLY === 'true');
+      if (!this.closed) this.peerConnection.setConfiguration(config);
+    } else if (env?.VITE_RELAY_ONLY === 'true') throw Error('Relay unavailable.');
+    if (this.closed) throw Error('Cancelled');
     return new Promise((resolve, reject) => {
-      // Use local WebSocket for development testing
-      const wsUrl = window.location.hostname === 'localhost' 
-        ? `ws://localhost:8080/ws`
-        : `wss://signaler.jend.app/ws`;
-      
       try {
         this.signalingSocket = new WebSocket(wsUrl);
-        
+
         this.signalingSocket.onopen = () => {
           this.onSignalDebug?.(`Connected to Signaling Server at ${wsUrl}`);
-          
+
           // Join the specific room code
-          this.signalingSocket?.send(JSON.stringify({ 
-            room: this.roomCode, 
-            type: 'join', 
-            payload: null 
+          this.signalingSocket?.send(JSON.stringify({
+            room: this.roomCode,
+            type: 'join',
+            payload: null
           }));
-          
+
           resolve();
         };
 
@@ -112,11 +117,15 @@ export class JendWebRTC {
           this.onError?.("Signaling WebSocket encountered an error.");
           reject(e);
         };
-        
+
         this.signalingSocket.onclose = () => {
-           this.onSignalDebug?.('Disconnected from signaling server.');
+           if (!this.closed && this.dataChannel?.readyState !== 'open') {
+             const error = 'Room unavailable. Check the code or create a new one.';
+             this.onError?.(error);
+             reject(Error(error));
+           }
         }
-      } catch (e: any) {
+      } catch (e) {
         reject(e);
       }
     });
@@ -132,24 +141,24 @@ export class JendWebRTC {
       }
       else if (msg.type === 'offer' && !this.isInitiator) {
         this.onSignalDebug?.('Received SDP Offer, sending Answer...');
-        await this.peerConnection.setRemoteDescription(new RTCSessionDescription(msg.payload));
+        await this.peerConnection.setRemoteDescription(new RTCSessionDescription(msg.payload as RTCSessionDescriptionInit));
         for (const c of this.pendingCandidates.splice(0)) await this.peerConnection.addIceCandidate(c);
         const answer = await this.peerConnection.createAnswer();
         await this.peerConnection.setLocalDescription(answer);
         this.sendSignalingMessage({ type: 'answer', payload: answer });
-      } 
+      }
       else if (msg.type === 'answer' && this.isInitiator) {
         this.onSignalDebug?.('Received SDP Answer, establishing connection...');
-        await this.peerConnection.setRemoteDescription(new RTCSessionDescription(msg.payload));
+        await this.peerConnection.setRemoteDescription(new RTCSessionDescription(msg.payload as RTCSessionDescriptionInit));
         for (const c of this.pendingCandidates.splice(0)) await this.peerConnection.addIceCandidate(c);
-      } 
+      }
       else if (msg.type === 'candidate' && msg.payload) {
-        const candidate = new RTCIceCandidate(msg.payload);
+        const candidate = new RTCIceCandidate(msg.payload as RTCIceCandidateInit);
         if (this.peerConnection.remoteDescription) await this.peerConnection.addIceCandidate(candidate);
         else if (this.pendingCandidates.length < 128) this.pendingCandidates.push(candidate);
       }
-    } catch (err: any) {
-      this.onError?.(`Signaling error: ${err.message}`);
+    } catch (err) {
+      this.onError?.(`Signaling error: ${err instanceof Error ? err.message : 'Connection failed'}`);
     }
   }
 
@@ -158,8 +167,8 @@ export class JendWebRTC {
       this.dataChannel = this.peerConnection.createDataChannel('jend-transfer', { ordered: true });
       this.setupDataChannel();
       this.onSignalDebug?.('DataChannel initialized. Waiting for receiver to join room...');
-    } catch (err: any) {
-      this.onError?.(err.message);
+    } catch (err) {
+      this.onError?.(err instanceof Error ? err.message : 'Connection failed');
     }
   }
 
@@ -169,14 +178,35 @@ export class JendWebRTC {
       if (typeof data === 'string') {
         this.dataChannel.send(data);
       } else {
-        this.dataChannel.send(data as any); 
+        this.dataChannel.send(data);
       }
     } else {
       this.onError?.('Cannot send data; DataChannel is not open.');
     }
   }
 
+  async sendFile(file: File, progress: (n: number) => void) {
+    const channel = this.dataChannel;
+    if (!channel || channel.readyState !== 'open') throw Error('Peer disconnected.');
+    const totalChunks = Math.ceil(file.size / 16384);
+    channel.send(JSON.stringify({type:'file-meta', name:file.name, size:file.size, totalChunks}));
+    let last = 0;
+    for (let pos = 0; pos < file.size; pos += 16384) {
+      const deadline = Date.now() + 30000;
+      while (channel.bufferedAmount > 1024 * 1024) {
+        if (channel.readyState !== 'open' || Date.now() > deadline) throw Error('Transfer stalled. Try again.');
+        await new Promise(resolve => setTimeout(resolve, 15));
+      }
+      const data = await file.slice(pos, pos+16384).arrayBuffer();
+      if (data.byteLength !== Math.min(16384, file.size-pos)) throw Error('File changed while reading.');
+      channel.send(data);
+      const n = Math.floor(99 * (pos+data.byteLength)/file.size);
+      if (n !== last) progress(last = n);
+    }
+  }
+
   public disconnect() {
+    this.closed = true;
     this.pendingCandidates = [];
     this.dataChannel?.close();
     this.peerConnection.close();
@@ -192,5 +222,21 @@ export class JendWebRTC {
         ...msg
       }));
     }
+  }
+}
+
+export async function iceConfiguration(endpoint: string, only = false): Promise<RTCConfiguration> {
+  const direct = [{urls: 'stun:stun.l.google.com:19302'}]
+  try {
+    const response = await fetch(endpoint, { cache: 'no-store', signal: AbortSignal.timeout(4500) })
+    if (!response.ok) throw Error()
+    const {uris, username, password} = await response.json()
+    if (!Array.isArray(uris) || !uris.length || !uris.every(u => typeof u === 'string' && /^turns?:/.test(u)) ||
+        typeof username !== 'string' || !username || typeof password !== 'string' || !password) throw Error()
+    const relays = uris.map(urls => ({urls, username, credential: password}))
+    return {iceServers: only ? relays : [...direct, ...relays], iceTransportPolicy: only ? 'relay' : 'all'}
+  } catch {
+    if (only) throw Error('Relay unavailable. Try again later.')
+    return {iceServers: direct}
   }
 }

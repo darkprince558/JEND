@@ -1,5 +1,6 @@
 import { makeWebCode, receiveArgument } from '../lib/transferCode';
-import React, { useState, useCallback, useRef } from 'react';
+import { receiveOne, saveIncoming } from '../lib/incomingTransfer';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { JendWebRTC } from '../lib/webrtc';
 import { generate3WordCode } from '../lib/petname';
 
@@ -13,6 +14,7 @@ export function useTerminal() {
   const [isProcessing, setIsProcessing] = useState(false);
   const webrtcRef = useRef<JendWebRTC | null>(null);
 
+  useEffect(() => () => webrtcRef.current?.disconnect(), []);
   const clear = useCallback(() => {
     setHistory([]);
   }, []);
@@ -37,11 +39,10 @@ export function useTerminal() {
           resolve(file || null);
           input.remove();
         };
+        input.oncancel = () => resolve(null);
         input.click();
       });
     };
-
-    const CHUNK_SIZE = 16384; // 16KB chunks to avoid WebRTC max message size issues
 
     // If there's an active WebRTC session, allow them to 'exit'
     if (webrtcRef.current && cmd === 'exit') {
@@ -85,35 +86,21 @@ export function useTerminal() {
           const rtc = new JendWebRTC();
           webrtcRef.current = rtc;
           
-          rtc.onSignalDebug = (msg: any) => printRaw(`\x1b[90m[debug]\x1b[0m ${msg}`);
-          rtc.onError = (err: any) => printRaw(`\x1b[31m[error]\x1b[0m ${err}`);
+          rtc.onSignalDebug = (msg ) => printRaw(`\x1b[90m[debug]\x1b[0m ${msg}`);
+          rtc.onError = (err ) => printRaw(`\x1b[31m[error]\x1b[0m ${err}`);
           rtc.onDataChannelOpen = async () => {
              printRaw(`\x1b[32m[success]\x1b[0m Connected to receiver! Starting transfer...`);
              
-             const totalChunks = Math.ceil(file.size / CHUNK_SIZE);
-             
-             // Send metadata first
-             rtc.sendData(JSON.stringify({ 
-               type: 'file-meta', 
-               name: file.name, 
-               size: file.size, 
-               totalChunks 
-             }));
-
-             // Send file chunks
-             for (let i = 0; i < totalChunks; i++) {
-               const start = i * CHUNK_SIZE;
-               const end = Math.min(start + CHUNK_SIZE, file.size);
-               const chunk = file.slice(start, end);
-               const buffer = await chunk.arrayBuffer();
-               rtc.sendData(buffer);
-             }
-
-             printRaw(`\x1b[32m[success]\x1b[0m File transfer complete!`);
+             try { await rtc.sendFile(file, () => {}); printRaw('Data sent. Waiting for browser receipt.'); }
+             catch { printRaw('Transfer interrupted. Check both devices.'); }
           };
-          
-          rtc.onMessageReceived = (data: any) => printRaw(`\x1b[36m[peer]\x1b[0m ${data}`);
-
+          rtc.onMessageReceived = data => {
+            if (typeof data !== 'string') return;
+            try {
+              const msg = JSON.parse(data);
+              if (msg.type === 'received' && msg.size === file.size) printRaw('Received in the other browser.');
+            } catch { printRaw('Unknown response.'); }
+          };
           try {
             printRaw(`Connecting to signaling server...`);
             const code = mode === 'CLI' ? generate3WordCode() : makeWebCode();
@@ -121,8 +108,8 @@ export function useTerminal() {
             
             printRaw(`Waiting for receiver... (Code: \x1b[32m${code}\x1b[0m)`);
             await rtc.startAsSender();
-          } catch (e: any) {
-            printRaw(`\x1b[31m[error]\x1b[0m ${e.message}`);
+          } catch (e ) {
+            printRaw(`\x1b[31m[error]\x1b[0m ${e instanceof Error ? e.message : 'Connection failed'}`);
           }
           
           setIsProcessing(false);
@@ -140,57 +127,15 @@ export function useTerminal() {
              const rtc = new JendWebRTC();
              webrtcRef.current = rtc;
              
-             rtc.onSignalDebug = (msg: any) => printRaw(`\x1b[90m[debug]\x1b[0m ${msg}`);
-             rtc.onError = (err: any) => printRaw(`\x1b[31m[error]\x1b[0m ${err}`);
-             let receivedChunks: ArrayBuffer[] = [];
-             let expectedChunks = 0;
-             let incomingFileName = 'download';
-             
-             rtc.onDataChannelOpen = () => {
-                printRaw(`\x1b[32m[success]\x1b[0m Connected to sender! Waiting for file...`);
-             };
-             rtc.onMessageReceived = (data: any) => {
-                if (typeof data === 'string') {
-                  try {
-                    const parsed = JSON.parse(data);
-                    if (parsed.type === 'file-meta') {
-                      incomingFileName = parsed.name;
-                      expectedChunks = parsed.totalChunks;
-                      printRaw(`Receiving: ${incomingFileName} (${(parsed.size / 1024).toFixed(2)} KB)`);
-                      receivedChunks = [];
-                    } else if (parsed.type === 'text') {
-                      printRaw(`\x1b[36m[peer text]\x1b[0m ${parsed.payload}`);
-                    }
-                  } catch {
-                    printRaw(`\x1b[36m[peer raw string]\x1b[0m ${data}`);
-                  }
-                } else if (data instanceof ArrayBuffer) {
-                  // It's a binary chunk
-                  receivedChunks.push(data);
-                  
-                  if (receivedChunks.length === expectedChunks) {
-                    printRaw(`\x1b[32m[success]\x1b[0m Transfer complete. Assembling file...`);
-                    const blob = new Blob(receivedChunks);
-                    const url = URL.createObjectURL(blob);
-                    
-                    // Create a simulated click to download the file natively
-                    const a = document.createElement('a');
-                    a.href = url;
-                    a.download = incomingFileName;
-                    document.body.appendChild(a);
-                    a.click();
-                    document.body.removeChild(a);
-                    URL.revokeObjectURL(url);
-                    
-                    printRaw(`\x1b[32m[download complete]\x1b[0m Saved ${incomingFileName} to your computer.`);
-                  }
-                }
-             };
-
+             rtc.onSignalDebug = (msg ) => printRaw(`\x1b[90m[debug]\x1b[0m ${msg}`);
+             rtc.onError = (err ) => printRaw(`\x1b[31m[error]\x1b[0m ${err}`);
+             receiveOne(rtc, () => {}, item => {
+               printRaw(React.createElement('button', { className: 'btn-pixel', onClick: () => saveIncoming(item) }, 'Save ' + item.name));
+             }, printRaw, size => rtc.sendData(JSON.stringify({type:'received',size})));
              try {
                 await rtc.connectSignalingServer(code, false);
-             } catch (e: any) {
-                printRaw(`\x1b[31m[error]\x1b[0m ${e.message}`);
+             } catch (e ) {
+                printRaw(`\x1b[31m[error]\x1b[0m ${e instanceof Error ? e.message : 'Connection failed'}`);
              }
 
              setIsProcessing(false);

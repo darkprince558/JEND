@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { motion } from 'motion/react';
-import { cn, ScreenHeader } from '../ui/Shared';
+import { cn } from '../../lib/cn';
+import { ScreenHeader } from '../ui/Shared';
 import { QRCodeSVG } from 'qrcode.react';
 
 export type QRMode = 'LOCAL' | 'CLOUD';

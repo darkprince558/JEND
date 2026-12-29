@@ -1,31 +1,16 @@
-import { useState, useEffect } from 'react';
-import { QuickStart } from './QuickStart';
-import Device from './components/retro/Device';
-import { CleanMobileApp } from './components/mobile/CleanMobileApp';
-import { MobileHome } from './components/mobile/MobileHome';
+import { lazy, Suspense } from 'react'
+import { TransferDesk } from './TransferDesk'
+
+const Chat = lazy(() => import('./components/screens/ConnectScreen').then(m => ({default:m.ConnectScreen})))
+const Console = lazy(() => import('./components/retro/Device'))
+const Phone = lazy(() => import('./components/mobile/CleanMobileApp').then(m => ({default: m.CleanMobileApp})))
+const Guide = lazy(() => import('./QuickStart').then(m => ({default:m.QuickStart})))
 
 export default function App() {
-  const path = window.location.pathname;
-
-  if (path === '/qr-help') return <QuickStart />;
-
-  // QR/CLI-initiated routes always get the clean mobile UI
-  if (path.startsWith('/u/') || path.startsWith('/d/') || path.startsWith('/c/')) {
-    return <CleanMobileApp />;
-  }
-
-  // For the root path, detect mobile viewport
-  const [isMobile, setIsMobile] = useState(() => window.innerWidth <= 768);
-
-  useEffect(() => {
-    const handleResize = () => setIsMobile(window.innerWidth <= 768);
-    window.addEventListener('resize', handleResize);
-    return () => window.removeEventListener('resize', handleResize);
-  }, []);
-
-  if (isMobile) {
-    return <MobileHome />;
-  }
-
-  return <Device />;
+  const path = location.pathname
+  return <Suspense fallback={<p role="status" className="p-6 font-sans">Opening JEND…</p>}>
+    {path === '/qr-help' ? <Guide/> : /^\/(u|d|c)\//.test(path) ? <Phone/> :
+      path === '/connect' ? <main className="chat-view"><a href="/">← Back to transfers</a><section><Chat/></section></main> :
+      path === '/console' ? <Console/> : <TransferDesk/>}
+  </Suspense>
 }

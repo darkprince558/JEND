@@ -1,6 +1,6 @@
 
 import { motion } from 'motion/react';
-import { cn } from '../ui/Shared';
+import { cn } from '../../lib/cn';
 
 export type CodeMode = 'WEB' | 'CLI';
 

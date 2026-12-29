@@ -1,6 +1,6 @@
 import React from 'react';
 import { motion } from 'motion/react';
-import { cn } from '../ui/Shared';
+import { cn } from '../../lib/cn';
 
 export type Tab = 'TERMINAL' | 'SEND' | 'RECV' | 'QR' | 'CONNECT' | 'INSTALL' | 'GUIDE' | 'SYSTEM';
 const TABS: Tab[] = ['TERMINAL', 'SEND', 'RECV', 'QR', 'CONNECT', 'INSTALL', 'GUIDE', 'SYSTEM'];

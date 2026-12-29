@@ -1,10 +1,4 @@
-import { clsx, type ClassValue } from 'clsx';
-import { twMerge } from 'tailwind-merge';
-
-export function cn(...inputs: ClassValue[]) {
-  return twMerge(clsx(inputs));
-}
-
+import { cn } from '../../lib/cn'
 export type CodeMode = 'WEB' | 'CLI';
 
 export function CodeModeToggle({ mode, setMode }: { mode: CodeMode; setMode: (m: CodeMode) => void }) {
@@ -38,7 +32,7 @@ export function CodeModeToggle({ mode, setMode }: { mode: CodeMode; setMode: (m:
   );
 }
 
-export type StatusType = 'IDLE' | 'CONNECTING' | 'TRANSFERRING' | 'CONNECTED' | 'ERROR' | 'COMPLETE';
+export type StatusType = 'IDLE' | 'CONNECTING' | 'TRANSFERRING' | 'DISCONNECTED' | 'CONNECTED' | 'ERROR' | 'COMPLETE';
 
 export function StatusPill({ status }: { status: StatusType }) {
   const isBlinking = status === 'CONNECTING' || status === 'TRANSFERRING';
