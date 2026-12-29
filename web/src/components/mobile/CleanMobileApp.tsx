@@ -1,3 +1,4 @@
+import {ShareFile} from '../../ShareFile'
 import { uploadIssue } from '../../uploadResult';
 import { downloadBlob } from '../../downloadBlob';
 import React, { useState, useEffect, useRef } from 'react';
@@ -36,6 +37,7 @@ export function CleanMobileApp() {
   const [, direction, token] = location.pathname.split('/');
   const mode: AppMode = !token ? 'scan' : direction === 'u' ? 'send' : direction === 'd' ? 'receive' : direction === 'c' ? 'connect' : 'scan';
   const [sendState, setSendState] = useState<SendState>('idle');
+  const [saved,setSaved]=useState<Blob>()
   const [receiveState, setReceiveState] = useState<ReceiveState>('incoming');
   const [payloadType, setPayloadType] = useState<PayloadType>('file');
   const [progress, setProgress] = useState(0);
@@ -192,6 +194,7 @@ export function CleanMobileApp() {
     try {
       const response = await fetch(`${routeBase}/download`);
       const blob = await downloadBlob(response, fileInfo.size, setProgress);
+      setSaved(blob);
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
@@ -472,6 +475,7 @@ export function CleanMobileApp() {
                     <PixelIcon Icon={CheckboxOn} className="w-5 h-5" />
                     Download again
                   </button>
+                  {saved&&<ShareFile blob={saved} name={fileInfo?.name||'download'}/>}
                 </div>
               )}
             </div>

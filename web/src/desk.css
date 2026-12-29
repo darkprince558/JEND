@@ -70,3 +70,5 @@
 .chat-view input{min-width:0}
 .chat-view .text-glow{ text-shadow:none }
 @media(max-width:520px){.chat-view{padding:12px}.chat-view .text-2xl{font-size:17px}.chat-view .text-3xl{font-size:20px}.chat-view .text-xl{font-size:16px}.chat-view .space-x-2 input{width:13%;height:48px}.chat-view form input{width:60px}}
+.desk .intro a.near-link{display:flex;width:fit-content;margin-top:12px}
+@media(max-width:740px){.desk .intro a.near-link{margin:6px auto 0}}

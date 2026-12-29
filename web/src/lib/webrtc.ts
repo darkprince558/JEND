@@ -80,7 +80,7 @@ export class JendWebRTC {
 
     const env = import.meta.env;
     const local = ['localhost','127.0.0.1','[::1]'].includes(window.location.hostname);
-    const wsUrl = env?.VITE_SIGNAL_URL || (local ? 'ws://127.0.0.1:8080/ws' : 'wss://signaler.jend.app/ws');
+    const wsUrl = env?.VITE_SIGNAL_URL || (local ? 'ws://127.0.0.1:8080/ws' : 'wss://'+window.location.host+'/api/ws');
     if (env?.VITE_TURN_AUTH_URL) {
       const config = await iceConfiguration(env.VITE_TURN_AUTH_URL, env.VITE_RELAY_ONLY === 'true');
       if (!this.closed) this.peerConnection.setConfiguration(config);

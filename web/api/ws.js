@@ -1,0 +1,82 @@
+// Short-lived signaling only. No file data, message history, room listings
+// or persisted SDP. Clients can keep using their established data channel.
+import { createServer } from 'node:http'
+import { WebSocketServer, WebSocket } from 'ws'
+
+const rooms = new Map()
+const server = createServer((_req, res) => {
+  res.writeHead(426, { 'Cache-Control': 'no-store', Upgrade: 'websocket' })
+  res.end('JEND signaling requires a WebSocket.')
+})
+const ws = new WebSocketServer({ noServer: true, maxPayload: 65536, perMessageDeflate: false })
+server.on('upgrade', (req, socket, head) => {
+  const { origin, host } = req.headers
+  const local = /^(127\.0\.0\.1|localhost):\d+$/.test(host)
+  if (
+    req.url?.split('?')[0] !== '/api/ws' ||
+    ws.clients.size >= 256 ||
+    (origin &&
+      origin !== 'https://' + host &&
+      !(local && /^http:\/\/(127\.0\.0\.1|localhost):[0-9]+$/.test(origin)))
+  ) {
+    socket.destroy()
+    return
+  }
+  ws.handleUpgrade(req, socket, head, (s) => ws.emit('connection', s, req))
+})
+ws.on('connection', (socket) => {
+  let room,
+    peers,
+    frames = 0
+  const timeout = setTimeout(() => socket.terminate(), 10000)
+  let expiry
+  socket.on('error', () => socket.terminate())
+  socket.on('close', () => {
+    clearTimeout(timeout)
+    clearTimeout(expiry)
+    if (!peers) return
+    peers.delete(socket)
+    if (rooms.get(room) === peers) rooms.delete(room)
+    // Do not replace a disconnected participant in a negotiated pair.
+    for (const other of peers) other.close(1000)
+  })
+  socket.on('message', (raw, binary) => {
+    try {
+      if (binary || ++frames > 160) return socket.close(1008)
+      const msg = JSON.parse(raw.toString())
+      if (!peers) {
+        if (
+          msg.type !== 'join' ||
+          typeof msg.room !== 'string' ||
+          !/^([a-zA-Z0-9]{6}|[a-z]{1,24}-[a-z]{1,24}-[a-z]{1,24})$/.test(msg.room)
+        )
+          return socket.close(1008)
+        const group = rooms.get(msg.room) || new Set()
+        if (group.size >= 2) return socket.close(1008)
+        room = msg.room
+        peers = group
+        peers.add(socket)
+        rooms.set(room, peers)
+        clearTimeout(timeout)
+        expiry = setTimeout(() => socket.close(1000), 270000)
+        if (peers.size === 2) for (const peer of peers) peer.send('{"type":"peer-joined"}')
+        return
+      }
+      if (
+        msg.room !== room ||
+        !['candidate', 'offer', 'answer'].includes(msg.type) ||
+        !msg.payload ||
+        typeof msg.payload !== 'object'
+      )
+        return socket.close(1008)
+      for (const peer of peers)
+        if (peer !== socket && peer.readyState === WebSocket.OPEN) {
+          if (peer.bufferedAmount > 262144) return socket.close(1008)
+          peer.send(JSON.stringify({ type: msg.type, payload: msg.payload }))
+        }
+    } catch {
+      socket.close(1008)
+    }
+  })
+})
+export default server

@@ -1,9 +1,11 @@
+import {ShareFile} from './ShareFile'
 import { useEffect, useRef, useState } from 'react'
 import { ArrowDownLeft, ArrowUpRight, Check, Copy, File, FileText, Link, QrCode, Terminal, X } from 'lucide-react'
 import { QRCodeSVG } from 'qrcode.react'
 import { JendWebRTC } from './lib/webrtc'
 import { makeWebCode, receiveArgument, webCodeFromLink } from './lib/transferCode'
 import { receiveOne, saveIncoming, type Incoming } from './lib/incomingTransfer'
+import {bundle,chooseFolder} from './lib/bundle'
 import './desk.css'
 
 type Phase = 'idle' | 'opening' | 'waiting' | 'moving' | 'received' | 'sent' | 'error'
@@ -27,7 +29,7 @@ function Folder() {
 export function TransferDesk({embedded}:{embedded?:'send'|'receive'}) {
   const [sending, setSending] = useState(embedded ? embedded==='send' : location.pathname!=='/receive')
   const [phase, setPhase] = useState<Phase>('idle')
-  const [room,setRoom] = useState(() => webCodeFromLink(location.pathname,location.search))
+  const [room,setRoom] = useState(() => webCodeFromLink(location.pathname,location.hash.startsWith('#code=')?location.hash.slice(1):location.search))
   const [textMode,setTextMode]=useState(false)
   const [text,setText]=useState('')
   const [file,setFile]=useState<File>()
@@ -36,12 +38,14 @@ export function TransferDesk({embedded}:{embedded?:'send'|'receive'}) {
   const [progress,setProgress]=useState(0)
   const [drag,setDrag]=useState(false)
   const [copied,setCopied]=useState('')
-  const [seconds,setSeconds]=useState(600)
+  const [seconds,setSeconds]=useState(240)
+  const [packing,setPacking]=useState(false)
+  const [count,setCount]=useState(0)
   const picker=useRef<HTMLInputElement>(null)
   const rtc=useRef<JendWebRTC|null>(null)
   const stop=useRef<()=>void>(()=>{})
   const size=textMode ? new TextEncoder().encode(text).length : file?.size
-  const url=location.origin+'/receive?code='+encodeURIComponent(room)
+  const url=location.origin+'/receive#code='+encodeURIComponent(room)
   const busy=phase==='opening'||phase==='waiting'||phase==='moving'
   useEffect(()=>()=>stop.current(),[])
   useEffect(()=>{
@@ -54,12 +58,13 @@ export function TransferDesk({embedded}:{embedded?:'send'|'receive'}) {
     stop.current();setPhase('idle');setError('');setResult(undefined);setCopied('');setProgress(0)
     if(clear){setRoom('');setFile(undefined);setText('')}
   }
-  function select(files:FileList|null){
-    if(!files?.length)return
-    if(files.length!==1||files[0].size>512*1024*1024){
-      setError('Choose one file up to 512 MB. Use the CLI for folders or larger files.');setFile(undefined);return
-    }
-    setFile(files[0]);setError('')
+  async function select(files:FileList|null){
+    if(!files?.length||packing)return
+    const list=Array.from(files)
+    setFile(undefined);setError('');setPacking(true)
+    try{setFile(await bundle(list));setCount(list.length)}
+    catch(e){setError(e instanceof Error?e.message:'Could not read these files.')}
+    finally{setPacking(false)}
   }
   async function copy(value:string,label:string) {
     try{await navigator.clipboard.writeText(value);setCopied(label);setTimeout(()=>setCopied(''),2000)}
@@ -70,13 +75,13 @@ export function TransferDesk({embedded}:{embedded?:'send'|'receive'}) {
     const code=sending?makeWebCode():receiveArgument(room)
     if(!code){setError('Enter the six characters exactly as shown, or a three-word web room.');return}
     if(sending&&textMode&&(size ?? 0)>48000){setError('Keep text under 48 KB or send a file.');return}
-    reset(false);setRoom(code);setSeconds(600);setPhase('opening')
+    reset(false);setRoom(code);setSeconds(240);setPhase('opening')
     let peer:JendWebRTC
     try{peer=new JendWebRTC()}catch{setPhase('error');setError('This browser cannot start WebRTC. Try a recent browser.');return}
     rtc.current=peer
     const active=()=>rtc.current===peer
     const fail=(message:string)=>{if(active()){stop.current();setPhase('error');setError(message)}}
-    const expires=Date.now()+600000
+    const expires=Date.now()+240000
     let deadline=setTimeout(()=>fail('Connection timed out. Check your network and try again.'),15000)
     const countdown=setInterval(()=>{
       const left=Math.ceil((expires-Date.now())/1000)
@@ -138,6 +143,7 @@ export function TransferDesk({embedded}:{embedded?:'send'|'receive'}) {
         <h1>Move files.<br/><em>Keep it simple.</em></h1>
         <p>Send a file or a note straight to another browser. No account needed.</p>
         <a href="/connect"><span>↔</span> Open a two-way chat</a>
+        <a href="/nearby" className="near-link"><span>◎</span> Nearby devices</a>
       </section>}
       <section className="transfer" aria-label="Transfer">
         {!embedded&&<div className="switcher">{[true,false].map(send=>
@@ -149,11 +155,12 @@ export function TransferDesk({embedded}:{embedded?:'send'|'receive'}) {
           {idle&&sending&&<>
             <div className="formats">{['File','Text'].map((label,i)=><button key={label} aria-pressed={textMode===!!i} onClick={()=>{setTextMode(!!i);setError('')}}>{i?<FileText/>:<File/>}{label}</button>)}</div>
             {textMode?<textarea aria-label="Text to send" placeholder="Type or paste a note…" value={text} onChange={e=>setText(e.target.value)}/>:
-              <><input type="file" hidden ref={picker} onChange={e=>{select(e.target.files);e.target.value=''}}/>
-              <button className={'drop'+(drag?' hover':'')} onClick={()=>picker.current?.click()} onDragOver={e=>{e.preventDefault();setDrag(true)}} onDragLeave={()=>setDrag(false)} onDrop={e=>{e.preventDefault();setDrag(false);select(e.dataTransfer.files)}}>
-                <Folder/><strong>{file?file.name:'Drop a file here'}</strong>
-                <span>{file?bytes(file.size)+' · Choose another file':'or browse this device'}</span>
+              <><input type="file" multiple hidden ref={picker} onChange={e=>{select(e.target.files);e.target.value=''}}/>
+              <button className={'drop'+(drag?' hover':'')} disabled={packing} onClick={()=>picker.current?.click()} onDragOver={e=>{e.preventDefault();setDrag(true)}} onDragLeave={()=>setDrag(false)} onDrop={e=>{e.preventDefault();setDrag(false);select(e.dataTransfer.files)}}>
+                <Folder/><strong>{packing?'Preparing files…':file?file.name:'Drop files here'}</strong>
+                <span>{file?bytes(file.size)+(count>1?' · '+count+' files':''):'or browse this device'}</span>
               </button></>}
+            {!file&&!textMode&&<button className="plain" disabled={packing} onClick={()=>chooseFolder(select)}>Choose a folder</button>}
             {file&&!textMode&&<button className="plain" onClick={()=>setFile(undefined)}><X/>Remove file</button>}
             <button className="primary" disabled={textMode?!text.trim():!file} onClick={begin}>Create transfer code <ArrowUpRight/></button>
           </>}
@@ -168,13 +175,13 @@ export function TransferDesk({embedded}:{embedded?:'send'|'receive'}) {
             <div className="pair"><QRCodeSVG value={url} size={112}/><div><strong>{room}</strong><small>Expires in {Math.floor(seconds/60)}:{String(seconds%60).padStart(2,'0')}</small></div></div>
             <div className="formats">{['Code','Link'].map((label,i)=><button key={label} onClick={()=>copy(i?url:room,label)}>{copied===label?<><Check/>Copied</>:<>{i?<Link/>:<Copy/>}Copy {label.toLowerCase()}</>}</button>)}</div></>:<><h2>Looking for the sender…</h2><p>Keep both tabs open.</p></>)}
             {phase==='moving'&&<><h2>{progress===99&&sending?'Confirming receipt…':(sending?'Sending':'Receiving')+' · '+progress+'%'}</h2><progress value={progress} max={100}/></>}
-            {phase==='received'&&result&&<><h2>Ready to save</h2><p>{result.name} · {bytes(result.blob.size)}</p><button className="primary" onClick={()=>saveIncoming(result)}>Save file <ArrowDownLeft/></button></>}
+            {phase==='received'&&result&&<><h2>Ready to save</h2><p>{result.name} · {bytes(result.blob.size)}</p><button className="primary" onClick={()=>saveIncoming(result)}>Save file <ArrowDownLeft/></button><ShareFile {...result}/></>}
             {phase==='sent'&&<><h2>Received in the other browser</h2><p>The recipient can now save a copy to their device.</p></>}
           </div>
           {!idle&&<button className="plain" onClick={()=>reset(!busy)}>{busy?'Cancel transfer':sending?'Send another':'Done'}</button>}
           {error&&<p role="alert">{error}</p>}
         </div>
-        <footer>{busy?'Keep this tab open. Share the code privately.':sending?'One file up to 512 MB or a short note.':'Save only files you expect.'}</footer>
+        <footer>{busy?'Keep this tab open. Share the code privately.':sending?'Single file up to 512 MiB · ZIP batches up to 128 MiB':'Save only files you expect.'}</footer>
       </section>
     </div>
   </main>

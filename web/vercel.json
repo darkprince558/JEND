@@ -1,6 +1,21 @@
 {
+  "functions": { "api/ws.js": { "maxDuration": 300 } },
   "rewrites": [
-    { "source": "/(.*s)", "destination": "/$1" },
-    { "source": "/(.*)", "destination": "/index.html" }
+    { "source": "/receive", "destination": "/index.html" },
+    { "source": "/nearby", "destination": "/index.html" },
+    { "source": "/connect", "destination": "/index.html" },
+    { "source": "/console", "destination": "/index.html" },
+    { "source": "/qr-help", "destination": "/index.html" },
+    { "source": "/(u|c|d)/:token", "destination": "/index.html" }
+  ],
+  "headers": [
+    {
+      "source": "/(.*)",
+      "headers": [
+        { "key": "Referrer-Policy", "value": "no-referrer" },
+        { "key": "X-Content-Type-Options", "value": "nosniff" },
+        { "key": "X-Frame-Options", "value": "DENY" }
+      ]
+    }
   ]
 }

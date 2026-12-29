@@ -1,0 +1,217 @@
+.desk.nearby {
+  padding-bottom: 6rem;
+}
+.nearby .nearbody,
+.nearby header {
+  width: min(100%, 1000px);
+  margin: 0 auto;
+}
+.nearby .identity,
+.nearby .tools,
+.nearby .subtitle,
+.nearby summary,
+.nearby label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.nearby .identity {
+  max-width: 60%;
+  overflow-wrap: anywhere;
+  font-size: 15px;
+}
+.nearby .dot {
+  width: 9px;
+  height: 9px;
+  background: #269566;
+  border-radius: 50%;
+}
+.nearby .nearbody {
+  padding-top: 26px;
+  overflow-wrap: anywhere;
+}
+.nearby .columns {
+  display: grid;
+  grid-template-columns: 1fr 1.1fr;
+  gap: 22px;
+  align-items: start;
+}
+.nearby .columns > div {
+  min-width: 0;
+}
+.nearby h1 {
+  font-size: clamp(48px, 5vw, 64px);
+}
+.nearby h1 span,
+.nearby h2 span {
+  color: var(--purple);
+}
+.nearby h2 {
+  font-size: 20px;
+  letter-spacing: -0.5px;
+  font-weight: 650;
+}
+.nearby .sheet {
+  border-radius: 20px;
+  border: 1px solid #d8d1e6;
+  background: #fff;
+  padding: 24px;
+  box-shadow: 0 4px 0 #e9e3f5;
+  margin: 0 0 20px;
+}
+.nearby .invite {
+  border-color: #9569ef;
+  background: #fbf9ff;
+}
+.nearby p,
+.nearby label,
+.nearby small,
+.nearby summary {
+  display: flex;
+  color: var(--muted);
+  font-size: 14px;
+  margin: 10px 0 14px;
+}
+.nearby .subtitle {
+  font-size: 16px;
+  margin: 12px 0 28px;
+}
+.nearby .empty {
+  padding: 24px 0;
+}
+.nearby label {
+  flex-wrap: nowrap;
+  align-items: flex-start;
+}
+.nearby input[type='checkbox'] {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  accent-color: var(--purple);
+}
+.nearby button:not(.drop) {
+  padding: 9px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  min-height: 42px;
+  font-size: 14px;
+}
+.nearby button:hover:enabled,
+.nearby button[aria-pressed='true'] {
+  color: #5725c9;
+  border-color: #b99af6;
+  background: #f4efff;
+}
+.nearby button.solid {
+  background: #6638df;
+  color: white;
+}
+.nearby button.solid:hover:enabled {
+  background: #5628bb;
+  color: white;
+}
+.nearby button:disabled {
+  opacity: 0.55;
+}
+.nearby button.send {
+  width: 100%;
+  font-size: 16px;
+  min-height: 52px;
+  margin: 18px 0 6px;
+}
+.nearby .tools {
+  margin: 8px 0 12px;
+}
+.nearby .device,
+.nearby .event {
+  border-block-start: 1px solid var(--line);
+  margin-top: 14px;
+  padding-top: 14px;
+}
+.nearby .event {
+  font-size: 14px;
+}
+.nearby .pick {
+  width: 100%;
+  justify-content: flex-start;
+  text-align: left;
+}
+.nearby .pick > span {
+  flex: 1;
+  min-width: 0;
+}
+.nearby .pick span svg {
+  display: inline-block;
+  margin-left: 6px;
+}
+.nearby small {
+  font-size: 13px;
+  margin: 3px 0;
+}
+.nearby summary {
+  cursor: pointer;
+  font-weight: 540;
+  justify-content: space-between;
+  min-height: 32px;
+  margin-bottom: 2px;
+}
+.nearby code,
+.nearby pre {
+  display: block;
+  background: #f5f2fa;
+  border-radius: 8px;
+  padding: 10px;
+  color: #443c5d;
+  font-size: 13px;
+  white-space: pre-wrap;
+  word-break: break-all;
+  margin: 12px 0;
+}
+.nearby pre {
+  max-height: 180px;
+  overflow: auto;
+}
+.nearby input:not([type='checkbox'], [type='file']),
+.nearby textarea {
+  border: 1px solid #d5cfe3;
+  border-radius: 10px;
+  padding: 12px;
+  width: 100%;
+  font-size: 16px;
+  margin: 10px 0;
+}
+.nearby .problem {
+  color: #99234b;
+}
+.nearby [role='status']:not(:empty) {
+  padding-top: 12px;
+  font-size: 14px;
+  font-weight: 550;
+}
+.nearby .setup {
+  margin-top: 26px;
+  max-width: 610px;
+}
+.nearby .setup a {
+  color: var(--purple);
+}
+@media (max-width: 740px) {
+  .nearby .columns {
+    grid-template-columns: 1fr;
+    gap: 0;
+  }
+  .nearby .nearbody {
+    padding: 6px 0;
+  }
+  .nearby .sheet {
+    padding: 18px;
+  }
+  .nearby .identity {
+    font-size: 13px;
+    justify-content: end;
+  }
+  .nearby .subtitle {
+    font-size: 14px;
+  }
+}
