@@ -1,7 +1,22 @@
-# Vault access from Slave OS
+# Local file Vault preview
+
+Use an interactive terminal for passphrase prompts. Keep a separate backup of the original files until you have verified restoration. There is no account or passphrase recovery.
+
+```sh
+jend vault seal personal.age notes.txt diagram.png
+jend vault list personal.age
+jend vault open personal.age new-folder
+jend vault rekey personal.age rotated.age
+```
+
+Each snapshot contains 1–128 ordinary files up to 32 MiB total. File names and content are packed in a tar stream inside the standard age passphrase format. Choose a unique, high-entropy passphrase. JEND authenticates the archive before listing or extracting it. Restore writes plaintext into a **new** directory. Rekey creates another copy and leaves the old archive accessible by its original passphrase. Protect any old backups.
+
+This local file tool is experimental. It has no credential autofill, password manager, multi-device synchronization, remote unlock or agent access. The separate experimental ledger and share handler below are disconnected from these commands.
+
+## Vault access from Slave OS
 
 **Draft integration contract.** The public project has no Vault specification.
-This package tests the permission boundary for a single item handoff. It ships
+The share handler tests the permission boundary for a single item handoff. It ships
 no CLI command, network endpoint, credential or production wire format.
 The isolated [revision ledger](../internal/vault/ledger.go) can append and restore
 opaque test envelopes using a separate owner checkpoint. It provides no encryption,

@@ -4,6 +4,10 @@ Run `jend` for a quick start, `jend --help` for all commands, or
 `jend send --help` and `jend receive --help` for the full flag lists.
 Only `send` and `receive` open transfer menus without arguments.
 
+## New local commands
+
+Run [`jend nearby`](NEARBY.md) for the device picker, favorites, PINs, trusted file receipt, clipboard handoff and delivery queue. Use [`jend vault`](VAULT.md) for encrypted personal file snapshots. The web app accepts file batches and folders as ZIPs. The CLI web sender prints a QR link for the public site.
+
 ## Choose a transfer
 
 | Goal | On the computer | On the other device |
@@ -13,8 +17,7 @@ Only `send` and `receive` open transfer menus without arguments.
 | iPhone to computer | `jend receive --qr --dir "Trip photos"` | Scan the QR, select the files and upload |
 | Browser on another network | Use `jend receive --qr --qr-mode cloud` for browser uploads | Scan or enter the six-character code on the printed web page |
 
-Keep the sender running. Share codes and URLs privately. A local QR link uses
-HTTP. Use it on a trusted network. Stop sharing with Ctrl+C.
+Keep the sender running. Share codes and URLs privately. Local QR defaults to HTTP on trusted networks. For HTTPS supply `--qr-cert` and `--qr-key`, optionally with a matching `--qr-host`. Stop sharing with Ctrl+C.
 
 ## Direct transfers and discovery
 
