@@ -38,12 +38,13 @@ async function qrPage(t, host, mode, handler, mobile = false) {
   await context.route('**/*', async route => {
     const req = route.request();
     const url = req.url();
-    if (req.resourceType() === 'stylesheet' && new URL(url).hostname === 'fonts.googleapis.com') {
-      return route.abort();
-    }
     try {
       assert.ok(url.startsWith(base), `unexpected origin or token: ${url}`);
       const resource = url.slice(base.length);
+      if (resource === 'logo-arrow.png') {
+        assert.equal(req.method(), 'GET');
+        return await route.fulfill({ path: path.join(dist, resource) });
+      }
       if (resource === '' || /^assets\/[\w.-]+\.(js|css|woff2)$/.test(resource)) {
         return await route.fulfill({ path: path.join(dist, resource || 'index.html') });
       }
