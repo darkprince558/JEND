@@ -47,7 +47,12 @@ func Loopback(ctx context.Context) context.Context {
 // 4. Secure File Transfer (Zipping/Tarring if needed)
 func RunSender(ctx context.Context, p *tea.Program, role ui.Role, filePath, textContent string, isText bool, code string, port string, timeout time.Duration, forceTar, forceZip bool, noHistory bool, turnCfg *transport.CustomTurnConfig, useS3 bool, pair *transport.DirectPair) (finalErr error) {
 	startTime := time.Now()
-	ctx, endSession := context.WithTimeout(ctx, timeout)
+	var endSession context.CancelFunc
+	if ctx.Value(activityKey{}) != nil && !useS3 {
+		ctx, endSession = context.WithCancel(ctx)
+	} else {
+		ctx, endSession = context.WithTimeout(ctx, timeout)
+	}
 	defer endSession()
 	var fileSize int64
 	var fileHash string
@@ -263,10 +268,26 @@ func RunSender(ctx context.Context, p *tea.Program, role ui.Role, filePath, text
 				return
 			}
 		}
-		if _, err := io.Copy(hasher, file); err != nil {
+		n, err := copyForHash(hasher, file, func() error {
+			markActive(ctx)
+			return ctx.Err()
+		})
+		if err == nil && n != fileSize {
+			err = errors.New("file size changed during hashing")
+		}
+		if err != nil {
 			finalErr = err
 			sendMsg(ui.DetailedErrorMsg{Err: fmt.Errorf("failed to hash file: %w", err), Level: ui.LevelFatal})
 			return
+		}
+		if src, ok := file.(*os.File); ok {
+			after, err := src.Stat()
+			if err != nil {
+				return err
+			}
+			if !after.ModTime().Equal(startModTime) || after.Size() != fileSize {
+				return errors.New("source changed during hashing")
+			}
 		}
 		fileHash = fmt.Sprintf("%x", hasher.Sum(nil))
 		// Reset file position for transfer
@@ -546,10 +567,11 @@ func handleConnection(
 	// to avoid QUIC idle timeout during hashing of large files
 
 	meta := map[string]interface{}{
-		"name": fileName,
-		"size": fileSize,
-		"code": code,
-		"hash": fileHash,
+		"name":            fileName,
+		"size":            fileSize,
+		"code":            code,
+		"hash":            fileHash,
+		"verify_progress": fileSize > config.ParallelThreshold,
 	}
 	if isText {
 		meta["type"] = "text"
@@ -569,6 +591,12 @@ func handleConnection(
 	// Wait for Ack OR Range Request
 	sendMsg(ui.StatusMsg("Handshake sent. Waiting for response..."))
 	pType, length, err := protocol.DecodeHeader(stream)
+	// A receiver checks resumed prefixes before requesting ranges and re-reads
+	// the final file before acknowledging. Neither phase implies delivery.
+	for err == nil && pType == protocol.TypeVerifying && length == 0 && fileSize > config.ParallelThreshold {
+		markActive(ctx)
+		pType, length, err = protocol.DecodeHeader(stream)
+	}
 	if err != nil {
 		return false, fmt.Errorf("handshake failed: %v", err)
 	}
@@ -677,6 +705,7 @@ func handleConnection(
 				return false, err
 			}
 
+			markActive(ctx)
 			bytesRemaining -= int64(n)
 		}
 		if bytesRemaining == 0 {

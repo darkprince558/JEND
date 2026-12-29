@@ -94,8 +94,9 @@ func receiveRange(stream io.Reader, dst io.Writer, remaining int64, progress fun
 // Older .partial files have no content identity and are left untouched.
 type stagedFile struct {
 	*os.File
-	dir  string
-	lock *flock.Flock
+	dir    string
+	lock   *flock.Flock
+	onHash func() error
 }
 
 func stageFile(outputDir string, meta FileMeta) (*stagedFile, error) {
@@ -169,10 +170,12 @@ func (f *stagedFile) release() {
 	_ = f.lock.Unlock()
 }
 
-func digestRange(file io.ReaderAt, start, size int64) (string, error) {
+func digestRange(file io.ReaderAt, start, size int64, tick func() error) (string, error) {
 	h := sha256.New()
-	if _, err := io.CopyN(h, io.NewSectionReader(file, start, size), size); err != nil {
+	if n, err := copyForHash(h, io.NewSectionReader(file, start, size), tick); err != nil {
 		return "", err
+	} else if n != size {
+		return "", io.ErrUnexpectedEOF
 	}
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
@@ -185,7 +188,7 @@ func (f *stagedFile) verifyAndPublish(outputDir string, meta FileMeta) (string, 
 	if err != nil {
 		return "", err
 	}
-	got, err := digestRange(f, 0, info.Size())
+	got, err := digestRange(f, 0, info.Size(), f.onHash)
 	if err != nil {
 		return "", err
 	}

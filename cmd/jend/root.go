@@ -132,6 +132,6 @@ func init() {
 
 	// Persistent Flags (Available to all commands)
 	rootCmd.PersistentFlags().BoolVar(&headless, "headless", false, "Run in headless mode (no TUI)")
-	rootCmd.PersistentFlags().DurationVar(&timeout, "timeout", 10*time.Minute, "Time limit for code-based send and receive sessions (e.g. 30s, 10m)")
+	rootCmd.PersistentFlags().DurationVar(&timeout, "timeout", 10*time.Minute, "Set a total deadline (e.g. 30s, 48h). Native transfers otherwise time out only after 10m idle")
 	rootCmd.PersistentFlags().StringVar(&themeFlag, "theme", "auto", "Color theme: auto, dark, or light")
 }

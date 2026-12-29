@@ -68,7 +68,7 @@ func TestArchiveFailureAfterPublication(t *testing.T) {
 		if p, ok := m.(ui.ProgressMsg); ok && p.SentBytes == p.TotalBytes {
 			complete = true
 		}
-	}, 1, true, nil, false)
+	}, 1, true, nil, false, context.Background())
 	if !done || complete || hash != meta.Hash || !errors.Is(err, zip.ErrFormat) {
 		t.Fatalf("done=%v, complete=%v, err=%v", done, complete, err)
 	}

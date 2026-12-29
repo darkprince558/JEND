@@ -237,6 +237,11 @@ func startSender(filePath string, textContent string, isText bool, headless bool
 	if loopbackOnly {
 		ctx = core.Loopback(ctx)
 	}
+	if !useS3 && !rootCmd.PersistentFlags().Changed("timeout") {
+		var stopIdle context.CancelFunc
+		ctx, stopIdle = core.WithNativeIdleTimeout(ctx, timeout)
+		defer stopIdle()
+	}
 	if headless {
 		fmt.Printf("Code: %s\n", code)
 		return core.RunSender(ctx, nil, ui.RoleSender, filePath, textContent, isText, code, port, timeout, forceTar, forceZip, noHistory, turnCfg, useS3, pair)

@@ -231,7 +231,7 @@ func TestDownloadStateResumption(t *testing.T) {
 				if p, ok := m.(ui.ProgressMsg); ok && p.SentBytes == p.TotalBytes {
 					complete = true
 				}
-			}, 4, true, nil, false)
+			}, 4, true, nil, false, context.Background())
 			if senderErr := <-result; senderErr != nil {
 				t.Fatal(senderErr)
 			}

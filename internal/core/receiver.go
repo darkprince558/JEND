@@ -35,6 +35,9 @@ import (
 // 5. Checksum Verification
 func RunReceiver(parent context.Context, p *tea.Program, code string, host string, port string, outputDir string, autoUnzip bool, noClipboard bool, noHistory bool, concurrency int, turnCfg *transport.CustomTurnConfig, autoApprove bool, pair *transport.DirectPair) (finalErr error) {
 	sendMsg := func(msg tea.Msg) {
+		if _, ok := msg.(ui.ProgressMsg); ok {
+			markActive(parent)
+		}
 		if p != nil {
 			p.Send(msg)
 		} else {
@@ -285,7 +288,7 @@ func RunReceiver(parent context.Context, p *tea.Program, code string, host strin
 		}
 
 		// Handle Session
-		done, size, hash, err := handleReceiveSession(conn, stream, code, outputDir, autoUnzip, noClipboard, sendMsg, concurrency, autoApprove, p, pair != nil)
+		done, size, hash, err := handleReceiveSession(conn, stream, code, outputDir, autoUnzip, noClipboard, sendMsg, concurrency, autoApprove, p, pair != nil, ctx)
 		stopClose()
 		fileSize = size
 		fileHash = hash
@@ -333,7 +336,7 @@ func handleReceiveSession(
 	sendMsg func(tea.Msg),
 	concurrency int,
 	autoApprove bool,
-	p *tea.Program, requireReceipt bool,
+	p *tea.Program, requireReceipt bool, ctx context.Context,
 ) (bool, int64, string, error) {
 	var fileSize int64
 	var fileHash string
@@ -424,6 +427,18 @@ func handleReceiveSession(
 		return false, fileSize, "", fmt.Errorf("%w: stage download: %w", errReceive, err)
 	}
 	defer f.release()
+	lastReport := time.Now()
+	f.onHash = func() error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		markActive(ctx)
+		if meta.VerifyProgress && time.Since(lastReport) >= 30*time.Second {
+			lastReport = time.Now()
+			return protocol.EncodeHeader(stream, protocol.TypeVerifying, 0)
+		}
+		return nil
+	}
 	parallel := meta.Size > config.ParallelThreshold
 	if parallel {
 		err = downloadParallel(conn, f, meta, sendMsg, code, concurrency)

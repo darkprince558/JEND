@@ -18,6 +18,7 @@ import (
 	"github.com/darkprince558/jend/internal/core"
 	"github.com/darkprince558/jend/internal/osutils"
 	"github.com/darkprince558/jend/internal/signaling"
+	"github.com/darkprince558/jend/internal/transfer"
 	"github.com/darkprince558/jend/internal/transport"
 	"github.com/darkprince558/jend/internal/ui"
 	"github.com/spf13/cobra"
@@ -130,7 +131,7 @@ Use --qr without a code to let a phone upload to this computer.`,
 			if err != nil {
 				return err
 			}
-			ctx, cancel := context.WithTimeout(context.Background(), timeout)
+			ctx, cancel := receiverSession(code)
 			defer cancel()
 			return core.RunReceiver(ctx, nil, code, recHost, flagPort, outputDir, false, true, true, concurrency, nil, true, pair)
 		}
@@ -190,10 +191,17 @@ func init() {
 	receiveCmd.Flags().StringVar(&recQRMode, "qr-mode", "local", "QR transfer mode: local or cloud")
 }
 
+func receiverSession(code string) (context.Context, context.CancelFunc) {
+	if rootCmd.PersistentFlags().Changed("timeout") || strings.HasPrefix(strings.ToLower(code), transfer.Prefix) {
+		return context.WithTimeout(context.Background(), timeout)
+	}
+	return core.WithNativeIdleTimeout(context.Background(), timeout)
+}
+
 // startReceiver initializes the receiver process.
 // It connects using the provided code and starts the TUI or Headless mode.
 func startReceiver(code string, headless bool, host string, port string, outputDir string, autoUnzip bool, noClipboard bool, noHistory bool, concurrency int, turnCfg *transport.CustomTurnConfig, autoApprove bool) error {
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	ctx, cancel := receiverSession(code)
 	defer cancel()
 	run := func(p *tea.Program) error {
 		return core.RunReceiver(ctx, p, code, host, port, outputDir, autoUnzip, noClipboard, noHistory, concurrency, turnCfg, autoApprove, nil)

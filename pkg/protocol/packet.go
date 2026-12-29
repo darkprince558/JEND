@@ -14,6 +14,7 @@ const (
 	TypeError     = 4 // Error signal
 	TypeCancel    = 5 // Sender cancellation signal
 	TypeRangeReq  = 6 // Parallel stream range request
+	TypeVerifying = 7 // Optional authenticated progress while checking disk contents
 )
 
 // PacketHeader represents the fixed-size header for every packet
