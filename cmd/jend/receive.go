@@ -163,6 +163,7 @@ Use --qr without a code to let a phone upload to this computer.`,
 }
 
 func init() {
+	registerQRTransport(receiveCmd)
 	rootCmd.AddCommand(receiveCmd)
 
 	receiveCmd.Flags().StringVar(&directBind, "direct-bind", "", "Bind only to this Tailscale IP or test loopback. Requires --headless and a peer IP. No discovery or cloud.")
@@ -225,6 +226,7 @@ func startQRReceiver(outputDir, host string, port int) {
 	logMutedStyle := lipgloss.NewStyle().Foreground(ui.ColorSubtext)
 
 	srv := core.NewQRUploadServer(core.QRUploadServerConfig{
+		TLS:         qrTLS,
 		OutputDir:   outputDir,
 		Port:        port,
 		MaxUploads:  recQRLimit,
@@ -279,7 +281,10 @@ func startQRReceiver(outputDir, host string, port int) {
 		},
 	})
 
-	qrURL := fmt.Sprintf("http://%s:%d/u/%s", host, port, srv.Token())
+	qrURL := srv.URL(host)
+	if qrTLS == nil {
+		fmt.Println("HTTP link · Use trusted Wi-Fi only. For HTTPS supply --qr-cert and --qr-key.")
+	}
 	printQR(qrURL)
 
 	// Print info below QR

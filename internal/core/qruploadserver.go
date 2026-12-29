@@ -13,6 +13,7 @@ package core
 import (
 	"context"
 	"crypto/rand"
+	"crypto/tls"
 	"fmt"
 	"io/fs"
 	"net"
@@ -28,6 +29,7 @@ import (
 // Callbacks are invoked during the upload lifecycle to provide terminal feedback.
 // All callbacks are optional — nil callbacks are safely skipped.
 type QRUploadServerConfig struct {
+	TLS *tls.Config
 	// OutputDir is the directory where uploaded files are saved.
 	OutputDir string
 
@@ -162,6 +164,9 @@ func (s *QRUploadServer) Start(ctx context.Context) error {
 		return fmt.Errorf("failed to listen on %s: %w", addr, err)
 	}
 
+	if s.config.TLS != nil {
+		ln = tls.NewListener(ln, s.config.TLS)
+	}
 	err = s.server.Serve(ln)
 	if err == http.ErrServerClosed {
 		return nil
@@ -174,10 +179,10 @@ func (s *QRUploadServer) Start(ctx context.Context) error {
 func (s *QRUploadServer) URLs() (ipv4URL, ipv6URL string) {
 	addrs := GetLocalAddresses()
 	if addrs.IPv4 != "" {
-		ipv4URL = fmt.Sprintf("http://%s:%d/u/%s", addrs.IPv4, s.config.Port, s.token)
+		ipv4URL = fmt.Sprintf(qrScheme(s.config.TLS)+"://%s:%d/u/%s", addrs.IPv4, s.config.Port, s.token)
 	}
 	if addrs.IPv6 != "" && addrs.IPv6Zone != "" {
-		ipv6URL = fmt.Sprintf("http://[%s%%25%s]:%d/u/%s", addrs.IPv6, addrs.IPv6Zone, s.config.Port, s.token)
+		ipv6URL = fmt.Sprintf(qrScheme(s.config.TLS)+"://[%s%%25%s]:%d/u/%s", addrs.IPv6, addrs.IPv6Zone, s.config.Port, s.token)
 	}
 	return
 }
@@ -208,4 +213,8 @@ func (s *QRUploadServer) getUploadCount() int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.uploadCount
+}
+
+func (s *QRUploadServer) URL(host string) string {
+	return fmt.Sprintf(qrScheme(s.config.TLS)+"://%s:%d/u/%s", host, s.config.Port, s.token)
 }

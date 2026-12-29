@@ -69,6 +69,9 @@ func TestTransferCLI(t *testing.T) {
 		{[]string{"send", "--qr-mode", "cloud"}, "require --qr", false},
 		{[]string{"send", "--qr", "--qr-mode", "cloud", "--qr-limit", "1"}, "--qr-limit", false},
 		{[]string{"receive", "--qr", "--qr-expire=-1s"}, "--qr-expire", false},
+		{[]string{"receive", "--qr", "--qr-cert", "missing"}, "--qr-key", false},
+		{[]string{"send", "--qr", "--qr-host", "localhost"}, "--qr-key", false},
+		{[]string{"send", "--qr", "--qr-mode", "cloud", "--qr-key", "a", "--qr-cert", "b"}, "local HTTPS", false},
 		{[]string{"receive", "--qr", "--qr-limit=-1"}, "--qr-limit", false},
 		{[]string{"send", "missing file.txt"}, "cannot send", false},
 	} {

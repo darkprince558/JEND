@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/tls"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -24,6 +25,7 @@ import (
 
 // QRServerConfig holds the configuration for the QR download server.
 type QRServerConfig struct {
+	TLS            *tls.Config
 	FilePath       string
 	FileName       string
 	FileSize       int64
@@ -118,6 +120,9 @@ func (s *QRServer) Start(ctx context.Context) error {
 		return fmt.Errorf("failed to listen on %s: %w", addr, err)
 	}
 
+	if s.config.TLS != nil {
+		ln = tls.NewListener(ln, s.config.TLS)
+	}
 	err = s.server.Serve(ln)
 	if err == http.ErrServerClosed {
 		return nil
@@ -127,14 +132,14 @@ func (s *QRServer) Start(ctx context.Context) error {
 
 // URL returns the full download URL for this server (IPv4).
 func (s *QRServer) URL(localIP string) string {
-	return fmt.Sprintf("http://%s:%d/d/%s", localIP, s.config.Port, s.config.Token)
+	return fmt.Sprintf(qrScheme(s.config.TLS)+"://%s:%d/d/%s", localIP, s.config.Port, s.config.Token)
 }
 
 // URLv6 returns the full download URL using an IPv6 link-local address.
 // The zone ID (interface name) is required for link-local addresses.
 func (s *QRServer) URLv6(ipv6 string, zone string) string {
 	// Browsers require the zone ID to be URL-encoded as %25 instead of %
-	return fmt.Sprintf("http://[%s%%25%s]:%d/d/%s", ipv6, zone, s.config.Port, s.config.Token)
+	return fmt.Sprintf(qrScheme(s.config.TLS)+"://[%s%%25%s]:%d/d/%s", ipv6, zone, s.config.Port, s.config.Token)
 }
 
 // URLs returns both IPv4 and IPv6 URLs for the QR code display.
@@ -317,4 +322,11 @@ func formatBytesQR(b int64) string {
 	}
 	suffixes := []string{"KB", "MB", "GB", "TB"}
 	return fmt.Sprintf("%.1f %s", float64(b)/float64(div), suffixes[exp])
+}
+
+func qrScheme(conf *tls.Config) string {
+	if conf != nil {
+		return "https"
+	}
+	return "http"
 }

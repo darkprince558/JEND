@@ -37,6 +37,9 @@ func validateTransfer(cmd *cobra.Command, qr bool, mode string, limit int, expir
 	if mode == "cloud" && (cmd.Flags().Changed("qr-ip") || cmd.Flags().Changed("port")) {
 		return fmt.Errorf("--qr-ip and --port only apply to local QR transfers")
 	}
+	if err := validateQRTLS(mode); err != nil {
+		return err
+	}
 	if cmd.Flags().Changed("qr-ip") {
 		addrs, err := net.InterfaceAddrs()
 		if err != nil {
@@ -51,7 +54,7 @@ func validateTransfer(cmd *cobra.Command, qr bool, mode string, limit int, expir
 
 func qrOptionsSet(cmd *cobra.Command) bool {
 	f := cmd.Flags()
-	return f.Changed("qr-mode") || f.Changed("qr-expire") || f.Changed("qr-limit") || f.Changed("qr-ip")
+	return f.Changed("qr-cert") || f.Changed("qr-key") || f.Changed("qr-host") || f.Changed("qr-mode") || f.Changed("qr-expire") || f.Changed("qr-limit") || f.Changed("qr-ip")
 }
 
 func validateDownloadLimit(mode string, limit int) error {
@@ -174,7 +177,7 @@ func assignedIP(raw string, addrs []net.Addr) bool {
 	return false
 }
 
-func localQRHost() (string, error) {
+func plainQRHost() (string, error) {
 	if qrIP != "" {
 		return directHost(qrIP)
 	}

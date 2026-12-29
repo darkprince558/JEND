@@ -202,6 +202,7 @@ Use -- before a filename starting with a dash. Keep the code or URL private.`,
 }
 
 func init() {
+	registerQRTransport(sendCmd)
 	rootCmd.AddCommand(sendCmd)
 	sendCmd.Flags().BoolVar(&loopbackOnly, "loopback", false, "Listen on 127.0.0.1 only, without advertising or cloud services")
 
@@ -380,6 +381,7 @@ func startQRSender(host, filePath string, textContent string, isText bool, force
 
 	// Create server
 	srv := core.NewQRServer(core.QRServerConfig{
+		TLS:          qrTLS,
 		FilePath:     filePath,
 		FileName:     fileName,
 		FileSize:     fileSize,
@@ -420,6 +422,9 @@ func startQRSender(host, filePath string, textContent string, isText bool, force
 	})
 
 	qrURL := srv.URL(host)
+	if qrTLS == nil {
+		fmt.Println("HTTP link · Use trusted Wi-Fi only. For HTTPS supply --qr-cert and --qr-key.")
+	}
 	printQR(qrURL)
 
 	// Print info below QR
@@ -661,7 +666,7 @@ func startWebSender(filePath string, textContent string, isText bool, forceTar, 
 	defer cancel()
 	endpoint := os.Getenv("JEND_SIGNAL_URL")
 	if endpoint == "" {
-		endpoint = "wss://signaler.jend.app/ws"
+		endpoint = "wss://www.jend.app/api/ws"
 	}
 	sender := transport.NewWebRTCWebSender(transport.WebRTCWebConfig{
 		SignalerURL: endpoint,
@@ -705,6 +710,9 @@ func startWebSender(filePath string, textContent string, isText bool, forceTar, 
 		fmt.Println("Open Receive in the web app using the same signaler.")
 	} else {
 		fmt.Println("Open Receive on jend.app and enter this code.")
+		if !headless {
+			fmt.Println(ui.RenderQR("https://www.jend.app/receive#code=" + token))
+		}
 	}
 	if headless {
 		fmt.Printf("Code: %s\n", token)
