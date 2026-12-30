@@ -38,10 +38,18 @@ export function ReadPhoto({ file, onText }: { file: File; onText: (text: string)
   )
 }
 
-export function ReceivedItem({ item, onSaved }: { item: Incoming; onSaved: () => void }) {
+export function ReceivedItem({
+  item,
+  onSaved,
+  preview = true,
+}: {
+  item: Incoming
+  preview?: boolean
+  onSaved: () => void
+}) {
   const file = useMemo(() => new File([item.blob], item.name, { type: item.blob.type }), [item])
   const [extracted, setExtracted] = useState('')
-  const photo = isPhoto(file)
+  const photo = preview && isPhoto(file)
   // Classify locally. Never fetch, preview or automatically visit a received URL.
   const link = !!item.text && /^https?:\/\/[^\s]+$/i.test(item.text) && URL.canParse?.(item.text)
   return (

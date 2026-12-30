@@ -3,6 +3,8 @@
  * Handles P2P DataChannel communication and SDP signaling between browsers.
  */
 
+import type { Route } from './transferOptions'
+
 export interface SignalingMessage {
   type: 'offer' | 'answer' | 'candidate' | 'peer-joined'
   payload: RTCSessionDescriptionInit | RTCIceCandidateInit
@@ -49,10 +51,13 @@ export class JendWebRTC {
 
   private relayRequest?: AbortController
   private closed = false
-  constructor() {
+  private readonly relayOnly: boolean
+  constructor(route: Route = 'auto') {
+    this.relayOnly = route === 'relay' || import.meta.env?.VITE_RELAY_ONLY === 'true'
+    this.directOnly = route === 'direct'
     // A relay-only build never starts with direct ICE enabled.
     this.peerConnection = new RTCPeerConnection(
-      import.meta.env?.VITE_RELAY_ONLY === 'true'
+      this.relayOnly
         ? {
             iceServers: [],
             iceTransportPolicy: 'relay',
@@ -123,8 +128,11 @@ export class JendWebRTC {
       (!env?.VITE_SIGNAL_URL && !local && !preview && window.location.protocol === 'https:'
         ? '/api/turn'
         : '')
-    const relayOnly = env?.VITE_RELAY_ONLY === 'true'
-    if (this.directOnly && relayOnly) throw Error('Large files require a direct connection.')
+    const relayOnly = this.relayOnly
+    if (this.directOnly && relayOnly)
+      throw Error(
+        'Direct and relay-only connections are incompatible. Check the options on both devices.',
+      )
     if (!endpoint && relayOnly) throw Error('Relay unavailable.')
     if (this.closed) throw Error('Cancelled')
     return new Promise((resolve, reject) => {
@@ -186,15 +194,22 @@ export class JendWebRTC {
                       message.directOnly === true &&
                       !isSender &&
                       mode === 'transfer'
-                    ) this.directOnly = true
+                    )
+                      this.directOnly = true
                     this.onPeerFound?.()
                     if (this.closed) return
                     try {
                       if (this.directOnly && relayOnly)
-                        throw Error('Large files require a direct connection.')
+                        throw Error(
+                          'Direct and relay-only connections are incompatible. Check the options on both devices.',
+                        )
                       if (endpoint && !this.directOnly) {
                         this.relayRequest = new AbortController()
-                        const config = await iceConfiguration(endpoint, relayOnly, this.relayRequest)
+                        const config = await iceConfiguration(
+                          endpoint,
+                          relayOnly,
+                          this.relayRequest,
+                        )
                         if (this.closed || ended) return
                         applyIceConfiguration(this.peerConnection, config)
                       }
@@ -271,7 +286,9 @@ export class JendWebRTC {
         const { candidate, sdp } = msg.payload as { candidate?: string; sdp?: string }
         if (msg.type === 'candidate' && /\btyp\s+relay\b/i.test(candidate || '')) return
         if (/^a=candidate:.*\btyp\s+relay\b/im.test(sdp || '')) {
-          this.onError?.('Large files require a direct connection.')
+          this.onError?.(
+            'Direct and relay-only connections are incompatible. Check the options on both devices.',
+          )
           return
         }
       }
@@ -410,7 +427,13 @@ export class JendWebRTC {
     const totalChunks = Math.ceil(file.size / frameSize)
     if (!disk)
       channel.send(
-        JSON.stringify({ type: 'file-meta', name: file.name, size: file.size, totalChunks, chatReceipt }),
+        JSON.stringify({
+          type: 'file-meta',
+          name: file.name,
+          size: file.size,
+          totalChunks,
+          chatReceipt,
+        }),
       )
     let last = 0
     // One bounded read supplies up to 32 wire frames without copying each slice.

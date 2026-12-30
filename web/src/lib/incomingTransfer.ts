@@ -1,4 +1,5 @@
 import { memoryLimit, validOffer, type DiskOffer } from './diskTransfer.ts'
+import { checkInput, type Policy } from './transferOptions.ts'
 import type { JendWebRTC } from './webrtc'
 
 export type Incoming = { name: string; blob: Blob; text?: string }
@@ -44,6 +45,7 @@ export function receiveOne(
   session?: { remainingBytes: number; remainingItems: number },
   diskOffer?: (offer: DiskOffer) => void,
   activity?: () => void,
+  policy?: Policy,
 ) {
   let meta: { name: string; size: number; totalChunks: number } | undefined
   let chunks: ArrayBuffer[] = []
@@ -85,6 +87,8 @@ export function receiveOne(
         const m = JSON.parse(data)
         if (!session && !meta && diskOffer && m.type === 'disk-offer') {
           if (!validOffer(m)) return fail('Invalid file details.')
+          const reason = policy && checkInput(m.size, false, policy)
+          if (reason) return fail(reason)
           diskOffer({ name: m.name, size: m.size })
           ended = true
           return
@@ -93,10 +97,13 @@ export function receiveOne(
         if (m.type === 'text' && typeof m.payload === 'string' && !received) {
           if (session && (meta || m.payload.length > 48000 || new Blob([m.payload]).size > 48000))
             return fail('Unexpected text data.')
+          const blob = new Blob([m.payload], { type: 'text/plain' })
+          const reason = policy && checkInput(blob.size, true, policy)
+          if (reason) return fail(reason)
           return finish({
             name: 'jend-text.txt',
             text: m.payload,
-            blob: new Blob([m.payload], { type: 'text/plain' }),
+            blob,
           })
         }
         if (
@@ -112,6 +119,11 @@ export function receiveOne(
           return fail('Invalid file details.')
         if (session && (m.size > session.remainingBytes || !session.remainingItems))
           return fail('Inbox full. Save your files and pair again.')
+        // A legacy native text header can precede the actual text frame.
+        // Decide the kind at the first payload, before buffering any bytes.
+        const pendingText = policy?.accept === 'text' && m.size > 0 && m.size <= 48000
+        const reason = policy && checkInput(m.size, pendingText, policy)
+        if (reason) return fail(reason)
         meta = m
       } else {
         if (
@@ -121,6 +133,7 @@ export function receiveOne(
         ) {
           return fail('Unexpected file data.')
         }
+        if (policy?.accept === 'text') return fail('File blocked. Receive is set to text only.')
         chunks.push(data)
         received += data.byteLength
       }

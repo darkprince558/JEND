@@ -1,6 +1,7 @@
 import { memoryLimit, validOffer } from './diskTransfer.ts'
 
 export type BundleOptions = {
+  zip?: boolean
   name?: string
   level?: 0 | 1 | 6 | 9
 }
@@ -8,7 +9,7 @@ export type BundleOptions = {
 export const pathOf = (file: File) => file.webkitRelativePath || file.name
 const keyOf = (name: string) => name.normalize('NFC').toLowerCase()
 const MAX_FILES = 2000
-const MAX_BATCH = 128 * 1024 * 1024
+export const MAX_BATCH = 128 * 1024 * 1024
 const LIMIT_MESSAGE = 'Choose up to 2,000 files totaling 128 MiB, or use the CLI.'
 
 function checkName(name: string) {
@@ -101,7 +102,18 @@ export function archiveName(files: File[], options: BundleOptions) {
     new TextEncoder().encode(root).length <= 251
       ? root
       : 'JEND-files'
-  const name = options.name === undefined ? fallback : options.name.trim().replace(/\.zip$/i, '')
+  const single = files.length === 1 && !root && options.zip
+  const stem = single && files[0].name.replace(/\.[^.]+$/, '')
+  let suggested = fallback
+  if (stem && new TextEncoder().encode(stem).length <= 251) {
+    try {
+      checkName(stem)
+      suggested = stem
+    } catch {
+      // Keep the safe fallback when a source name cannot be used as a ZIP stem.
+    }
+  }
+  const name = options.name === undefined ? suggested : options.name.trim().replace(/\.zip$/i, '')
   if (!name) throw Error('Enter a ZIP name.')
   checkName(name)
   checkName(name + '.zip')
@@ -114,7 +126,12 @@ export async function bundle(
   signal?: AbortSignal,
   allowDisk = false,
 ): Promise<File> {
-  if (!validateSelection(files, allowDisk)) return files[0]
+  if (!validateSelection(files, allowDisk)) {
+    if (!options.zip) return files[0]
+    if (files[0].size > MAX_BATCH)
+      throw Error('ZIP supports up to 128 MiB. Send the original file instead.')
+    checkName(files[0].name)
+  }
   const name = archiveName(files, options)
   const { Zip, ZipDeflate, ZipPassThrough } = await import('fflate')
   // Chunk input to let the browser paint and keep memory bounded even for

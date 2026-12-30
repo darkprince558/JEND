@@ -1,0 +1,218 @@
+.jend .opt-toggle {
+  width: 100%;
+  padding: 0 9px;
+  margin-block: -6px;
+  border-radius: 12px;
+  font-size: 14px;
+  color: var(--muted);
+}
+.jend .opt-toggle:hover,
+.opt-dialog header button:hover {
+  background: var(--tint);
+  color: var(--accent);
+}
+.opt-toggle span {
+  margin-left: auto;
+  font-weight: 450;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.opt-toggle .changed {
+  color: var(--accent);
+  font-weight: 580;
+}
+.jend .opt-toggle svg {
+  width: 17px;
+  height: 17px;
+}
+.jend .opt-dialog {
+  margin: auto;
+  border: 0;
+  padding: 0;
+  width: min(452px, calc(100% - 24px));
+  max-width: none;
+  background: var(--paper);
+  color: var(--ink);
+  border-radius: 24px;
+  box-shadow:
+    0 6px 0 #33126428,
+    0 24px 90px #25145340;
+  max-height: calc(100dvh - 28px);
+  text-align: left;
+}
+.opt-dialog::backdrop {
+  background: #1a103c66;
+  backdrop-filter: blur(5px);
+}
+.opt-dialog form {
+  display: flex;
+  flex-direction: column;
+  max-height: inherit;
+}
+.opt-dialog header,
+.opt-dialog footer,
+.opt-dialog .opt-row,
+.opt-dialog .opt-size {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.opt-dialog header {
+  padding: 14px 12px 10px 22px;
+  color: var(--accent);
+}
+.opt-dialog h2 {
+  font-size: 21px;
+  letter-spacing: -0.04em;
+  font-weight: 650;
+  color: var(--ink);
+}
+.opt-dialog header button {
+  margin-left: auto;
+  width: 44px;
+  color: var(--muted);
+  border-radius: 50%;
+}
+.opt-dialog .opt-body {
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 0 22px 10px;
+}
+.opt-dialog .opt-row {
+  min-height: 54px;
+  justify-content: space-between;
+  font-weight: 550;
+  font-size: 15px;
+}
+.opt-dialog .opt-body > small {
+  display: block;
+  line-height: 1.4;
+  font-size: 13px;
+  padding-bottom: 9px;
+  overflow-wrap: anywhere;
+}
+.opt-dialog .opt-tabs {
+  display: flex;
+  background: var(--tint);
+  gap: 4px;
+  border-radius: 14px;
+  padding: 4px;
+  margin: 0 20px 10px;
+}
+.opt-dialog .opt-tabs button {
+  flex: 1;
+  border-radius: 11px;
+  font-size: 14px;
+  min-height: 38px;
+  color: var(--muted);
+}
+.opt-dialog .opt-tabs [aria-pressed='true'] {
+  background: var(--paper);
+  color: var(--accent);
+  box-shadow: 0 1px 4px #321f631f;
+}
+.opt-dialog select,
+.opt-dialog input:is([type='number'], [type='text']) {
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  font-weight: 500;
+  min-height: 40px;
+  background: var(--tint);
+  color: var(--ink);
+  font-size: 15px;
+  padding: 7px 10px;
+}
+.opt-dialog .opt-size {
+  border-radius: 11px;
+  padding-right: 10px;
+  background: var(--tint);
+  color: var(--muted);
+  font-size: 14px;
+  gap: 0;
+  border: 1px solid var(--line);
+}
+.opt-dialog .opt-size input[type='number'] {
+  width: 100px;
+  border: 0;
+  text-align: right;
+}
+.opt-dialog select {
+  cursor: pointer;
+  max-width: 59%;
+}
+.opt-dialog .opt-name {
+  display: grid;
+  gap: 6px;
+  font-size: 14px;
+  font-weight: 550;
+  padding-block: 6px;
+}
+.opt-dialog .opt-source {
+  color: var(--muted);
+  font-size: 13px;
+  margin-bottom: 6px;
+  overflow-wrap: anywhere;
+}
+.opt-dialog input[type='range'] {
+  max-width: 46%;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+.opt-dialog input[type='checkbox'] {
+  appearance: none;
+  width: 42px;
+  height: 26px;
+  flex-shrink: 0;
+  border-radius: 22px;
+  background: var(--muted);
+  cursor: pointer;
+  padding: 3px;
+}
+.opt-dialog input[type='checkbox']::before {
+  content: '';
+  display: block;
+  width: 20px;
+  height: 20px;
+  background: white;
+  border-radius: 50%;
+}
+.opt-dialog input[type='checkbox']:checked {
+  background: #6939e4;
+}
+.opt-dialog input[type='checkbox']:checked::before {
+  transform: translateX(16px);
+}
+.opt-dialog footer {
+  padding: 14px 20px 18px;
+  justify-content: space-between;
+  border-top: 1px solid var(--line);
+}
+.opt-dialog footer .primary {
+  min-width: 46%;
+}
+.opt-dialog [role='alert'] {
+  margin: 6px 18px;
+}
+@media (max-width: 520px) {
+  .opt-dialog .opt-body {
+    padding-inline: 16px;
+  }
+  .opt-dialog footer {
+    padding: 12px 14px 16px;
+  }
+  .opt-dialog .opt-row {
+    font-size: 14px;
+    gap: 4px;
+  }
+  .opt-dialog select,
+  .opt-dialog input:is([type='number'], [type='text']) {
+    font-size: 16px;
+    padding-inline: 6px;
+    min-height: 44px;
+  }
+  .opt-dialog .opt-size input[type='number'] {
+    width: 88px;
+  }
+}

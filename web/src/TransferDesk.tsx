@@ -16,7 +16,11 @@ import {
   Camera,
   ScanLine,
 } from 'lucide-react'
-import { Capture, ReceivedItem, ReadPhoto } from './capture/Media'
+import { TransferOptions } from './TransferOptions'
+import { SaveCopy } from './SaveCopy'
+import { defaults, checkOutput } from './lib/transferOptions'
+import { original, prepareCopy } from './lib/convertPhoto'
+import { Capture, ReadPhoto } from './capture/Media'
 import {
   directHelp,
   diskHelp,
@@ -35,15 +39,9 @@ import { Shell, CodeField, Pair } from './Shell'
 import { Parcel } from './Parcel'
 import './drop.css'
 import { JendWebRTC } from './lib/webrtc'
-import { makeWebCode, roomInput } from './lib/transferCode'
+import { makeWebCode, makeWordRoom, roomInput } from './lib/transferCode'
 import { receiveOne, transferWatch, type Incoming } from './lib/incomingTransfer'
-import {
-  bundle,
-  chooseFolder,
-  validateSelection,
-  droppedFiles,
-  type BundleOptions,
-} from './lib/bundle'
+import { chooseFolder, validateSelection, droppedFiles, type BundleOptions } from './lib/bundle'
 
 type Phase = 'idle' | 'opening' | 'waiting' | 'moving' | 'choosing' | 'received' | 'sent' | 'error'
 const parse = (s: string) => roomInput(s, '/receive', location.origin)
@@ -73,6 +71,12 @@ export function TransferDesk({
   const [paired, setPaired] = useState(false)
   const [pairID, setPairID] = useState(0)
   const [options, setOptions] = useState<BundleOptions>({})
+  const [sendPolicy, setSendPolicy] = useState(defaults)
+  const [receivePolicy, setReceivePolicy] = useState(defaults)
+  const policy = sending ? sendPolicy : receivePolicy
+  const [image, setImage] = useState(original)
+  const [share, setShare] = useState(1)
+  const prepared = useRef<File | undefined>(undefined)
   const [disk, setDisk] = useState<{ size: number; written?: number; choose?: () => void }>()
   const [saved, setSaved] = useState(false)
   const [packed, setPacked] = useState(0)
@@ -90,8 +94,8 @@ export function TransferDesk({
   const idle = phase === 'idle' || phase === 'error'
   const busy =
     phase === 'opening' || phase === 'waiting' || phase === 'moving' || phase === 'choosing'
-  const zipped = files.length > 1 || !!files[0]?.webkitRelativePath
-  const photo = files.length === 1 && !zipped && isPhoto(files[0])
+  const zipped = options.zip || files.length > 1 || !!files[0]?.webkitRelativePath
+  const photo = files.length === 1 && !files[0]?.webkitRelativePath && isPhoto(files[0])
   const textBytes = new TextEncoder().encode(text).length
   const canDrop = idle && sending && !capture
   // Terminal handoffs prefill the field. A new command must never interrupt
@@ -138,13 +142,23 @@ export function TransferDesk({
     setProgress(0)
     setDrag(false)
   }
+  function changeFiles(next: File[]) {
+    if (next.length !== files.length || !next.length) {
+      setImage(original)
+      prepared.current = undefined
+      if (files.length <= 1 || next.length <= 1) setOptions({})
+    }
+    setFiles(next)
+    setError('')
+  }
   function select(list: FileList | File[] | null) {
     if (!list?.length) return
     const next = [...files, ...list]
     try {
       validateSelection(next, true)
-      if (!files.length) setOptions({})
-      setFiles(next)
+      if (files.length === 1 && (image.format !== 'original' || options.zip))
+        throw Error('Reset file options before adding more files, or finish this send first.')
+      changeFiles(next)
       setTextMode(false)
       setError('')
     } catch (e) {
@@ -153,7 +167,10 @@ export function TransferDesk({
   }
   useEffect(() => {
     // Inactive screens stay mounted to preserve drafts and transfers.
-    const hidden = () => !panel.current || panel.current.closest('[hidden], [inert]')
+    const hidden = () =>
+      !panel.current ||
+      panel.current.closest('[hidden], [inert]') ||
+      panel.current.querySelector('dialog[open]')
     if (!canDrop) {
       const prevent = (e: DragEvent) => {
         if (!hidden() && e.dataTransfer?.types.includes('Files')) e.preventDefault()
@@ -235,9 +252,9 @@ export function TransferDesk({
       window.removeEventListener('drop', drop)
     }
   })
-  async function begin() {
-    if (!idle) return
-    const code = sending ? makeWebCode() : parse(input)
+  async function begin(again = false) {
+    if (again ? !sending || phase !== 'sent' || share >= policy.shares : !idle) return
+    const code = sending ? (policy.words ? makeWordRoom() : makeWebCode()) : parse(input)
     if (!code) {
       setError('Enter a six-character code, three-word room or transfer link.')
       return
@@ -251,15 +268,21 @@ export function TransferDesk({
     if (!sending && !embedded) setTransferPath('/receive')
     setNegotiating(false)
     setRoom(code)
-    setSeconds(240)
+    const number = again ? share + 1 : 1
+    setShare(number)
+    setSeconds(policy.expires)
     setPhase('opening')
-    let file: File | undefined
-    if (sending && !textMode) {
+    if (!again) prepared.current = undefined
+    let file = prepared.current
+    if (sending) {
       const controller = new AbortController()
       stop.current = () => controller.abort()
       try {
-        file = await bundle(files, options, controller.signal, true)
-        if (!controller.signal.aborted) setPacked(file.size)
+        if (!textMode && !file) file = await prepareCopy(files, options, image, controller.signal)
+        if (controller.signal.aborted) return
+        checkOutput(file?.size ?? textBytes, policy)
+        if (file) setPacked(file.size)
+        prepared.current = number < policy.shares ? file : undefined
       } catch (e) {
         if (!controller.signal.aborted) {
           setPhase('error')
@@ -269,11 +292,11 @@ export function TransferDesk({
       }
       if (controller.signal.aborted) return
     }
-    const size = textMode ? textBytes : file?.size
+    const size = sending && textMode ? textBytes : file?.size
     setName(sending ? (file?.name ?? 'Text note') : '')
     let peer: JendWebRTC
     try {
-      peer = new JendWebRTC()
+      peer = new JendWebRTC(policy.route)
     } catch {
       setPhase('error')
       setError('This browser cannot start WebRTC. Try a recent browser.')
@@ -290,17 +313,19 @@ export function TransferDesk({
     const fail = (message: string) => {
       if (active()) {
         stop.current()
+        prepared.current = undefined
         setPhase('error')
         setError(message)
       }
     }
-    const expires = Date.now() + 240000
+    const expires = Date.now() + policy.expires * 1000
     let deadline = setTimeout(
       () => fail('Connection timed out. Check your network and try again.'),
-      15000,
+      policy.timeout * 1000,
     )
     peer.onPeerFound = () => {
       if (!active() || matched) return
+      if (Date.now() >= expires) return fail('The room expired. Start a new transfer.')
       matched = true
       if (!sending) setInput('')
       clearInterval(countdown)
@@ -309,11 +334,13 @@ export function TransferDesk({
       deadline = setTimeout(
         () =>
           fail(
-            peer.directOnly
+            large
               ? directHelp
-              : 'Devices found, but the connection failed. Try another permitted network.',
+              : peer.directOnly
+                ? 'No direct route. Check both connection settings.'
+                : 'Devices found, but the connection failed. Try another permitted network.',
           ),
-        15000,
+        policy.timeout * 1000,
       )
     }
     const countdown = setInterval(() => {
@@ -368,6 +395,11 @@ export function TransferDesk({
       setPhase('moving')
     }
     if (sending) {
+      const delivered = () => {
+        if (!active()) return
+        stop.current()
+        setPhase('sent')
+      }
       peer.onError = fail
       peer.onDataChannelClose = () =>
         fail('Delivery unconfirmed. Check the other device before getting a new code.')
@@ -376,8 +408,7 @@ export function TransferDesk({
         try {
           const ack = JSON.parse(data)
           if (watch?.waiting() && ack.type === 'received' && ack.size === size) {
-            stop.current()
-            setPhase('sent')
+            delivered()
           }
         } catch {
           return
@@ -393,17 +424,7 @@ export function TransferDesk({
           } else if (large) {
             stopWatching = peer.watchDirectRoute(() => fail(directHelp))
             setDisk({ size: large.size })
-            stopDisk = sendToDisk(
-              peer,
-              large,
-              activity,
-              () => {
-                if (!active()) return
-                stop.current()
-                setPhase('sent')
-              },
-              fail,
-            )
+            stopDisk = sendToDisk(peer, large, activity, delivered, fail)
           } else if (file) {
             await peer.sendFile(
               file,
@@ -475,6 +496,7 @@ export function TransferDesk({
             .catch(() => fail(directHelp))
         },
         () => watch?.activity(),
+        policy,
       )
       peer.onDataChannelClose = () => fail('Connection lost. Ask the sender for a new code.')
     }
@@ -486,14 +508,22 @@ export function TransferDesk({
       if (!matched) {
         clearTimeout(deadline)
         if (!sending)
-          deadline = setTimeout(() => fail('Could not connect. Ask for a fresh code.'), 15000)
+          deadline = setTimeout(
+            () => fail('Could not connect. Ask for a fresh code.'),
+            policy.timeout * 1000,
+          )
       }
       setPhase((prev) => (prev === 'opening' ? 'waiting' : prev))
-    } catch {
-      fail('Could not open the transfer room. Check your connection and try again.')
+    } catch (e) {
+      fail(
+        e instanceof Error && /relay/i.test(e.message)
+          ? e.message
+          : 'Could not open the transfer room. Check your connection and try again.',
+      )
     }
   }
   function finish() {
+    prepared.current = undefined
     reset()
     if (!busy) {
       if (!sending) {
@@ -502,7 +532,7 @@ export function TransferDesk({
       } else if (textMode) {
         setText('')
         setTextMode(false)
-      } else setFiles([])
+      } else changeFiles([])
     }
   }
   if (capture)
@@ -521,6 +551,26 @@ export function TransferDesk({
         </section>
       </Shell>
     )
+  const menu = (
+    <TransferOptions
+      mode={sending ? 'send' : 'receive'}
+      files={sending && !textMode ? files : []}
+      policy={policy}
+      photo={image}
+      pack={sending && !textMode ? options : {}}
+      apply={(next, selected, pack, conversion) => {
+        if (sending) {
+          setSendPolicy(next)
+          if (!textMode) {
+            setFiles(selected)
+            setOptions(pack)
+            setImage(conversion)
+          }
+        } else setReceivePolicy(next)
+        setError('')
+      }}
+    />
+  )
   const fileActions = files.length ? (
     <div className="actions">
       <button className="secondary" onClick={() => picker.current?.click()}>
@@ -656,11 +706,7 @@ export function TransferDesk({
                     {photo && <Photo file={files[0]} />}
                     <FileQueue
                       files={files}
-                      onChange={(next) => {
-                        setFiles(next)
-                        setError('')
-                        if (!next.length) setOptions({})
-                      }}
+                      onChange={changeFiles}
                       options={options}
                       onOptions={setOptions}
                     />
@@ -685,8 +731,13 @@ export function TransferDesk({
                 )}
               </>
             )}
+            {menu}
             {(textMode || files.length > 0) && (
-              <button className="primary" disabled={textMode && !text.trim()} onClick={begin}>
+              <button
+                className="primary"
+                disabled={textMode && !text.trim()}
+                onClick={() => void begin()}
+              >
                 Get code <ArrowRight />
               </button>
             )}
@@ -722,6 +773,8 @@ export function TransferDesk({
             )}
           </form>
         )}
+        {idle && !sending && !paired && menu}
+        {error && !paired && <p role="alert">{error}</p>}
         {idle && !sending && !input.trim() && !embedded && (
           <PhoneInbox
             key={pairID}
@@ -751,8 +804,12 @@ export function TransferDesk({
                     </small>
                   </Pair>
                   <p className="meta">
+                    {policy.shares > 1 && 'Share ' + share + ' of ' + policy.shares + ' · '}
                     {name}
-                    {zipped && !textMode ? ' · ' + bytes(packed) : ''} · Keep this tab open.
+                    {(zipped || image.format !== 'original') && !textMode
+                      ? ' · ' + bytes(packed)
+                      : ''}{' '}
+                    · Keep this tab open.
                   </p>
                 </>
               ) : (
@@ -819,7 +876,7 @@ export function TransferDesk({
                 <h1 role="status">
                   {result.text !== undefined ? 'Text received' : 'Ready to save'}
                 </h1>
-                <ReceivedItem item={result} onSaved={() => setSaved(true)} />
+                <SaveCopy preview={policy.preview} item={result} onSaved={() => setSaved(true)} />
               </>
             )}
             {phase === 'sent' && (
@@ -829,14 +886,32 @@ export function TransferDesk({
                   {disk ? 'Saved on the other device' : 'Received in the other browser'}
                 </h1>
                 <p>{name}</p>
+                {policy.shares > 1 && (
+                  <small>
+                    {share} of {policy.shares} shares used
+                  </small>
+                )}
+                {share < policy.shares && (
+                  <button className="primary" onClick={() => void begin(true)}>
+                    Next code <ArrowRight />
+                  </button>
+                )}
               </>
             )}
-            <button className={phase === 'sent' ? 'primary' : 'plain'} onClick={finish}>
-              {busy ? 'Cancel transfer' : sending ? 'Send another' : 'Done'}
+            <button
+              className={phase === 'sent' && share >= policy.shares ? 'primary' : 'plain'}
+              onClick={finish}
+            >
+              {busy
+                ? 'Cancel transfer'
+                : sending
+                  ? share < policy.shares
+                    ? 'Finish sharing'
+                    : 'Send another'
+                  : 'Done'}
             </button>
           </div>
         )}
-        {error && <p role="alert">{error}</p>}
       </section>
     </Shell>
   )
