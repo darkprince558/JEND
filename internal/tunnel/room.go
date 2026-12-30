@@ -26,7 +26,13 @@ const hosted = "wss://www.jend.app/api/ws"
 var codePattern = regexp.MustCompile("^[a-f0-9]{20}$")
 var uuidPattern = regexp.MustCompile("^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$")
 
-func randomHex(n int) string { b := make([]byte, n); rand.Read(b); return hex.EncodeToString(b) }
+func randomHex(n int) string {
+	b := make([]byte, n)
+	// Since Go 1.24, crypto/rand.Read fills b completely or terminates the process.
+	_, _ = rand.Read(b)
+	return hex.EncodeToString(b)
+}
+
 func alias(id string) string { return "Guest-" + id[:6] }
 
 func roomCode(input, path string) (string, error) {
