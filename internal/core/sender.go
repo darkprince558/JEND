@@ -148,7 +148,6 @@ func RunSender(ctx context.Context, p *tea.Program, role ui.Role, filePath, text
 			sendMsg(ui.DetailedErrorMsg{Err: err, Level: ui.LevelFatal})
 			return
 		}
-		fileSize = info.Size()
 
 		var fileObj *os.File
 

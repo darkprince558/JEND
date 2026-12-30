@@ -68,11 +68,11 @@ func TestNativeInvalidFields(t *testing.T) {
 		kind   byte
 		length uint32
 	}{
-		{"hello", 0, "", protocol.TypePAKE, 1},
-		{"salt", 1, "", protocol.TypePAKE, 15},
+		{"hello", 0, "", protocol.TypeNativeAuth, 1},
+		{"salt", 1, "", protocol.TypeNativeAuth, 15},
 		{"wrong type", 1, "", protocol.TypeData, 16},
-		{"nonce", 1, "0010000000000102030405060708090a0b0c0d0e0f", protocol.TypePAKE, 33},
-		{"client proof", 0, "0000000000", protocol.TypePAKE, 31},
+		{"nonce", 1, "0010000000000102030405060708090a0b0c0d0e0f", protocol.TypeNativeAuth, 33},
+		{"client proof", 0, "0000000000", protocol.TypeNativeAuth, 31},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			input := bytes.NewBuffer(nativeHex(t, tc.prefix))
