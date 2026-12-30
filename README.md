@@ -81,7 +81,9 @@ Scan once and keep sending. To start on your phone without pairing, open [Send](
 | A conversation | **Chat** → **Start chat** → share the private invite |
 | An open file exchange | **Tunnel** → **Create tunnel** → invite people and drop files |
 
-The [new room protocol](docs/ROOMS.md) supports up to eight browsers and terminals together. Chat requires a relay to keep peer IP addresses private. Tunnel may connect directly. The new commands `jend chat` and `jend tunnel` require v2.10.0 or later and matching web signaling.
+The [new room protocol](docs/ROOMS.md) supports up to eight browsers and terminals together. Chat and Tunnel require a relay and host approval. Compare your temporary alias with the host before joining. Update every terminal to v2.11.0 or later and use matching web signaling.
+
+**Transfer → Options** sets share count, code style and expiry, size limits and connection preferences. After choosing files, use **File options** for naming, ZIP settings and compatible photo conversions. On Receive you can restrict accepted content and edit a local copy before saving.
 
 Switch between **Transfer**, **Tunnel**, **Chat** and **Nearby** without losing drafts or interrupting an active transfer or chat. Switching away from the camera stops it until you resume.
 
@@ -100,7 +102,7 @@ Switch between **Transfer**, **Tunnel**, **Chat** and **Nearby** without losing 
 
 [Get the CLI](https://www.jend.app/install) shows instructions for your computer. Use it for [Nearby](#nearby), [resumable transfers](docs/LARGE_TRANSFERS.md) or sending files from the terminal.
 
-[Linux](#linux) · [macOS](#macos) · [Windows](#windows) · [First transfer](#quick-start) · [Update](#update) · [Uninstall](#uninstall) · [v2.10.0 downloads](https://github.com/darkprince558/JEND/releases/tag/v2.10.0)
+[Linux](#linux) · [macOS](#macos) · [Windows](#windows) · [First transfer](#quick-start) · [Update](#update) · [Uninstall](#uninstall) · [v2.11.0 downloads](https://github.com/darkprince558/JEND/releases/tag/v2.11.0)
 
 ### Linux
 
@@ -124,7 +126,7 @@ jend send
 
 ### Windows
 
-Download the [Windows x64 ZIP](https://github.com/darkprince558/JEND/releases/download/v2.10.0/jend_Windows_x86_64.zip) or [Windows ARM64 ZIP](https://github.com/darkprince558/JEND/releases/download/v2.10.0/jend_Windows_arm64.zip). Check **Settings → System → About → System type** if unsure. Extract the ZIP, open PowerShell in that folder and run `.\jend.exe send`. Use `.\jend.exe` in place of `jend` below.
+Download the [Windows x64 ZIP](https://github.com/darkprince558/JEND/releases/download/v2.11.0/jend_Windows_x86_64.zip) or [Windows ARM64 ZIP](https://github.com/darkprince558/JEND/releases/download/v2.11.0/jend_Windows_arm64.zip). Check **Settings → System → About → System type** if unsure. Extract the ZIP, open PowerShell in that folder and run `.\jend.exe send`. Use `.\jend.exe` in place of `jend` below.
 
 With [Scoop](https://scoop.sh/) installed, run these commands in PowerShell instead.
 
@@ -175,7 +177,7 @@ Close JEND first. Use the same method you installed with. Keep your transfers an
 <details>
 <summary>Linux packages, local installer and Go</summary>
 
-[Release assets](https://github.com/darkprince558/JEND/releases/tag/v2.10.0) include `.deb` for Debian and Ubuntu, `.rpm` for Fedora and `.apk` for Alpine. Use `amd64` for Intel or AMD x64 and `arm64` for 64-bit ARM. Compare downloads with the [release checksums](https://github.com/darkprince558/JEND/releases/download/v2.10.0/checksums.txt).
+[Release assets](https://github.com/darkprince558/JEND/releases/tag/v2.11.0) include `.deb` for Debian and Ubuntu, `.rpm` for Fedora and `.apk` for Alpine. Use `amd64` for Intel or AMD x64 and `arm64` for 64-bit ARM. Compare downloads with the [release checksums](https://github.com/darkprince558/JEND/releases/download/v2.11.0/checksums.txt).
 
 To inspect the script before running it, open [scripts/install.sh](scripts/install.sh) in a checkout and run `sh scripts/install.sh`. It requires curl, tar, install and either sha256sum or shasum. For offline removal, run `sh scripts/install.sh --uninstall`. If you set `JEND_INSTALL_DIR` to a custom absolute path, use that same directory for removal. The script leaves unmanaged and modified binaries alone.
 
@@ -191,20 +193,20 @@ Run this in Terminal or PowerShell to open the send menu.
 jend send
 ```
 
-Select **File** with the arrow keys, press **Enter** and choose a file. Leave the terminal open. On the second computer, run `jend receive happy-delta-seven` with the **actual three-word code** shown by the sender. Approve the file when prompted. The default destination is the receiving terminal’s current directory.
+Select **File** with the arrow keys, press **Enter** and choose a file. Leave the terminal open. On the second computer, run `jend receive CODE` with the **private code** shown by the sender. Update both clients before using an `n1-` code. Clients through v2.10.0 can forward it to discovery services. Approve the file when prompted. The default destination is the receiving terminal’s current directory.
 
 ### Share with a phone
 
-Only the computer needs the CLI. Connect both devices to the same trusted Wi-Fi. Replace `report.pdf` with your file path. Local QR uses HTTP by default. Keep the link private and stop sharing with Ctrl+C.
+Only the computer needs the CLI. Connect both devices to the same trusted Wi-Fi. Replace `report.pdf` with your file path. Local QR requires a matching trusted TLS certificate and key by default. Replace the certificate paths and hostname below with your own. A share defaults to one item and five minutes. See [local QR security](docs/QR_SECURITY.md) for setup and the explicit HTTP exception. For a phone without a trusted local certificate, use [web Transfer](https://www.jend.app/).
 
 | Direction | Run on the computer | On the phone |
 | --- | --- | --- |
-| Computer → phone | `jend send --qr --qr-mode local report.pdf` | Scan the QR and save the file. |
-| Phone → computer | `jend receive --qr --qr-mode local --dir "Trip photos"` | Scan the QR, select files and send. Check the computer for an approval prompt. |
+| Computer → phone | `jend send --qr --qr-cert fullchain.pem --qr-key key.pem --qr-host laptop.example.com report.pdf` | Scan the QR and save the file. |
+| Phone → computer | `jend receive --qr --qr-cert fullchain.pem --qr-key key.pem --qr-host laptop.example.com --dir "Trip photos"` | Scan the QR, select files and send. Check the computer for an approval prompt. |
 
 ### If a direct transfer stalls
 
-If the computers cannot discover each other, try `jend receive happy-delta-seven --host 100.101.102.103` with the real code and the sender’s LAN or Tailscale address. See the [CLI reference](docs/CLI_REFERENCE.md) for paths, ports, IPv6 and QR settings.
+If the computers cannot discover each other, try `jend receive CODE --host 100.101.102.103` with the real code and the sender’s LAN or Tailscale address. See the [CLI reference](docs/CLI_REFERENCE.md) for paths, ports, IPv6 and QR settings.
 
 ## Nearby
 

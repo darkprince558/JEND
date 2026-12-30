@@ -1,5 +1,13 @@
 # Changelog
 
+## v2.11.0
+
+[Upgrade and privacy notes](docs/releases/v2.11.0.md)
+
+- Customize Send and Receive, prepare local photo and ZIP copies, and issue separate one-use codes for each share.
+- Require host approval and relay-only connections for Chat and Tunnel. Update the website and all room clients together.
+- Separate private native codes from discovery, minimize history receipts and require HTTPS or explicit permission for local HTTP QR sharing.
+
 ## v2.10.0
 
 [Room guide and upgrade instructions](docs/releases/v2.10.0.md)
