@@ -110,6 +110,7 @@ type testStream struct {
 
 func TestReceiveChunkBounds(t *testing.T) {
 	meta := testOffer("012345")
+	meta.Receipt = true
 	for _, tc := range []struct {
 		name string
 		kind byte
@@ -125,6 +126,7 @@ func TestReceiveChunkBounds(t *testing.T) {
 		{"unexpected", protocol.TypeAck, 0, ""},
 		{"valid", protocol.TypeData, 2, "ab"},
 		{"different file", protocol.TypeData, 2, "ab"},
+		{"receipt on worker", protocol.TypeData, 2, "ab"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -134,6 +136,7 @@ func TestReceiveChunkBounds(t *testing.T) {
 			}
 			var incoming bytes.Buffer
 			offer := meta
+			offer.Receipt = tc.name == "receipt on worker"
 			if tc.name == "different file" {
 				offer.Hash = testOffer("abcdef").Hash
 			}

@@ -463,10 +463,10 @@ func RunSender(ctx context.Context, p *tea.Program, role ui.Role, filePath, text
 					}
 				}()
 
-				done, sendErr := handleConnection(peerCtx, s, file, isText, fileName, code, fileHash, currentOffset, fileSize, startTime, startModTime, sendMsg, false, (pair != nil || hosted) && first)
+				done, sendErr := handleConnection(peerCtx, s, file, isText, fileName, code, fileHash, currentOffset, fileSize, startTime, startModTime, sendMsg, false, first)
 				// A range stream completes only its own slice. The original
 				// stream signals completion after the receiver verifies the file.
-				if first && sendErr != nil && (hosted || pair != nil || errors.Is(sendErr, errPeerDeclined) || errors.Is(sendErr, errSenderDeclined)) {
+				if first && sendErr != nil && (hosted || pair != nil || errors.Is(sendErr, errUnconfirmedDelivery) || errors.Is(sendErr, errPeerDeclined) || errors.Is(sendErr, errSenderDeclined)) {
 					firstErr = sendErr
 					cancelAccept()
 					_ = conn.CloseWithError(1, "transfer failed")
@@ -496,6 +496,8 @@ func RunSender(ctx context.Context, p *tea.Program, role ui.Role, filePath, text
 		sendMsg(ui.StatusMsg("Session finished or disconnected."))
 	}
 }
+
+var errUnconfirmedDelivery = errors.New("delivery unconfirmed. Check the receiving device and update both clients before retrying")
 
 var errPeerDeclined = errors.New("receiver declined transfer")
 
@@ -707,7 +709,7 @@ func handleConnection(
 	// Parallel transfers already acknowledge the entire file on this stream.
 	if requireReceipt && fileSize <= config.ParallelThreshold {
 		if err := readDeliveryReceipt(stream, fileSize); err != nil {
-			return false, err
+			return false, fmt.Errorf("%w: %w", errUnconfirmedDelivery, err)
 		}
 	}
 	return true, nil

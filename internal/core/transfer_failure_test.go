@@ -295,3 +295,82 @@ func TestTarExtraction(t *testing.T) {
 		}
 	}
 }
+
+// Exercise the CLI's ordinary listener, without the DirectPair or hosted
+// flags. A successful stream write alone cannot establish delivery.
+func TestLoopbackWaitsForVerifiedDelivery(t *testing.T) {
+	for _, confirm := range []bool{false, true} {
+		name := "disconnected"
+		if confirm {
+			name = "confirmed"
+		}
+		t.Run(name, func(t *testing.T) {
+			pair, port, addr, file := localFixture(t)
+			ctx, cancel := context.WithTimeout(Loopback(t.Context()), 10*time.Second)
+			defer cancel()
+			result := make(chan error, 1)
+			go func() {
+				result <- RunSender(ctx, nil, ui.RoleSender, file, "", false, "synthetic", port, 8*time.Second, false, false, true, nil, false, nil)
+			}()
+			for {
+				attempt, stop := context.WithTimeout(ctx, 400*time.Millisecond)
+				conn, err := pair.Dial(attempt, addr)
+				stop()
+				if err != nil {
+					if ctx.Err() != nil {
+						t.Fatal(err)
+					}
+					continue
+				}
+				defer func() { _ = conn.CloseWithError(0, "test ended") }()
+				raw, err := conn.OpenStreamSync(ctx)
+				if err != nil {
+					t.Fatal(err)
+				}
+				key, err := authenticateNative(raw, "synthetic", 1)
+				if err != nil {
+					t.Fatal(err)
+				}
+				stream, err := NewSecureStream(raw, key)
+				if err != nil {
+					t.Fatal(err)
+				}
+				offer, err := readOffer(stream)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !offer.Receipt {
+					t.Fatal("ordinary sender does not request a delivery receipt")
+				}
+				if err := sendOffset(stream, 0); err != nil {
+					t.Fatal(err)
+				}
+				var data bytes.Buffer
+				if err := receiveRange(stream, &data, offer.Size, func(int64) {}); err != nil || data.String() != "test" {
+					t.Fatalf("payload: %v", err)
+				}
+				select {
+				case err := <-result:
+					t.Fatalf("sender finished before verification: %v", err)
+				case <-time.After(100 * time.Millisecond):
+				}
+				if confirm {
+					if err := sendOffset(stream, offer.Size); err != nil {
+						t.Fatal(err)
+					}
+				} else if err := raw.Close(); err != nil {
+					t.Fatal(err)
+				}
+				select {
+				case err := <-result:
+					if confirm && err != nil || !confirm && !errors.Is(err, errUnconfirmedDelivery) {
+						t.Fatalf("unexpected delivery result: %v", err)
+					}
+				case <-time.After(3 * time.Second):
+					t.Fatal("sender did not resolve receipt")
+				}
+				return
+			}
+		})
+	}
+}

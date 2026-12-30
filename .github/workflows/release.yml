@@ -35,9 +35,11 @@ jobs:
         run: |
           go mod verify
           go test -mod=readonly ./...
+          go test -mod=readonly -tags=e2e -count=1 -timeout=3m -run '^TestLargeFileTransfer$' ./e2e
       - name: Require authenticated delivery over the public TURN service before packaging
         run: |
           go build -mod=readonly -o "$RUNNER_TEMP/jend" ./cmd/jend
+          python3 scripts/test_connectivity.py loopback "$RUNNER_TEMP/jend"
           python3 scripts/test_connectivity.py live "$RUNNER_TEMP/jend"
       - uses: goreleaser/goreleaser-action@e435ccd777264be153ace6237001ef4d979d3a7a
         with:

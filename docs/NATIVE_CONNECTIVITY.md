@@ -6,7 +6,7 @@ A successful iPhone transfer checks a different path from a Windows CLI transfer
 
 The default AWS pool used by v2.11.0 returned `ResourceNotFoundException` on December 30, 2026. The old registry hostname also failed to resolve. A warning about local-only operation means that sender cannot use the old signaling route. For a v2.11.0 sender, run `jend send --web report.pdf` and open [Receive](https://www.jend.app/receive) in a browser. Share the code privately.
 
-With v2.12.0 or later on both computers, run `jend send report.pdf` and `jend receive CODE`. The sender should show **Online signaling ready** while waiting. A successful cross-network transfer reports the selected ICE route, verifies the downloaded file and waits for the receiver's acknowledgement. Sender approval remains available. For a one-off file up to 8 MiB where only HTTPS is permitted, use [an HTTPS link](CLI_REFERENCE.md#one-time-https-links).
+With v2.12.1 or later on both computers, run `jend send report.pdf` and `jend receive CODE`. The sender should show **Online signaling ready** while waiting. A successful cross-network transfer reports the selected ICE route, verifies the downloaded file and waits for the receiver's acknowledgement. Sender approval remains available. For a one-off file up to 8 MiB where only HTTPS is permitted, use [an HTTPS link](CLI_REFERENCE.md#one-time-https-links).
 
 ## Diagnose Windows on a trusted LAN
 

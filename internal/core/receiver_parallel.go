@@ -173,6 +173,9 @@ func receiveChunkTo(stream io.ReadWriter, meta FileMeta, dst io.Writer, start, s
 	if err != nil {
 		return err
 	}
+	// Only the control stream requests a final receipt. Each range must
+	// still identify the same file and cannot request its own receipt.
+	meta.Receipt = false
 	if offer != meta {
 		return fmt.Errorf("%w: range handshake differs from control stream", errReceive)
 	}
