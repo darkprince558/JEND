@@ -814,6 +814,7 @@ export function TransferDesk({
                   <Pair code={room}>
                     <small>
                       Expires in {Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, '0')}
+                      {room.length === 6 && ' · Any case'}
                     </small>
                   </Pair>
                   <p className="meta">

@@ -7,9 +7,10 @@ import { Redis } from 'ioredis'
 const join = `
 local key, id, mode, intent = KEYS[1], ARGV[1], ARGV[2], ARGV[3]
 local host = redis.call('HGET', key, 'host')
+if ARGV[5]=='alternate' and redis.call('HGET',key,'flex')~='1' then return 4004 end
 if not host then
   if intent == 'join' then return 4004 end
-  redis.call('HSET', key, 'host', id, 'mode', mode, 'direct', ARGV[4])
+  redis.call('HSET', key, 'host', id, 'mode', mode, 'direct', ARGV[4], 'flex', ARGV[5])
   redis.call('EXPIRE', key, 270)
   return 0
 end
@@ -82,7 +83,7 @@ export function sharedRooms(url) {
           clients,
         )
       const id = 'jend:socket:' + randomUUID()
-      const key = 'jend:pair:' + digest
+      let key = 'jend:pair:' + digest
       clients.set(id, socket)
       const leave = () => {
         clients.delete(id)
@@ -95,7 +96,32 @@ export function sharedRooms(url) {
       const mode = ['transfer', 'chat', 'phone'].includes(msg.mode) ? msg.mode : ''
       const intent = ['create', 'join'].includes(msg.intent) ? msg.intent : ''
       const direct = mode === 'transfer' && intent === 'create' && msg.directOnly === true
-      const status = await redis.eval(join, 1, key, id, mode, intent, direct ? '1' : '0')
+      const flex =
+        mode === 'transfer' &&
+        intent === 'create' &&
+        msg.flexibleCase === true &&
+        /^[A-Z0-9]{6}$/.test(msg.room)
+      let status = await redis.eval(
+        join,
+        1,
+        key,
+        id,
+        mode,
+        intent,
+        direct ? '1' : '0',
+        flex ? '1' : '0',
+      )
+      if (
+        status === 4004 &&
+        mode === 'transfer' &&
+        intent === 'join' &&
+        msg.room.length === 6 &&
+        msg.room !== msg.room.toUpperCase() &&
+        socket.readyState === 1
+      ) {
+        key = 'jend:pair:' + createHash('sha256').update(msg.room.toUpperCase()).digest('hex')
+        status = await redis.eval(join, 1, key, id, mode, intent, '0', 'alternate')
+      }
       if (status) return socket.close(status, status === 4004 ? 'inactive' : '')
       return async (data) => {
         if (!(await redis.eval(forward, 1, key, id, data))) socket.close(1008)

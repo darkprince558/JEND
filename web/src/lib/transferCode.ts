@@ -48,7 +48,7 @@ export function roomInput(input: string, path: '/receive' | '/connect', origin: 
     const code = values[0]
     if (path === '/connect' && /^[0-9a-f]{20}$/i.test(code)) return code.toLowerCase()
     if (isWebCode(code)) return code
-    if (path === '/connect' && /^[a-z]+-[a-z]+-[a-z]+$/i.test(code)) return code.toLowerCase()
+    if (/^[a-z]{1,24}-[a-z]{1,24}-[a-z]{1,24}$/i.test(code)) return code.toLowerCase()
   } catch {
     /* Incomplete input */
   }

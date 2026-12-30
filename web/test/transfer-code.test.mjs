@@ -26,6 +26,7 @@ import { roomInput } from '../src/lib/transferCode.ts'
 test('paste code or invite without crossing origin, role or duplicate codes', () => {
   const domain = 'https://www.jend.app'
   const receive = (s) => roomInput(s, '/receive', domain)
+  assert.equal(receive(domain + '/receive#code=Tiny-BLUE-fox'), 'tiny-blue-fox')
   for (const link of ['Abc123', domain + '/receive#code=Abc123', domain + '/receive?code=Abc123'])
     assert.equal(receive(link), 'Abc123')
   for (const link of [

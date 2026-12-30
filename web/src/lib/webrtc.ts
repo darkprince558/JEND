@@ -161,6 +161,9 @@ export class JendWebRTC {
                 type: 'join',
                 ...(mode ? { mode, intent: isSender ? 'create' : 'join' } : {}),
                 ...(waitForRoom ? { ready: true } : {}),
+                ...(isSender && mode === 'transfer' && /^[A-Z0-9]{6}$/.test(this.roomCode)
+                  ? { flexibleCase: true }
+                  : {}),
                 ...(this.directOnly && isSender && mode === 'transfer' ? { directOnly: true } : {}),
                 payload: null,
               }),

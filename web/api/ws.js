@@ -46,7 +46,7 @@ ws.on('connection', (socket) => {
     clearTimeout(expiry)
     if (!peers) return
     peers.delete(socket)
-    if (rooms.get(room) === peers) rooms.delete(room)
+    if (rooms.get(peers.key) === peers) rooms.delete(peers.key)
     // Do not replace a disconnected participant in a negotiated pair.
     for (const other of peers) other.close(1000)
   })
@@ -129,7 +129,14 @@ ws.on('connection', (socket) => {
           }
           // New web clients distinguish creating a room from accepting an
           // invitation. A spent code must never silently open a fresh room.
-          const group = rooms.get(msg.room) || new Set()
+          // Exact matches keep legacy CLI and phone codes intact. Only an
+          // uppercase browser sender can opt its six-character code in.
+          let group = rooms.get(msg.room)
+          if (!group && msg.mode === 'transfer' && msg.intent === 'join' && msg.room.length === 6) {
+            const other = rooms.get(msg.room.toUpperCase())
+            if (other?.flexibleCase) group = other
+          }
+          group ??= new Set()
           if (msg.intent === 'join' && !group.size) return socket.close(4004)
           if (msg.intent === 'create' && group.size) return socket.close(4009)
           if (msg.mode === 'transfer' || msg.mode === 'chat' || msg.mode === 'phone') {
@@ -142,7 +149,15 @@ ws.on('connection', (socket) => {
           room = msg.room
           peers = group
           peers.add(socket)
-          rooms.set(room, peers)
+          if (peers.size === 1) {
+            peers.key = room
+            peers.flexibleCase =
+              msg.mode === 'transfer' &&
+              msg.intent === 'create' &&
+              msg.flexibleCase === true &&
+              /^[A-Z0-9]{6}$/.test(room)
+            rooms.set(room, peers)
+          }
           clearTimeout(timeout)
           expiry = setTimeout(() => socket.close(1000), 270000)
           if (msg.ready === true && msg.intent === 'create') socket.send('{"type":"room-ready"}')
