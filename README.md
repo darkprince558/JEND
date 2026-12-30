@@ -1,61 +1,97 @@
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="FullLogoDark.png">
-    <img src="FullLogoLight.png" alt="JEND" width="240">
-  </picture>
+  <a href="https://www.jend.app/jend-demo.mp4">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="docs/media/night.png">
+      <img src="docs/media/day.png" width="100%" alt="JEND — Watch the 22-second demo of a file transfer, the retro console and phone pairing">
+    </picture>
+  </a>
 </p>
 
-# JEND
+<p align="center">
+  <strong>Send files, folders, photos and text between devices.</strong><br>
+  Open JEND in two browsers. No account or installation needed.
+</p>
 
-Send files, folders and text between devices. **[Open jend.app](https://www.jend.app/)** on both devices to start in a browser. No account or installation required.
-
-[Install the CLI](#installation) · [Send from a terminal](#quick-start) · [Set up Nearby](#nearby) · [CLI reference](docs/CLI_REFERENCE.md)
+<p align="center">
+  <a href="https://www.jend.app/"><strong>Open JEND ↗</strong></a> &nbsp; · &nbsp;
+  <a href="https://www.jend.app/console">Retro console</a> &nbsp; · &nbsp;
+  <a href="#installation">Install the CLI</a> &nbsp; · &nbsp;
+  <a href="#nearby">Nearby</a>
+</p>
 
 ## Browser transfers
 
-Open [JEND](https://www.jend.app/) in a recent browser on each device.
-
 ### Send with a code or link
 
-1. **Send** — Drop files into the window or select **Choose files**, **Folder** or **Text**. Check the selection and choose **Get code**.
-2. **Receive** — Open the shared link, scan the QR with your camera, or enter the code in **Receive**. Choose **Join transfer**.
-3. **Save** — Choose **Save file** or **Copy text**. For transfers up to 512 MiB, confirmation means the other browser received the data in memory. Save it before closing the tab. For a larger file, choose a destination before the transfer starts. JEND confirms delivery after the write finishes.
+1. **On the first device**, drop a file into [JEND](https://www.jend.app/) and choose **Get code**.
+2. **On the other device**, open the shared link, scan the QR code or enter the code in [Receive](https://www.jend.app/receive). Choose **Join transfer**.
+3. Choose **Save file** or **Copy text**. Keep both tabs open until the transfer finishes.
 
-Share the code privately and keep both tabs open. Unclaimed codes expire after four minutes. Ask for a fresh code if a transfer ended.
+<p align="center">
+  <a href="https://www.jend.app/">
+    <picture>
+      <source media="(prefers-reduced-motion: reduce)" srcset="docs/media/browser.png">
+      <img src="docs/media/send.gif" width="680" alt="Dropping Field notes.md into JEND and choosing Get code reveals a one-time code and QR link">
+    </picture>
+  </a>
+</p>
 
-JEND tries to connect directly. When school or work Wi-Fi blocks that route, the website can relay encrypted WebRTC traffic through Cloudflare TURN, including over TLS on port 443. If your network blocks both routes, use another approved network or ask your administrator.
-
-**Camera** captures a photo and **Scan document** creates a JPEG or a multi-page PDF. Supported browsers can also extract text or read a QR code from a photo. For folders, choose ZIP compression and rename the archive before sharing.
-
-For a conversation, choose **Chat → Start chat**. Share the invite link, QR or chat code with the other person. You can both send messages and files.
-
-Switch between **Transfer**, **Chat** and **Nearby** without losing a draft or interrupting an open transfer or chat. Keep the browser tab open. Switching away from the camera stops it until you resume.
+Share the code privately. Unused codes expire in four minutes. If someone has already joined, start a new transfer for the next person.
 
 ### Retro console
 
-Open the [retro console](https://www.jend.app/console) from the **…** menu. Press **A** to send, **B** to receive, or **Phone** to pair a camera. You can also paste a transfer code at the prompt. Use the arrow keys on the tab bar to switch screens. The expand icon gives the screen more space, and **Esc** brings the controls back.
+The [retro console](https://www.jend.app/console) accepts the same code. Press <kbd>B</kbd> to receive, or type `receive` followed by the code and press <kbd>Enter</kbd>. Here’s the other end of the transfer above.
+
+<p align="center">
+  <a href="https://www.jend.app/console">
+    <picture>
+      <source media="(prefers-reduced-motion: reduce)" srcset="docs/media/retro.png">
+      <img src="docs/media/console.gif" width="680" alt="Entering the sender’s code on the green console screen, joining the transfer and saving Field notes.md">
+    </picture>
+  </a>
+</p>
+
+Press <kbd>A</kbd> to send. **Phone** opens a pairing QR code. Use the arrow keys on the tab bar to switch screens and <kbd>Esc</kbd> to leave focus mode.
+
+[Browser screenshot](docs/media/browser.png) · [Console screenshot](docs/media/retro.png) · [Watch the full demo](https://www.jend.app/jend-demo.mp4)
 
 ### Send photos from a phone to a laptop
 
-1. On the laptop, open **Receive**. Use your phone’s camera to scan the QR code on the laptop, then open the link.
-2. On the phone, choose **Camera**, **Photo library**, **Scan document** or **Text**, then tap **Send**.
-3. On the laptop, choose **Copy image**, **Copy text** or **Save file**, depending on the item and browser.
+1. On your laptop, open [Receive](https://www.jend.app/receive). Scan the QR code with your phone or tablet.
+2. Take a photo, choose one from your library or scan a document. Tap **Send**.
+3. On your laptop, choose **Copy image** and paste it into ChatGPT, a document or a message. You can also **Save file**.
 
-Keep both tabs open to send more photos over the same connection. You only need to scan once.
+[![A phone sharing Moonrise.png and a laptop displaying the transferred image with Copy image selected](docs/media/phone-to-laptop.png)](https://www.jend.app/receive)
+
+Scan once and keep sending. For printed notes or a QR code in a photo, choose **Scan text & QR** and copy the result. Availability depends on your browser.
+
+### Folders, scans and chat
+
+| To share | Choose |
+| --- | --- |
+| A folder | **Folder** → edit names, choose compression and name the ZIP → **Get code** |
+| A document | **Scan** → capture one or more pages → export a JPEG or PDF |
+| A snippet | **Text** → type or paste → **Get code** |
+| A conversation | [Chat](https://www.jend.app/connect) → **Start chat** → share the private invite |
+
+Switch between **Transfer**, **Chat** and **Nearby** without losing drafts or interrupting an active transfer or chat. Switching away from the camera stops it until you resume.
 
 <details>
-<summary>Limits for transfers by code or link</summary>
+<summary><strong>Transfer limits, receipts and restricted Wi-Fi</strong></summary>
 
-- Browser-to-browser transfers up to 512 MiB use memory. For a larger single file, including files over 1 TB, receive in desktop Chrome or Edge. Choose a destination when prompted and keep both tabs open. JEND streams directly to disk over a direct connection. Browser transfers restart from the beginning after an interruption.
-- For resume support use [native transfers](docs/LARGE_TRANSFERS.md) with JEND v2.9.0 or later on both computers.
-- Folders and multiple files become one ZIP, up to 2,000 files and 128 MiB total. Folder paths are preserved. Empty folders are omitted.
-- Text up to 48,000 UTF-8 bytes.
+- **Files up to 512 MiB** arrive in browser memory. A receipt means the other browser has the bytes. Save the file before closing the tab.
+- **Larger single files** need a direct connection and a desktop Chrome or Edge receiver. Choose where to save first. JEND streams to disk and confirms the completed write. An interrupted browser transfer restarts from the beginning. For resumable or terabyte-scale transfers, see [large files](docs/LARGE_TRANSFERS.md).
+- **Folders and batches** support up to 2,000 files and 128 MiB total. ZIPs preserve paths and omit empty folders.
+- **Text** supports up to 48,000 UTF-8 bytes. **Chat attachments** have a separate limit of 64 MiB per direction per session.
+- **School or work Wi-Fi** can block direct connections. For eligible transfers, JEND can relay encrypted WebRTC traffic through Cloudflare TURN over TLS on port 443. If both routes are blocked, use another approved network or ask your administrator.
 
 </details>
 
 ## Installation
 
-[Get the CLI](https://www.jend.app/install) picks instructions for your computer. The published packages currently install [v2.9.0](https://github.com/darkprince558/JEND/releases/tag/v2.9.0). For browser transfers, simply [open JEND](https://www.jend.app/).
+[Get the CLI](https://www.jend.app/install) shows instructions for your computer. Use it for [Nearby](#nearby), [resumable transfers](docs/LARGE_TRANSFERS.md) or sending files from the terminal.
+
+[Linux](#linux) · [macOS](#macos) · [Windows](#windows) · [First transfer](#quick-start) · [Update](#update) · [Uninstall](#uninstall) · [v2.9.0 downloads](https://github.com/darkprince558/JEND/releases/tag/v2.9.0)
 
 ### Linux
 
@@ -91,11 +127,11 @@ jend send
 
 ### Update
 
-Use the same method you installed with. Updating a published package gives you the latest release. A new website deployment does not change the installed CLI.
+Use the same method you installed with. Updating the website leaves your installed CLI unchanged.
 
 **Upgrading from v2.8.1 or earlier?** Use your original installation method below. Older built-in updaters lack the current checksum checks and can invalidate installer receipts.
 
-On v2.9.0 or later, `jend update --check` compares versions without installing. Standalone users can run `jend update`. JEND checks the archive size and SHA-256 against both the release metadata and checksum list. Package-managed installations show the corresponding upgrade command. For a separate build provenance check, run `gh attestation verify FILE --repo darkprince558/JEND` on the downloaded package.
+On v2.9.0 or later, run `jend update --check` to check your version. Standalone users can run `jend update`. Package-managed installations show the corresponding upgrade command.
 
 | Installation | Update |
 | --- | --- |
@@ -103,6 +139,17 @@ On v2.9.0 or later, `jend update --check` compares versions without installing. 
 | Homebrew | `brew update && brew upgrade jend` |
 | Scoop | `scoop update jend` |
 | Downloaded archive | Download the correct [latest release](https://github.com/darkprince558/JEND/releases/latest), verify its checksum, extract into a new folder and run the new binary with `--help` before replacing the old one. |
+
+<details>
+<summary>Verify a download</summary>
+
+The standalone updater checks archive size and SHA-256 against the release metadata and checksum list. For an independent provenance check, replace `FILE` with the downloaded package path.
+
+```sh
+gh attestation verify FILE --repo darkprince558/JEND
+```
+
+</details>
 
 ### Uninstall
 
@@ -161,6 +208,8 @@ If the computers cannot discover each other, try `jend receive happy-delta-seven
 See [Nearby](docs/NEARBY.md) for manual pairing, favorites, PINs, queued delivery and clipboard sharing.
 
 ## More commands
+
+[Full CLI reference](docs/CLI_REFERENCE.md)
 
 | Goal | Command |
 | --- | --- |
