@@ -1,0 +1,71 @@
+1
+00:00:00,350 --> 00:00:01,680
+Your file is here.
+
+2
+00:00:01,950 --> 00:00:03,140
+You need it, there.
+
+3
+00:00:03,500 --> 00:00:05,240
+So you email it to yourself.
+
+4
+00:00:05,350 --> 00:00:06,580
+Dig out a cable.
+
+5
+00:00:06,650 --> 00:00:08,420
+Or make yet another account.
+
+6
+00:00:08,750 --> 00:00:10,350
+Or… you just Jend it.
+
+7
+00:00:11,300 --> 00:00:13,790
+Drop it in your browser, and you get a code.
+
+8
+00:00:14,550 --> 00:00:16,680
+Type that code on the other device,
+
+9
+00:00:17,750 --> 00:00:18,750
+and it's there.
+
+10
+00:00:19,500 --> 00:00:21,830
+No account. Nothing to install.
+
+11
+00:00:22,300 --> 00:00:23,860
+Got a photo on your phone?
+
+12
+00:00:23,900 --> 00:00:27,660
+Scan once, hit send, and it's on your laptop, ready to paste.
+
+13
+00:00:28,350 --> 00:00:32,820
+Stuck on strict Wi-Fi? Send an encrypted link that only opens once.
+
+14
+00:00:33,250 --> 00:00:35,470
+Live in the terminal? So does Jend.
+
+15
+00:00:36,500 --> 00:00:40,950
+And when it's the whole team, open a tunnel, and let everyone drop files in.
+
+16
+00:00:42,500 --> 00:00:45,400
+So next time your file is here, and you need it there,
+
+17
+00:00:45,600 --> 00:00:46,750
+just Jend it.
+
+18
+00:00:47,300 --> 00:00:49,360
+Try it now, at jend.app.

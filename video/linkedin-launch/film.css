@@ -1,0 +1,59 @@
+/* World and type come from JEND: its lake, its ink and lilac, Geist Pixel and Geist. */
+@font-face { font-family: "Geist Pixel"; src: url(assets/fonts/GeistPixel-Square.woff2) format("woff2"); }
+@font-face { font-family: "Geist"; src: url(assets/fonts/Geist-Variable.woff2) format("woff2"); font-weight: 100 900; }
+:root { --ink: #2d1658; --night: #1b1740; --cream: #fffdf4; --violet: #6939e4; --red: #ef4565; }
+* { margin: 0; padding: 0; box-sizing: border-box; }
+html, body { width: 1920px; height: 1080px; overflow: hidden; background: var(--night); }
+#root { position: relative; width: 1920px; height: 1080px; overflow: hidden; font-family: "Geist", sans-serif; color: var(--ink); }
+.clip { position: absolute; inset: 0; }
+.px { image-rendering: pixelated; }
+.ly { position: absolute; left: 0; top: 0; width: 2760px; height: 1240px; transform-origin: 0 0; }
+.ly > .px:not([id]) { position: absolute; inset: 0; width: 2760px; height: 1240px; }
+#stage .px { position: absolute; }
+#water { position: absolute; left: 700px; top: 0; width: 1240px; height: 1086px; overflow: hidden; }
+.prop { position: absolute; }
+#pmail { left: 400px; top: 600px; width: 448px; height: 304px; }
+.tag { position: absolute; left: 60px; top: -84px; white-space: nowrap; background: var(--red); color: #fff; font: 600 46px "Geist"; padding: 8px 22px 12px; }
+#pcable { left: 0; top: 880px; width: 1240px; height: 132px; }
+#pcable #wire { position: absolute; left: 0; top: 54px; width: 840px; height: 24px; background: #9566ff; border: 6px solid var(--ink); border-width: 6px 0; }
+#plug { left: 834px; top: 0; }
+#pform { left: 385px; top: 330px; width: 560px; height: 520px; background: var(--cream); border: 8px solid var(--ink); padding: 34px 36px; }
+#pform h4 { font: 700 58px "Geist"; letter-spacing: -.02em; }
+#pform p { font: 600 36px "Geist"; margin-top: 36px; }
+#pform .field { margin-top: 12px; height: 78px; border: 6px solid var(--red); font: 700 40px/62px "Geist"; padding-left: 18px; }
+#pform em { display: block; margin-top: 16px; font: 600 39px/1.3 "Geist"; color: #c21f45; }
+#hero { position: absolute; left: 540px; top: 948px; width: 204px; height: 252px; }
+.word small { position: absolute; display: block; font: 700 78px/1 "Geist"; letter-spacing: -.02em; color: var(--ink); white-space: nowrap; }
+.word strong, .big { position: absolute; display: block; font-family: "Geist Pixel"; font-weight: 400; line-height: 1; color: var(--cream); white-space: nowrap; -webkit-text-stroke: .022em var(--cream); paint-order: stroke fill; }
+.word strong { font-size: 330px; text-shadow: 12px 12px 0 var(--ink); }
+#w_here small, #w_here2 small { left: 900px; top: 228px; } #w_here strong, #w_here2 strong { left: 880px; top: 306px; }
+#w_there small, #w_there2 small { left: 118px; top: 158px; } #w_there strong, #w_there2 strong { left: 98px; top: 236px; }
+.view { position: absolute; left: 0; top: 0; width: 1280px; height: 720px; transform-origin: 0 0; }
+.view .st, #v_ph .st { position: absolute; }
+#device { position: absolute; left: 0; top: 0; width: 1280px; height: 720px; clip-path: inset(23px 220px 22px 213px round 27px); }
+#b_there { left: 70px; top: 440px; font-size: 215px; text-shadow: 10px 10px 0 var(--ink); }
+#no1, #no2 { left: 96px; text-shadow: 12px 12px 0 var(--ink); }
+#no1 { top: 210px; font-size: 268px; } #no2 { top: 510px; font-size: 172px; }
+#phone { position: absolute; left: 150px; top: 78px; width: 490px; height: 936px; border-radius: 72px; background: #15112e; padding: 20px; box-shadow: 0 0 0 5px #6f63ae, 0 34px 0 -4px rgba(18,12,48,.45); }
+#glass { position: relative; width: 450px; height: 896px; border-radius: 54px; overflow: hidden; background: #000; }
+#gal { position: absolute; left: -560px; top: 0; width: 1195px; height: 896px; }
+#v_ph { position: absolute; left: 0; top: 0; width: 390px; height: 780px; transform-origin: 0 0; }
+#flash { position: absolute; inset: 0; background: #fff; }
+#fly { position: absolute; left: 0; top: 0; width: 372px; height: 279px; border-radius: 18px; border: 8px solid var(--cream); }
+#wallT, #wallB { position: absolute; left: 1160px; width: 800px; height: 600px; background: url(assets/world/brick.png) 0 0 / 200px 120px; image-rendering: pixelated; border-left: 12px solid var(--night); }
+#wallT { top: -60px; } #wallB { top: 540px; }
+#b_wifi { left: 1212px; top: 480px; font-size: 104px; background: var(--night); padding: 14px 20px 20px; }
+.term { position: absolute; width: 890px; height: 780px; background: #16161a; border: 6px solid #0d0b1f; border-radius: 18px; overflow: hidden; box-shadow: 14px 14px 0 rgba(18,12,48,.55); }
+.term header { height: 56px; background: #242629; color: #fffffe; font: 600 28px/54px "Geist"; padding-left: 26px; }
+.term .st { position: absolute; left: -81px; top: 56px; width: 1040px; }
+.term .st[id^=bp] { left: -108px; }
+#tap { position: absolute; left: 353px; top: 758px; width: 84px; height: 84px; border-radius: 50%; background: var(--cream); }
+#t1 { left: 62px; top: 76px; } #t2 { left: 968px; top: 136px; }
+.mini { position: absolute; left: 0; top: 0; width: 220px; }
+.badge { position: absolute; left: 410px; top: 300px; width: 1100px; transform-origin: 0 0; }
+#s_end .badge { left: 460px; top: 230px; width: 1000px; }
+#url { left: 0; width: 1920px; text-align: center; top: 770px; font-size: 210px; text-shadow: 10px 10px 0 var(--ink); }
+#dart { position: absolute; left: -210px; top: -140px; width: 420px; }
+#cur { position: absolute; left: 0; top: 0; }
+.cap span { position: absolute; left: 50%; bottom: 44px; translate: -50% 0; background: var(--night); color: var(--cream); font: 600 42px/1.2 "Geist"; letter-spacing: -.01em; padding: 12px 26px 15px; border-radius: 10px; white-space: nowrap; }
+#pform .go { position: absolute; left: 36px; right: 36px; bottom: 32px; height: 78px; background: #cdb8ff; color: var(--cream); font: 700 38px/76px "Geist"; text-align: center; }
