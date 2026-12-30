@@ -39,7 +39,7 @@ func TestNativeRangeBeyondTiB(t *testing.T) {
 	src := &boundaryWindow{Reader: bytes.NewReader(data), base: start}
 	meta := testOffer("fixture")
 	meta.Size = start + size
-	meta.Code = "local"
+	code := NewNativeCode()
 	meta.VerifyProgress = true
 	var req, wire, answer bytes.Buffer
 	if err := protocol.EncodeHeader(&req, protocol.TypeVerifying, 0); err != nil {
@@ -51,9 +51,12 @@ func TestNativeRangeBeyondTiB(t *testing.T) {
 	if err := binary.Write(&req, binary.LittleEndian, [2]int64{start, size}); err != nil {
 		t.Fatal(err)
 	}
-	done, err := handleConnection(context.Background(), testStream{&req, &wire}, src, false, meta.Name, meta.Code, meta.Hash, 0, meta.Size, time.Time{}, time.Time{}, func(tea.Msg) {}, true, false)
+	done, err := handleConnection(context.Background(), testStream{&req, &wire}, src, false, meta.Name, code, meta.Hash, 0, meta.Size, time.Time{}, time.Time{}, func(tea.Msg) {}, true, false)
 	if err != nil || !done {
 		t.Fatalf("send range: done=%v err=%v", done, err)
+	}
+	if bytes.Contains(wire.Bytes(), []byte(code)) {
+		t.Fatal("offer included the private transfer code")
 	}
 	hash, err := receiveChunk(testStream{&wire, &answer}, meta, src, start, size, func(int64) {})
 	if err != nil || hash != testOffer(string(data)).Hash || !bytes.Equal(src.out.Bytes(), data) {

@@ -54,7 +54,7 @@ func validateTransfer(cmd *cobra.Command, qr bool, mode string, limit int, expir
 
 func qrOptionsSet(cmd *cobra.Command) bool {
 	f := cmd.Flags()
-	return f.Changed("qr-cert") || f.Changed("qr-key") || f.Changed("qr-host") || f.Changed("qr-mode") || f.Changed("qr-expire") || f.Changed("qr-limit") || f.Changed("qr-ip")
+	return f.Changed("qr-insecure-http") || f.Changed("qr-cert") || f.Changed("qr-key") || f.Changed("qr-host") || f.Changed("qr-mode") || f.Changed("qr-expire") || f.Changed("qr-limit") || f.Changed("qr-ip")
 }
 
 func validateDownloadLimit(mode string, limit int) error {
@@ -70,6 +70,9 @@ func validateSend(cmd *cobra.Command, args []string) error {
 	}
 	if err := checkPair(cmd, args); err != nil {
 		return err
+	}
+	if qrMode == "cloud" && !cmd.Flags().Changed("qr-limit") {
+		qrLimit = 0 // Cloud downloads have no count limit.
 	}
 	if err := validateTransfer(cmd, useQR, qrMode, qrLimit, qrExpire); err != nil {
 		return err
@@ -111,6 +114,9 @@ func validateSend(cmd *cobra.Command, args []string) error {
 			return fmt.Errorf("expected a regular file or directory, got %q", path)
 		}
 	}
+	if useQR && qrMode == "local" {
+		return checkLocalQRAccess()
+	}
 	return nil
 }
 
@@ -125,7 +131,7 @@ func validateReceive(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("--qr opens a browser upload page. To join a sender use 'jend receive CODE' without --qr")
 	}
 	if len(args) > 1 || (len(args) == 1 && strings.TrimSpace(args[0]) == "") {
-		return fmt.Errorf("provide one transfer code, for example 'jend receive happy-delta-seven'")
+		return fmt.Errorf("provide one transfer code, for example 'jend receive CODE'")
 	}
 	if len(args) == 0 && !recUseQR && (headless || cmd.Flags().Changed("host")) {
 		return fmt.Errorf("provide a transfer code or use --qr for browser uploads")
@@ -142,6 +148,9 @@ func validateReceive(cmd *cobra.Command, args []string) error {
 			return err
 		}
 		recHost = host
+	}
+	if recUseQR && recQRMode == "local" {
+		return checkLocalQRAccess()
 	}
 	return nil
 }

@@ -1,61 +1,44 @@
 package core
 
 import (
-	"io"
+	"bytes"
+	"net"
 	"testing"
 	"time"
 )
 
-func TestPerformPAKE_Argon2(t *testing.T) {
-	// this test simulates a PAKE exchange
-	password := "correct-horse-battery-staple"
-
-	// Better: Run Sender and Receiver in goroutines with a pipe.
-	r, w := io.Pipe()   // Sender writes to w, Receiver reads from r
-	r2, w2 := io.Pipe() // Receiver writes to w2, Sender reads from r2
-
-	// Sender Stream: Reads from r2, Writes to w
-	senderRW := &readWriter{Reader: r2, Writer: w}
-
-	// Receiver Stream: Reads from r, Writes to w2
-	receiverRW := &readWriter{Reader: r, Writer: w2}
-
-	start := time.Now()
-
-	errChan := make(chan error)
-
-	go func() {
-		_, err := PerformPAKE(senderRW, password, 0)
-		if err != nil {
-			errChan <- err
+func TestNativeCodeAuthentication(t *testing.T) {
+	for _, match := range []bool{true, false} {
+		code := NewNativeCode()
+		peerCode := code
+		if !match {
+			peerCode = NewNativeCode()
 		}
-		close(errChan)
-	}()
-
-	_, err := PerformPAKE(receiverRW, password, 1)
-	if err != nil {
-		t.Errorf("Handshake failed: %v", err)
-	}
-
-	// Wait for both
-	for i := 0; i < 1; i++ { // Changed loop count to 1 as receiver is synchronous
-		err := <-errChan
-		if err != nil {
-			t.Errorf("Handshake failed: %v", err)
+		a, b := net.Pipe()
+		for _, conn := range []net.Conn{a, b} {
+			if err := conn.SetDeadline(time.Now().Add(10 * time.Second)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		type result struct {
+			key []byte
+			err error
+		}
+		done := make(chan result, 1)
+		go func() {
+			defer func() { _ = a.Close() }()
+			key, err := authenticateNative(a, code, 0)
+			done <- result{key, err}
+		}()
+		key, err := authenticateNative(b, peerCode, 1)
+		_ = b.Close()
+		sender := <-done
+		if match {
+			if err != nil || sender.err != nil || len(key) != ArgonKeyLen || !bytes.Equal(sender.key, key) {
+				t.Fatalf("matching codes did not establish the same key: %v %v", sender.err, err)
+			}
+		} else if err == nil || sender.err == nil || sender.key != nil || key != nil {
+			t.Fatal("mismatched codes must not establish a session")
 		}
 	}
-
-	elapsed := time.Since(start)
-	t.Logf("PAKE Handshake took: %v", elapsed)
-
-	// Verify it took at least some time (proving Argon2 is active)
-	// Argon2 with these params should take > 100ms usually.
-	if elapsed < 100*time.Millisecond {
-		t.Log("Warning: Handshake was too fast! Is Argon2 working?")
-	}
-}
-
-type readWriter struct {
-	io.Reader
-	io.Writer
 }

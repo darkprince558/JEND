@@ -29,7 +29,7 @@ import (
 // RunReceiver handles the main receiving logic
 // RunReceiver starts the receiver process. It handles:
 // 1. Discovery (mDNS, Cloud, P2P)
-// 2. PAKE Authentication (Zero-Knowledge)
+// 2. Native code authentication
 // 3. Secure Stream Upgrade (AES-256-GCM)
 // 4. File Download (Sequential or Parallel)
 // 5. Checksum Verification
@@ -67,8 +67,6 @@ func RunReceiver(parent context.Context, p *tea.Program, code string, host strin
 	}
 
 	startTime := time.Now()
-	var fileHash string
-	var fileSize int64
 
 	// Keep mailbox secrets out of history, mDNS, signaling and registry URLs.
 	if strings.HasPrefix(strings.ToLower(code), transfer.Prefix) {
@@ -102,30 +100,16 @@ func RunReceiver(parent context.Context, p *tea.Program, code string, host strin
 		sendMsg(ui.ProgressMsg{})
 		return nil
 	}
-	// Audit Log Defer
+	// Keep transfer details and raw errors out of local history.
 	defer func() {
+		if noHistory {
+			return
+		}
 		status := "failed"
-		errMsg := ""
 		if finalErr == nil {
 			status = "success"
-		} else {
-			errMsg = finalErr.Error()
 		}
-
-		if !noHistory {
-			audit.WriteEntry(audit.LogEntry{ //nolint:errcheck
-				Timestamp: startTime,
-				Role:      "receiver",
-				Code:      code,
-				FileName:  filepath.Base(outputDir), // Rough approximation or update later
-				FileSize:  fileSize,
-				FileHash:  fileHash,
-				Status:    status,
-				Error:     errMsg,
-				Duration:  time.Since(startTime).Seconds(),
-			})
-		}
-
+		_ = audit.WriteEntry(audit.LogEntry{Timestamp: startTime, Role: "receiver", Status: status})
 	}()
 
 	// Context to cancel QUIC dialer if WebRTC finishes first
@@ -145,17 +129,27 @@ func RunReceiver(parent context.Context, p *tea.Program, code string, host strin
 		default:
 		}
 	}
+	var lookup string
+	var legacy bool
 	if host == "" && pair == nil {
-		// 1. DUAL BROADCAST: Spin up WebRTC Receiver concurrently
+		var err error
+		lookup, legacy, err = nativeLookup(code, transferPrefix, true)
+		if err != nil {
+			return err
+		}
+	}
+	if legacy {
+		sendMsg(ui.StatusMsg("Legacy discovery shares the code with infrastructure. Prefer an updated sender and a fresh n1- code."))
+		// Only legacy codes may race the old browser transport.
 		go func() {
-			sigClientWeb, err := signaling.NewIoTClient(ctx, "receiver-web-"+code)
+			sigClientWeb, err := signaling.NewIoTClient(ctx, "receiver-web-"+lookup)
 			if err != nil {
 				return
 			}
 			defer sigClientWeb.Disconnect()
 
 			var webTotal int64
-			webReceiver := transport.NewWebRTCReceiver(sigClientWeb, code)
+			webReceiver := transport.NewWebRTCReceiver(sigClientWeb, lookup)
 			err = webReceiver.Receive(ctx, outputDir, func(sent, total int64) {
 				markWebActivity()
 				if sent >= total {
@@ -203,19 +197,19 @@ func RunReceiver(parent context.Context, p *tea.Program, code string, host strin
 
 	routes := receiverRoutes{
 		local: func(ctx context.Context) ([]string, error) {
-			return discovery.FindSenders(ctx, code, port, config.DefaultLocalDiscoveryTimeout)
+			return discovery.FindSenders(ctx, lookup, port, config.DefaultLocalDiscoveryTimeout)
 		},
 		registry: func(ctx context.Context) (*discovery.RegistryItem, error) {
-			return discovery.NewRegistryClient().LookupContext(ctx, code)
+			return discovery.NewRegistryClient().LookupContext(ctx, lookup)
 		},
 		dial: tr.DialContext,
 		ice: func(ctx context.Context) (*quic.Conn, error) {
-			sig, err := signaling.NewIoTClient(ctx, "receiver-"+code)
+			sig, err := signaling.NewIoTClient(ctx, "receiver-"+lookup)
 			if err != nil {
 				return nil, fmt.Errorf("signaling unavailable: %w", err)
 			}
 			defer sig.Disconnect()
-			manager := transport.NewP2PManager(sig, code, turnCfg)
+			manager := transport.NewP2PManager(sig, lookup, turnCfg)
 			pc, err := manager.EstablishConnection(ctx, true)
 			if err != nil {
 				return nil, err
@@ -288,10 +282,8 @@ func RunReceiver(parent context.Context, p *tea.Program, code string, host strin
 		}
 
 		// Handle Session
-		done, size, hash, err := handleReceiveSession(conn, stream, code, outputDir, autoUnzip, noClipboard, sendMsg, concurrency, autoApprove, p, pair != nil, ctx)
+		done, _, _, err := handleReceiveSession(conn, stream, code, outputDir, autoUnzip, noClipboard, sendMsg, concurrency, autoApprove, p, pair != nil, ctx)
 		stopClose()
-		fileSize = size
-		fileHash = hash
 		if !done && ctx.Err() != nil {
 			_ = conn.CloseWithError(1, "session ended")
 			return parent.Err()
@@ -341,9 +333,9 @@ func handleReceiveSession(
 	var fileSize int64
 	var fileHash string
 
-	// PAKE Authentication
+	// Native code authentication
 	sendMsg(ui.StatusMsg("Authenticating..."))
-	key, err := PerformPAKE(stream, code, 1)
+	key, err := authenticateNative(stream, code, 1)
 	if err != nil {
 		return false, 0, "", fmt.Errorf("authentication failed: %v", err)
 	}

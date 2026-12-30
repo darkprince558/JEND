@@ -18,8 +18,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/quic-go/quic-go"
-
 	"github.com/darkprince558/jend/internal/config"
 	"github.com/darkprince558/jend/internal/transfer"
 	"github.com/darkprince558/jend/internal/transport"
@@ -43,7 +41,7 @@ func Loopback(ctx context.Context) context.Context {
 // RunSender starts the sender process. It handles:
 // 1. Signaling (MQTT)
 // 2. Accepting Connections (P2P/Direct)
-// 3. PAKE Authentication
+// 3. Native code authentication
 // 4. Secure File Transfer (Zipping/Tarring if needed)
 func RunSender(ctx context.Context, p *tea.Program, role ui.Role, filePath, textContent string, isText bool, code string, port string, timeout time.Duration, forceTar, forceZip bool, noHistory bool, turnCfg *transport.CustomTurnConfig, useS3 bool, pair *transport.DirectPair) (finalErr error) {
 	startTime := time.Now()
@@ -78,29 +76,16 @@ func RunSender(ctx context.Context, p *tea.Program, role ui.Role, filePath, text
 		}
 	}
 
-	// Audit Log Defer
+	// Keep transfer details and raw errors out of local history.
 	defer func() {
+		if noHistory || useS3 {
+			return
+		}
 		status := "failed"
-		errMsg := ""
 		if finalErr == nil {
 			status = "success"
-		} else {
-			errMsg = finalErr.Error()
 		}
-
-		if !noHistory && !useS3 {
-			_ = audit.WriteEntry(audit.LogEntry{
-				Timestamp: startTime,
-				Role:      "sender",
-				Code:      code,
-				FileName:  filepath.Base(filePath),
-				FileSize:  fileSize,
-				FileHash:  fileHash,
-				Status:    status,
-				Error:     errMsg,
-				Duration:  time.Since(startTime).Seconds(),
-			})
-		}
+		_ = audit.WriteEntry(audit.LogEntry{Timestamp: startTime, Role: "sender", Status: status})
 	}()
 
 	// 1. S3 Transfer Mode
@@ -329,12 +314,15 @@ func RunSender(ctx context.Context, p *tea.Program, role ui.Role, filePath, text
 	}
 	multiListener.Add(directListener)
 
-	var webDone chan struct{}
 	if pair == nil && !localOnly {
-		// Start Advertising
+		// Only a public lookup ID is allowed outside the native session.
+		lookup, _, err := nativeLookup(code, transferPrefix, false)
+		if err != nil {
+			return err
+		}
 		portInt := 9000
 		_, _ = fmt.Sscanf(port, "%d", &portInt)
-		stopAdvertising, err := discovery.StartAdvertisingContext(ctx, portInt, code)
+		stopAdvertising, err := discovery.StartAdvertisingContext(ctx, portInt, lookup)
 		if err != nil {
 			sendMsg(ui.DetailedErrorMsg{Err: fmt.Errorf("failed to advertise on local network: %v", err), Level: ui.LevelWarning})
 		} else {
@@ -348,14 +336,14 @@ func RunSender(ctx context.Context, p *tea.Program, role ui.Role, filePath, text
 		defer stopICE()
 		go func() {
 			sendMsg(ui.StatusMsg("Connecting to Signaling Network..."))
-			sigClient, err := signaling.NewIoTClient(iceCtx, "sender-"+code)
+			sigClient, err := signaling.NewIoTClient(iceCtx, "sender-"+lookup)
 			if err != nil {
 				sendMsg(ui.DetailedErrorMsg{Err: fmt.Errorf("cloud signaling unavailable (%v). Using local network only", err), Level: ui.LevelWarning})
 				return
 			}
 			defer sigClient.Disconnect()
 
-			p2p := transport.NewP2PManager(sigClient, code, turnCfg)
+			p2p := transport.NewP2PManager(sigClient, lookup, turnCfg)
 
 			pc, err := p2p.EstablishConnection(iceCtx, false)
 			if err != nil {
@@ -376,48 +364,6 @@ func RunSender(ctx context.Context, p *tea.Program, role ui.Role, filePath, text
 		}()
 
 		sendMsg(ui.StatusMsg(fmt.Sprintf("Waiting for receiver (timeout: %s)...", timeout)))
-
-		// Start WebRTC DataChannel Server (for Browser Receivers)
-		webDone = make(chan struct{})
-		var webDoneOnce sync.Once
-		go func() {
-			sigClientWeb, err := signaling.NewIoTClient(ctx, "sender-web-"+code)
-			if err != nil {
-				return
-			}
-			defer sigClientWeb.Disconnect()
-
-			webSender := transport.NewWebRTCSender(sigClientWeb, transport.WebRTCSenderConfig{
-				Token:       code,
-				FilePath:    filePath,
-				FileName:    fileName,
-				FileSize:    fileSize,
-				FileHash:    fileHash,
-				IsText:      isText,
-				TextContent: textContent,
-				OnProgress: func(sent, total int64) {
-					if sent >= total {
-						return
-					}
-					var speed float64
-					elapsed := time.Since(startTime).Seconds()
-					if elapsed > 0 {
-						speed = float64(sent) / elapsed
-					}
-					sendMsg(ui.ProgressMsg{
-						SentBytes:  sent,
-						TotalBytes: total,
-						Speed:      speed,
-						Protocol:   "WebRTC (Browser)",
-					})
-				},
-				OnComplete: func(downloadCount int) {
-					webDoneOnce.Do(func() { close(webDone) })
-				},
-			})
-			_ = webSender.Run(ctx)
-		}()
-
 	} else {
 		sendMsg(ui.StatusMsg("Direct-only listener ready. Waiting for the selected peer."))
 	}
@@ -427,32 +373,9 @@ func RunSender(ctx context.Context, p *tea.Program, role ui.Role, filePath, text
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		acceptCtx, cancel := context.WithCancel(ctx)
-
-		// Run Accept in a goroutine so we can preempt it with webDone
-		type acceptResult struct {
-			conn *quic.Conn
-			err  error
-		}
-		accChan := make(chan acceptResult, 1)
-		go func() {
-			c, e := multiListener.Accept(acceptCtx)
-			accChan <- acceptResult{c, e}
-		}()
-
-		var conn *quic.Conn
-		var err error
-		select {
-		case <-webDone:
-			sendMsg(ui.StatusMsg("Sent via WebRTC. Check the receiving device."))
-			sendMsg(ui.ProgressMsg{SentBytes: fileSize, TotalBytes: fileSize, Protocol: "WebRTC (Browser)"})
-			cancel()
-			return
-		case res := <-accChan:
-			conn = res.conn
-			err = res.err
-		}
-		cancel()
+		// Browser sends have a separate explicit --web / --qr flow. A native
+		// invite never starts a browser listener or shares its secret with one.
+		conn, err := multiListener.Accept(ctx)
 		if err != nil {
 			finalErr = fmt.Errorf("waiting for receiver: %w", err)
 			sendMsg(ui.DetailedErrorMsg{Err: finalErr, Level: ui.LevelFatal})
@@ -546,10 +469,10 @@ func handleConnection(
 	skipAuth bool, requireReceipt bool,
 ) (bool, error) {
 
-	// PAKE Authentication
+	// Native code authentication
 	if !skipAuth {
 		sendMsg(ui.StatusMsg("Authenticating..."))
-		key, err := PerformPAKE(stream, code, 0)
+		key, err := authenticateNative(stream, code, 0)
 		if err != nil {
 			return false, fmt.Errorf("authentication failed: %v", err)
 		}
@@ -569,7 +492,6 @@ func handleConnection(
 	meta := map[string]interface{}{
 		"name":            fileName,
 		"size":            fileSize,
-		"code":            code,
 		"hash":            fileHash,
 		"verify_progress": fileSize > config.ParallelThreshold,
 	}

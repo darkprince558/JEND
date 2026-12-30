@@ -23,7 +23,7 @@ import (
 type FileMeta struct {
 	Name           string `json:"name"`
 	Size           int64  `json:"size"`
-	Code           string `json:"code"`
+	Code           string `json:"code,omitempty"` // Accepted only for old senders.
 	Hash           string `json:"hash"`
 	Type           string `json:"type"`
 	VerifyProgress bool   `json:"verify_progress,omitempty"`
@@ -143,7 +143,7 @@ func downloadChunk(conn *quic.Conn, password string, meta FileMeta, dst io.Write
 		return err
 	}
 	defer func() { _ = ns.Close() }()
-	key, err := PerformPAKE(ns, password, 1)
+	key, err := authenticateNative(ns, password, 1)
 	if err != nil {
 		return err
 	}

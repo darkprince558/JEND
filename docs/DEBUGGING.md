@@ -11,8 +11,10 @@ The TUI (Bubble Tea) swallows stdout/stderr. To see **raw logs**, always run in 
 go run ./cmd/jend send --headless --text "hello" --port 8080
 
 # Receiver
-go run ./cmd/jend receive --headless happy-delta-seven --output ./tmp
+go run ./cmd/jend receive --headless CODE --dir ./tmp
 ```
+
+Replace `CODE` with the new private `n1-` code. Keep raw terminal logs private and redact codes, paths and addresses before sharing diagnostics.
 
 ## 2. Common Issues & Components
 
@@ -39,16 +41,14 @@ go run ./cmd/jend receive --headless happy-delta-seven --output ./tmp
 **Debug**:
 
 - Connect errors usually mean UDP is blocked (Firewall/NAT).
-- "Handshake failed" means PAKE auth mismatch (wrong code).
+- A QUIC connection failure can occur before transfer-code authentication.
 - **Code**: `internal/transport/quic.go`
 
-### PAKE (Authentication)
+### Native code authentication
 
-**Role**: Zero-knowledge password exchange.
-**Debug**:
+Both devices must support the private invite format. If discovery fails, verify both versions first. Share a fresh complete code securely and use the right command for its prefix. Use `receive` for `n1-` and the legacy terminal `connect` for `c1-`. A challenge failure can indicate different codes or an interrupted session. Do not log the code or proofs.
 
-- If `PAKE Failed` appears, the code was typed wrong or the curve implementation mismatches.
-- **Code**: `internal/core/pake.go`
+See [native authentication](ARCHITECTURE.md#1-native-authentication-and-trust) and [invite handling](../internal/core/native_invite.go).
 
 ## 3. Resume & State
 

@@ -56,7 +56,11 @@ func NewConnectModel(isHost bool, code string) ConnectModel {
 	ta.ShowLineNumbers = false
 
 	vp := viewport.New(60, 15)
-	vp.SetContent("Waiting for connection...")
+	if isHost {
+		vp.SetContent("Share privately with JEND 2.11+ only.")
+	} else {
+		vp.SetContent("Waiting for connection...")
+	}
 
 	return ConnectModel{
 		IsHost:   isHost,
@@ -194,7 +198,7 @@ func (m ConnectModel) View() string {
 		return fmt.Sprintf("Accept %q (%s) into jend_received? [y/N]", m.approval.Name, FormatBytes(m.approval.Size))
 	}
 	headerText := "JEND CONNECT CLI"
-	if m.Code != "" {
+	if m.IsHost && m.Sender == nil && m.Code != "" {
 		headerText += " | Code: " + m.Code
 	}
 	header := lipgloss.NewStyle().

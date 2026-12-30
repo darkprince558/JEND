@@ -35,7 +35,7 @@ It allows you to send files, text, and directories directly between devices
 on the same network or over the internet using a simple code.
 Run send or receive without arguments for the interactive menus.`,
 	Example: `  jend send "Trip photos"
-  jend receive happy-delta-seven
+  jend receive CODE
   jend send --qr --qr-mode local report.pdf
   jend receive --qr --dir Downloads`,
 	// PersistentPreRun runs before every command and its subcommands.

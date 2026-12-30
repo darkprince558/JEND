@@ -16,7 +16,7 @@ func TestConnectSession_Real(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	code := "test-connect-code"
+	code := NewConnectCode()
 	port := "9555"
 
 	// Mock file creation
@@ -50,7 +50,7 @@ func TestConnectSession_Real(t *testing.T) {
 			return
 		}
 
-		key, err := PerformPAKE(s, code, 0)
+		key, err := authenticateNative(s, code, 0)
 		if !assert.NoError(t, err) {
 			return
 		}
@@ -84,7 +84,7 @@ func TestConnectSession_Real(t *testing.T) {
 	s, err := conn.OpenStreamSync(ctx)
 	assert.NoError(t, err)
 
-	key, err := PerformPAKE(s, code, 1)
+	key, err := authenticateNative(s, code, 1)
 	assert.NoError(t, err)
 
 	clientSession := &ConnectSession{

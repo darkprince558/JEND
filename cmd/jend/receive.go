@@ -49,14 +49,16 @@ var receiveCmd = &cobra.Command{
 	Use:   "receive [code]",
 	Short: "Join a sender by code or accept uploads from a browser",
 	Long: `Enter a sender's code, or run without arguments for the receive menu.
+Use a current JEND client on both devices for n1- codes. Older three-word
+codes can expose the code to discovery services. Ask for a fresh n1- code.
 If discovery fails, specify the sender's LAN or Tailscale IP or DNS name
 with --host. Use --port separately if the sender changed the port.
 Direct transfers with --headless skip the approval prompt.
 Use --qr without a code to let a phone upload to this computer.`,
-	Example: `  jend receive happy-delta-seven --dir "Trip photos"
-  jend receive happy-delta-seven --host 100.101.102.103
-  jend receive happy-delta-seven --host fd7a:115c:a1e0::1 --port 9010
-  jend receive --qr --qr-limit 1 --qr-expire 10m
+	Example: `  jend receive CODE --dir "Trip photos"
+  jend receive CODE --host 100.101.102.103
+  jend receive CODE --host fd7a:115c:a1e0::1 --port 9010
+  jend receive --qr --qr-cert fullchain.pem --qr-key key.pem --qr-host laptop.example.com
   jend receive --qr --qr-mode cloud`,
 	Args: validateReceive,
 	RunE: func(cmd *cobra.Command, args []string) error {
@@ -92,6 +94,11 @@ Use --qr without a code to let a phone upload to this computer.`,
 
 		// QR mode: start upload server instead of P2P receiver
 		if recUseQR {
+			if recQRMode == "local" {
+				if err := authorizeLocalQR(); err != nil {
+					return err
+				}
+			}
 			// Ensure output directory exists
 			absDir, err := filepath.Abs(outputDir)
 			if err != nil {
@@ -186,8 +193,8 @@ func init() {
 	// QR Receive Flags
 	receiveCmd.Flags().BoolVar(&recUseQR, "qr", false, "Start a QR upload server to receive files from a phone")
 	receiveCmd.Flags().StringVar(&qrIP, "qr-ip", "", "Advertise this computer's LAN or Tailscale IP in a local QR link")
-	receiveCmd.Flags().IntVar(&recQRLimit, "qr-limit", 0, "Stop after this many files (0 = unlimited, oversized local batches are refused)")
-	receiveCmd.Flags().DurationVar(&recQRExpire, "qr-expire", 0, "Auto-expire the QR server after duration (e.g. 15m, 1h)")
+	receiveCmd.Flags().IntVar(&recQRLimit, "qr-limit", 1, "Upload limit (0 = unlimited, local files and text each count as one item)")
+	receiveCmd.Flags().DurationVar(&recQRExpire, "qr-expire", localQRExpiry, "Expire QR sharing after this duration (0 disables expiry)")
 	receiveCmd.Flags().StringVar(&recQRMode, "qr-mode", "local", "QR transfer mode: local or cloud")
 }
 
@@ -213,7 +220,7 @@ func startReceiver(code string, headless bool, host string, port string, outputD
 	return runInteractive(p, cancel, func() error { return run(p) })
 }
 
-// startQRReceiver starts a local HTTP upload server and prints a QR code.
+// startQRReceiver starts a local QR upload server and prints a QR code.
 // Users scan the QR on their phone to upload files to the laptop.
 func startQRReceiver(outputDir, host string, port int) {
 	// Context for cancellation
@@ -234,11 +241,12 @@ func startQRReceiver(outputDir, host string, port int) {
 	logMutedStyle := lipgloss.NewStyle().Foreground(ui.ColorSubtext)
 
 	srv := core.NewQRUploadServer(core.QRUploadServerConfig{
-		TLS:         qrTLS,
-		OutputDir:   outputDir,
-		Port:        port,
-		MaxUploads:  recQRLimit,
-		ExpireAfter: recQRExpire,
+		TLS:               qrTLS,
+		AllowInsecureHTTP: qrInsecureHTTP,
+		OutputDir:         outputDir,
+		Port:              port,
+		MaxUploads:        recQRLimit,
+		ExpireAfter:       recQRExpire,
 		OnUploadStart: func(filename string) {
 			if !headless {
 				fmt.Printf("\r  %s %s\033[K", logActiveStyle.Render("⬇"), terminalText(filename))
@@ -275,7 +283,6 @@ func startQRReceiver(outputDir, host string, port int) {
 					fmt.Printf("  %s\n", logMutedStyle.Render("(Copied to clipboard)"))
 				}
 			}
-			fmt.Printf("  %s %s\n", logMutedStyle.Render("..."), logMutedStyle.Render("Waiting for more... (Ctrl+C to stop)"))
 		},
 		OnLimitReached: func() {
 			fmt.Printf("\n  %s %s\n", logWarnStyle.Render("!"), logWarnStyle.Render(fmt.Sprintf("Upload limit (%d) reached. Shutting down...", recQRLimit)))
@@ -291,7 +298,7 @@ func startQRReceiver(outputDir, host string, port int) {
 
 	qrURL := srv.URL(host)
 	if qrTLS == nil {
-		fmt.Println("HTTP link · Use trusted Wi-Fi only. For HTTPS supply --qr-cert and --qr-key.")
+		fmt.Fprintln(os.Stderr, "Warning: unencrypted HTTP enabled for this transfer. Keep the link private and use trusted Wi-Fi only.")
 	}
 	printQR(qrURL)
 

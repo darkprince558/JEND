@@ -44,11 +44,19 @@ func RunConnectCLI(ctx context.Context, p *tea.Program, isHost bool, code string
 		}
 	}
 
+	lookup, legacy, err := nativeLookup(code, connectPrefix, !isHost)
+	if err != nil {
+		sendMsg(ui.DetailedErrorMsg{Err: err, Level: ui.LevelFatal})
+		return
+	}
+	if legacy {
+		sendMsg(ui.StatusMsg("Legacy discovery shares the code with infrastructure. Prefer an updated host and a fresh c1- code."))
+	}
+
 	tr := transport.NewQUICTransport()
 	port, _ := strconv.Atoi(portStr)
 
 	var conn *quic.Conn
-	var err error
 
 	if isHost {
 		// Host setup: Advertise, Start Signaling, Listen
@@ -64,18 +72,18 @@ func RunConnectCLI(ctx context.Context, p *tea.Program, isHost bool, code string
 		}
 		multiListener.Add(directListener)
 
-		stopAdvertising, err := discovery.StartAdvertising(port, code)
+		stopAdvertising, err := discovery.StartAdvertising(port, lookup)
 		if err == nil {
 			defer stopAdvertising()
 		}
 
 		go func() {
-			sigClient, err := signaling.NewIoTClient(ctx, "host-"+code)
+			sigClient, err := signaling.NewIoTClient(ctx, "host-"+lookup)
 			if err != nil {
 				return
 			}
 			defer sigClient.Disconnect()
-			p2p := transport.NewP2PManager(sigClient, code, turnCfg)
+			p2p := transport.NewP2PManager(sigClient, lookup, turnCfg)
 			if pc, err := p2p.EstablishConnection(ctx, false); err == nil {
 				if iceListener, err := tr.ListenPacket(pc); err == nil {
 					multiListener.Add(iceListener)
@@ -95,9 +103,9 @@ func RunConnectCLI(ctx context.Context, p *tea.Program, isHost bool, code string
 		sendMsg(ui.StatusMsg("Searching for Host..."))
 
 		var dialAddr string
-		if candidates, err := discovery.FindSenders(ctx, code, portStr, 2*time.Second); err == nil && len(candidates) > 0 {
+		if candidates, err := discovery.FindSenders(ctx, lookup, portStr, 2*time.Second); err == nil && len(candidates) > 0 {
 			dialAddr = candidates[0]
-		} else if item, err := discovery.LookupCloud(code); err == nil {
+		} else if item, err := discovery.LookupCloud(lookup); err == nil {
 			dialAddr, _ = item.DirectAddress()
 		}
 
@@ -111,14 +119,14 @@ func RunConnectCLI(ctx context.Context, p *tea.Program, isHost bool, code string
 
 		if conn == nil {
 			sendMsg(ui.StatusMsg("Initiating P2P Signaling..."))
-			sigClient, err := signaling.NewIoTClient(ctx, "client-"+code)
+			sigClient, err := signaling.NewIoTClient(ctx, "client-"+lookup)
 			if err != nil {
 				sendMsg(ui.DetailedErrorMsg{Err: err, Level: ui.LevelFatal})
 				return
 			}
 			defer sigClient.Disconnect()
 
-			p2p := transport.NewP2PManager(sigClient, code, turnCfg)
+			p2p := transport.NewP2PManager(sigClient, lookup, turnCfg)
 			pc, err := p2p.EstablishConnection(ctx, true)
 			if err != nil {
 				sendMsg(ui.DetailedErrorMsg{Err: err, Level: ui.LevelFatal})
@@ -136,8 +144,7 @@ func RunConnectCLI(ctx context.Context, p *tea.Program, isHost bool, code string
 
 	sendMsg(ui.StatusMsg("Connected! Performing Authentication..."))
 
-	// Since QUIC doesn't have a single stream for PAKE like our old P2P logic,
-	// we will open one specific stream (Stream 0) for PAKE authentication.
+	// Reserve a dedicated stream for the native authentication challenge.
 	var authStream io.ReadWriter
 	if isHost {
 		s, err := conn.AcceptStream(ctx)
@@ -160,7 +167,7 @@ func RunConnectCLI(ctx context.Context, p *tea.Program, isHost bool, code string
 		roleID = 1
 	}
 
-	key, err := PerformPAKE(authStream, code, roleID)
+	key, err := authenticateNative(authStream, code, roleID)
 	if err != nil {
 		sendMsg(ui.DetailedErrorMsg{Err: fmt.Errorf("authentication failed: %v", err), Level: ui.LevelFatal})
 		// Fast-fail connection

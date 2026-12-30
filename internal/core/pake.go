@@ -20,11 +20,16 @@ const (
 	ArgonKeyLen  = 32
 )
 
-// PerformPAKE retains its historical name for compatibility. The native wire
-// protocol uses an Argon2id-derived key and mutual HMAC challenges. It lacks
-// the offline-guessing protection of a PAKE such as SPAKE2.
-// Role 0 sends the file and role 1 receives it.
+// PerformPAKE is a historical name retained for existing callers.
+//
+// Deprecated: the v1 wire protocol uses mutual HMAC challenges, not SPAKE2.
 func PerformPAKE(stream io.ReadWriter, password string, role int) ([]byte, error) {
+	return authenticateNative(stream, password, role)
+}
+
+// authenticateNative performs the v1 Argon2id and HMAC-SHA256 exchange.
+// Role 0 sends the file and role 1 receives it.
+func authenticateNative(stream io.ReadWriter, password string, role int) ([]byte, error) {
 	if role != 0 && role != 1 {
 		return nil, fmt.Errorf("invalid authentication role")
 	}
@@ -95,7 +100,7 @@ func readAuthField(r io.Reader, name string, dst []byte) error {
 	if err != nil {
 		return err
 	}
-	if kind != protocol.TypePAKE || length != uint32(len(dst)) {
+	if kind != protocol.TypeNativeAuth || length != uint32(len(dst)) {
 		return fmt.Errorf("invalid %s header: type %d, length %d", name, kind, length)
 	}
 	_, err = io.ReadFull(r, dst)
@@ -104,7 +109,7 @@ func readAuthField(r io.Reader, name string, dst []byte) error {
 
 func writeAuthField(w io.Writer, field []byte) error {
 	var frame bytes.Buffer
-	if err := protocol.EncodeHeader(&frame, protocol.TypePAKE, uint32(len(field))); err != nil {
+	if err := protocol.EncodeHeader(&frame, protocol.TypeNativeAuth, uint32(len(field))); err != nil {
 		return err
 	}
 	frame.Write(field)

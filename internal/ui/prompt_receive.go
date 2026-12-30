@@ -36,10 +36,12 @@ type ReceivePromptModel struct {
 }
 
 func NewReceivePromptModel() ReceivePromptModel {
+	qr := NewQRPromptModel()
+	qr.upload = true
 	return ReceivePromptModel{
 		phase:   phaseReceiveMode,
 		modeIdx: 0,
-		qrModel: NewQRPromptModel(),
+		qrModel: qr,
 	}
 }
 
@@ -153,7 +155,7 @@ func (m ReceivePromptModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					}
 					return m, tea.Quit
 				}
-				m.errCodeValid = "Enter three words, a six-character code or a complete S3 code."
+				m.errCodeValid = "Enter the complete private, legacy or cloud code."
 				return m, nil
 			}
 
@@ -209,7 +211,7 @@ func (m ReceivePromptModel) View() string {
 			"Scan QR (Upload from Phone)",
 		}
 		descs := []string{
-			"Receive via P2P using a 3-word or cloud code",
+			"Receive with a private transfer code or cloud code",
 			"Start a local server and scan QR from your phone",
 		}
 

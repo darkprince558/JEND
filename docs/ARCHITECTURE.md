@@ -1,30 +1,24 @@
-# JEND Architecture
+# JEND architecture
 
-JEND is designed to be a resilient, secure peer-to-peer file transfer system. This document outlines the core technical components that allow JEND to guarantee delivery even on restrictive or hostile networks.
+JEND has several transport modes. This page describes native terminal transfers and how they differ from browser sharing. A confirmed transfer requires a compatible client, a working route and a receiving device with enough space.
 
-## 1. Cryptography and Security Model
+## 1. Native authentication and trust
 
-JEND assumes that the network is always compromised and that an attacker may control the relay servers or the local Wi-Fi. It uses a **Zero-Trust** security model.
+### Private invitations
 
-### Password-Authenticated Key Exchange (PAKE)
+Update both terminals before using the new codes. Native `send` generates a fresh `n1-` code. Terminal `connect` uses a separate `c1-` code. Each contains at least 128 random bits from [Go’s crypto/rand.Text](https://pkg.go.dev/crypto/rand#Text). Keep the entire code private and check the recipient separately. Possession of the code does not establish a person's identity.
 
-When a sender generates a 3-word transfer code (e.g., `happy-delta-seven`), the receiver types this code in. However, the code itself is **never sent over the network**, preventing a Man-in-the-Middle (MitM) attacker who intercepts the connection from learning the password.
+Only the public lookup ID, derived from the code using SHA-256, goes into native discovery and signaling. These services can still observe connection metadata such as addresses and times. A native send does not start an additional browser listener. Use `--web` or `--qr` explicitly for browser sharing.
 
-JEND uses the **SPAKE2** protocol (an Augmented PAKE). The sender and receiver mathematically prove to each other that they hold the same secret code. Only if the proof succeeds do they derive a shared cryptographic key.
+**Compatibility.** JEND 2.10.0 and older clients can disclose a new code to discovery services if it is entered there. Update both sides first. If a private code was entered into an old client, stop the sender and generate a new one. The current receiver can still accept older three-word invitations. In that legacy mode the code itself can reach infrastructure. Use a fresh private invitation for sensitive transfers. Malformed private invitations and codes from the wrong native mode are rejected before automatic discovery.
 
-### Key Derivation and Hardening
+### Stream protection
 
-Because users type short 3-word codes, the entropy is relatively low. To prevent an attacker from capturing the handshake and brute-forcing the code offline, JEND hardens the key derivation using **Argon2id**.
+On a native QUIC stream the peers perform a mutual HMAC-SHA256 challenge using a key derived with Argon2id. The parameters are 64 MiB, three iterations, four lanes and 32 output bytes. The file transfer then uses AES-256-GCM records. Authentication or record verification errors stop the affected stream. Parallel range streams have their own authentication exchanges.
 
-- **Parameters**: 64MB Memory, 3 Iterations.
-- **Result**: Even if an attacker captures the traffic, guessing a single code takes significant CPU and memory time, rendering brute-force attacks economically unviable.
+**Native authentication uses a code challenge. It does not provide SPAKE2 guarantees.** The compatibility names `PerformPAKE` and `TypePAKE` refer to the original wire format. The private invite format changes how peers locate each other. It preserves the existing stream authentication format. See [invite handling](../internal/core/native_invite.go), [authentication](../internal/core/pake.go), [record protection](../internal/core/secure_stream.go) and [compatibility tests](../internal/core/native_security_test.go).
 
-### Authenticated Encryption
-
-Once the SPAKE2 handshake completes, both parties share a strong `EncryptionKey`. All file data and metadata sent between peers is encrypted using **AES-256-GCM**.
-
-- **Confidentiality**: The relay server, ISP, and internal network admins only see opaque, randomized bytes.
-- **Integrity**: Any tampered or injected packets will fail the GCM authentication tag check and be immediately dropped.
+Browser transfers, [Chat and Tunnel](ROOMS.md), [Nearby](NEARBY.md), local QR, S3 pickup and [Vault](VAULT.md) have separate credentials and trust boundaries. An installed client, a recipient or a shared clipboard can retain plaintext content or codes. Protect the endpoints as well as the connection.
 
 ## 2. Network Traversal (ICE, STUN, TURN)
 
@@ -32,11 +26,11 @@ Direct P2P connectivity over the internet is blocked by Network Address Translat
 
 ### Local Discovery (mDNS)
 
-When both clients are on the same local network, JEND broadcasts an `mDNS` (Multicast DNS) packet. If the peers discover each other locally, they transfer the file directly over the LAN, ignoring the internet entirely.
+JEND advertises a hash using multicast DNS. A direct LAN route can carry the payload while the sender also registers its public lookup ID with cloud services. See the [CLI reference](CLI_REFERENCE.md) for direct-only operation.
 
 ### Cloud Registry & Signaling
 
-The registry Lambda stores the transfer code, IP, port and optional metadata in DynamoDB. S3 v1 bypasses registry publication and discovery. Its private code derives the object address, the encryption key and a separate receipt key. Treat codes as sensitive since lookup and deletion require only the code.
+The registry Lambda stores a lookup ID, IP, port and optional metadata in DynamoDB. The API calls the lookup ID a code. For legacy discovery it can be the original transfer code. S3 v1 bypasses registry publication and discovery. Its private code derives the object address, the encryption key and a separate receipt key. Treat codes as sensitive since lookup and deletion require only the code.
 
 - `POST /register` accepts up to 16 KiB of JSON, 32 optional endpoints, a port from 1 through 65535 and a literal IP address (defaults to the request source). Codes contain 1–128 ASCII letters, digits, underscores or hyphens. The server reserves each code for ten minutes. Reusing a live code returns 409. Invalid input returns 400 and oversized bodies return 413.
 - `GET /lookup/{code}` returns 404 for expired or missing records, including while DynamoDB TTL cleanup is pending. A missing record alone does not confirm delivery.
@@ -57,20 +51,12 @@ Some enterprise networks feature **Symmetric NATs** or aggressive firewalls that
 
 - The EC2 coturn service and the credential issuer use the same Elastic IPv4 address. The issuer advertises UDP and TCP TURN on the default port 3478. Networks restricted to HTTPS may still block both transports.
 - The relay uses a one-hour shared-secret credential and forwards UDP relay traffic on ports 49152–65535.
-- The TURN server blindly relays the AES-GCM encrypted packets between the sender and receiver.
+- TURN forwards encrypted traffic and can observe addresses, timing and traffic volume.
 
-## 3. The Transport Protocol: QUIC
+## 3. Native transport
 
-JEND is built on top of the **QUIC** protocol (RFC 9000), rather than standard TCP.
+Native transfers use [QUIC](https://www.rfc-editor.org/rfc/rfc9000). Large transfers can use multiple streams for parallel ranges. JEND verifies the resulting file against the sender's digest. For interrupted transfers, see [resume and state](DEBUGGING.md#3-resume--state).
 
-- **Head-of-Line Blocking**: In TCP, if packet #4 drops, the entire connection halts until packet #4 is retransmitted—even if packets #5 through #100 arrived perfectly. QUIC multiplexes streams. In JEND, file chunks are sent over independent streams. If a chunk drops, only that chunk is delayed; the rest of the transfer continues at full speed.
-- **Congestion Control**: QUIC uses advanced congestion control (like BBR) to rapidly scale up to available bandwidth on lossy connections.
-- **Connection Migration**: If your laptop switches from Wi-Fi to a cellular hotspot mid-transfer, QUIC can transparently migrate the connection without interrupting the download.
+## 4. Browser transfer modes
 
-## 4. WebQR Architecture
-
-To support users without the CLI installed, JEND includes a "Browser Receive" mode.
-
-- **The Problem**: Browsers cannot run raw QUIC or raw UDP sockets. They can only use WebSockets or WebRTC.
-- **The Solution**: When you run `jend send --qr`, JEND spins up an embedded HTTP server (in Local mode) or acts as a WebRTC DataChannel peer (in Cloud mode).
-- **In Cloud Mode**: The sender CLI negotiates a WebRTC connection with the receiver's Browser. The browser fetches dynamic TURN credentials from the AWS API Gateway to ensure it can traverse strict enterprise firewalls via TCP port 443. The payload is chunked and streamed over the WebRTC DataChannel directly into browser memory (or the File System Access API), avoiding intermediate storage.
+Local QR starts a server on the computer. See [local QR security](QR_SECURITY.md) for trusted HTTPS and its explicit exceptions. Cloud QR and `--web` use WebRTC data channels and require compatible signaling services. A TURN relay may assist connectivity. Network policy can still prevent a connection.

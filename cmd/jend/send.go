@@ -23,7 +23,6 @@ import (
 	"github.com/darkprince558/jend/internal/transfer"
 	"github.com/darkprince558/jend/internal/transport"
 	"github.com/darkprince558/jend/internal/ui"
-	petname "github.com/dustinkirkland/golang-petname"
 	"github.com/spf13/cobra"
 )
 
@@ -54,12 +53,14 @@ var sendCmd = &cobra.Command{
 	Short: "Send files, directories or text to a peer or browser",
 	Long: `Send paths, --text or piped text. Paths take precedence over stdin.
 Without input, open the send wizard. Multiple paths become one ZIP.
+Use a current JEND client on both devices for private n1- codes.
+For a browser recipient, explicitly choose --web or --qr.
 Use -- before a filename starting with a dash. Keep the code or URL private.`,
 	Example: `  jend send "Trip photos" notes.txt
   jend send -- -report.pdf
   jend send --text "Hello world"
   cat notes.txt | jend send
-  jend send --qr --qr-mode local --qr-limit 1 report.pdf
+  jend send --qr --qr-cert fullchain.pem --qr-key key.pem --qr-host laptop.example.com report.pdf
   jend send --qr --qr-mode cloud report.pdf`,
 	Args: validateSend,
 	RunE: func(cmd *cobra.Command, args []string) error {
@@ -131,7 +132,7 @@ Use -- before a filename starting with a dash. Keep the code or URL private.`,
 			sendNoClipboard = true
 		}
 
-		// QR Mode: start local HTTP server instead of P2P sender
+		// QR Mode: start local QR server instead of P2P sender
 		if useQR {
 			// Show interactive prompt if no explicit flags were set AND we didn't just use the full wizard
 			if !ranWizard && !qrOptionsSet(cmd) && !cmd.Flags().Changed("port") && !headless {
@@ -154,6 +155,9 @@ Use -- before a filename starting with a dash. Keep the code or URL private.`,
 				}
 				startCloudQRSender(filePath, textContent, isText, forceTar, forceZip)
 			} else {
+				if err := authorizeLocalQR(); err != nil {
+					return err
+				}
 				host, err := localQRHost()
 				if err != nil {
 					return err
@@ -208,16 +212,15 @@ func init() {
 	sendCmd.Flags().BoolVar(&useQR, "qr", false, "Generate a QR code for browser-based download (no JEND needed on receiver)")
 	sendCmd.Flags().BoolVar(&useWeb, "web", false, "Send to the web app using a WebSocket signaler (JEND_SIGNAL_URL)")
 	sendCmd.Flags().StringVar(&qrIP, "qr-ip", "", "Advertise this computer's LAN or Tailscale IP in a local QR link")
-	sendCmd.Flags().IntVar(&qrLimit, "qr-limit", 0, "Local QR download limit (0 = unlimited)")
-	sendCmd.Flags().DurationVar(&qrExpire, "qr-expire", 0, "Auto-expire the QR server after duration (e.g. 15m, 1h)")
+	sendCmd.Flags().IntVar(&qrLimit, "qr-limit", 1, "Local QR download limit (0 = unlimited)")
+	sendCmd.Flags().DurationVar(&qrExpire, "qr-expire", localQRExpiry, "Expire QR sharing after this duration (0 disables expiry)")
 	sendCmd.Flags().StringVar(&qrMode, "qr-mode", "local", "QR transfer mode: local or cloud")
 }
 
 // startSender initializes the sender process.
-// It generates a code, optionally copies it to clipbaord, and starts the TUI or Headless mode.
+// It generates a code, optionally copies it to clipboard, and starts the TUI or Headless mode.
 func startSender(filePath string, textContent string, isText bool, headless bool, port string, timeout time.Duration, forceTar, forceZip bool, noHistory bool, noClipboard bool, turnCfg *transport.CustomTurnConfig, useS3 bool, pair *transport.DirectPair) error {
-	// Generate Code (3 words)
-	code := petname.Generate(3, "-")
+	code := core.NewNativeCode()
 	if useS3 {
 		code = transfer.NewCode()
 		noHistory = true
@@ -244,6 +247,9 @@ func startSender(filePath string, textContent string, isText bool, headless bool
 	}
 	if headless {
 		fmt.Printf("Code: %s\n", code)
+		if !useS3 {
+			fmt.Fprintln(os.Stderr, "Keep this code private. Use JEND 2.11+ on both devices.")
+		}
 		return core.RunSender(ctx, nil, ui.RoleSender, filePath, textContent, isText, code, port, timeout, forceTar, forceZip, noHistory, turnCfg, useS3, pair)
 	} else {
 		// Init UI
@@ -294,7 +300,7 @@ func runInteractive(p *tea.Program, cancel context.CancelFunc, run func() error)
 	return err
 }
 
-// startQRSender handles the --qr mode: starts a local HTTP server and prints a QR code.
+// startQRSender handles the --qr mode: starts a local QR server and prints a QR code.
 func startQRSender(host, filePath string, textContent string, isText bool, forceTar, forceZip bool) {
 	var fileName string
 	var fileSize int64
@@ -370,16 +376,17 @@ func startQRSender(host, filePath string, textContent string, isText bool, force
 
 	// Create server
 	srv := core.NewQRServer(core.QRServerConfig{
-		TLS:          qrTLS,
-		FilePath:     filePath,
-		FileName:     fileName,
-		FileSize:     fileSize,
-		FileHash:     fileHash,
-		IsText:       isText,
-		TextContent:  textContent,
-		Port:         p,
-		MaxDownloads: qrLimit,
-		ExpireAfter:  qrExpire,
+		TLS:               qrTLS,
+		AllowInsecureHTTP: qrInsecureHTTP,
+		FilePath:          filePath,
+		FileName:          fileName,
+		FileSize:          fileSize,
+		FileHash:          fileHash,
+		IsText:            isText,
+		TextContent:       textContent,
+		Port:              p,
+		MaxDownloads:      qrLimit,
+		ExpireAfter:       qrExpire,
 		OnProgress: func(sent, total int64) {
 			if headless || total <= 0 {
 				return
@@ -412,7 +419,7 @@ func startQRSender(host, filePath string, textContent string, isText bool, force
 
 	qrURL := srv.URL(host)
 	if qrTLS == nil {
-		fmt.Println("HTTP link · Use trusted Wi-Fi only. For HTTPS supply --qr-cert and --qr-key.")
+		fmt.Fprintln(os.Stderr, "Warning: unencrypted HTTP enabled for this transfer. Keep the link private and use trusted Wi-Fi only.")
 	}
 	printQR(qrURL)
 

@@ -2,16 +2,21 @@ package ui
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/charmbracelet/lipgloss"
 )
 
 // ViewCode renders the code display block
 func ViewCode(code string) string {
+	hint := "Share this code privately"
+	if strings.HasPrefix(code, "n1-") {
+		hint = "Use JEND 2.11+ on both devices. Keep this code private."
+	}
 	label := lipgloss.NewStyle().
 		Foreground(ColorSubtext).
 		Italic(true).
-		Render("Share this code with the receiver:")
+		Render(hint)
 
 	codeBox := lipgloss.NewStyle().
 		Foreground(ColorAccent).

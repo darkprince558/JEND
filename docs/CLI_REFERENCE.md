@@ -16,17 +16,26 @@ Run [`jend nearby`](NEARBY.md) for the device picker, favorites, PINs, trusted f
 
 | Goal | On the computer | On the other device |
 | --- | --- | --- |
-| Computer to computer | `jend send "Trip photos"` | `jend receive happy-delta-seven` with the sender's actual code |
-| Computer to iPhone | `jend send --qr --qr-mode local report.pdf` | Scan the QR or open the printed URL in Safari |
-| iPhone to computer | `jend receive --qr --dir "Trip photos"` | Scan the QR, select the files and upload |
+| Computer to computer | `jend send "Trip photos"` | `jend receive CODE` with the sender's actual code |
+| Computer to iPhone | `jend send --qr --qr-cert fullchain.pem --qr-key key.pem --qr-host laptop.example.com report.pdf` | Scan the QR or open the printed URL in Safari |
+| iPhone to computer | `jend receive --qr --qr-cert fullchain.pem --qr-key key.pem --qr-host laptop.example.com --dir "Trip photos"` | Scan the QR, select the files and upload |
 | Browser on another network | Use `jend receive --qr --qr-mode cloud` for browser uploads | Scan or enter the six-character code on the printed web page |
 
-Keep the sender running. Share codes and URLs privately. Local QR defaults to HTTP on trusted networks. For HTTPS supply `--qr-cert` and `--qr-key`, optionally with a matching `--qr-host`. Stop sharing with Ctrl+C.
+Keep the sender running. Share codes and URLs privately. Local QR requires HTTPS by default. Replace the example host and certificate paths with your own. See [local QR security](QR_SECURITY.md). Stop sharing with Ctrl+C.
 
 ## Direct transfers and discovery
 
 Use one code argument and preserve its case. `receive --qr` opens an upload
 page and takes no code. To join a CLI sender use `receive CODE`.
+
+**Update both terminals first.** A current native sender creates a private
+`n1-` invitation. Use `jend receive` and paste it in the prompt to avoid
+saving the code in shell history. Older clients through v2.10.0 can forward
+the code to discovery infrastructure. If you pasted it into an older client,
+stop sharing and create a fresh invitation. Three-word codes from old senders
+remain supported for compatibility and may reach discovery services.
+Terminal `connect` uses separate `c1-` invitations. See [native authentication](ARCHITECTURE.md#1-native-authentication-and-trust).
+For a browser recipient, choose `--web` or `--qr` explicitly.
 
 If discovery fails, choose the **sender's** address explicitly. An IP address
 or a DNS name works. With Tailscale connected on both computers, use the
@@ -36,9 +45,9 @@ the sample addresses and code below.
 ```sh
 jend send --port 9010 "Trip photos"
 # On the receiving computer, choose one of these
-jend receive happy-delta-seven --host 100.101.102.103 --port 9010
-jend receive happy-delta-seven --host my-mac --port 9010
-jend receive happy-delta-seven --host fd7a:115c:a1e0::1 --port 9010
+jend receive CODE --host 100.101.102.103 --port 9010
+jend receive CODE --host my-mac --port 9010
+jend receive CODE --host fd7a:115c:a1e0::1 --port 9010
 ```
 
 Pass the port separately. The direct UDP port defaults to 9000. Both bare and
@@ -55,7 +64,7 @@ archive first. Run the following in PowerShell from the folder with
 
 ```powershell
 .\jend.exe send "C:\Users\Anish\Trip photos\東京.jpg"
-.\jend.exe receive happy-delta-seven --dir "$HOME\Downloads\Trip photos"
+.\jend.exe receive CODE --dir "$HOME\Downloads\Trip photos"
 ```
 
 ```sh
@@ -63,7 +72,7 @@ jend send -- -report.pdf
 jend send "Trip photos/" notes.txt
 jend send --text "Hello world"
 cat notes.txt | jend send
-jend receive happy-delta-seven --dir "$HOME/Downloads"
+jend receive CODE --dir "$HOME/Downloads"
 ```
 
 - Put flags before `--` when a path starts with a dash.
@@ -95,17 +104,24 @@ jend receive happy-delta-seven --dir "$HOME/Downloads"
   computer's** LAN or Tailscale IP in the QR link. The address must be
   assigned locally. A phone using a Tailscale address needs access to that
   device through Tailscale. This flag only selects the advertised address.
-  The HTTP server still listens on all interfaces.
+  The local server still listens on all interfaces.
 - `--qr-mode cloud` uses WebRTC and requires internet access for signaling.
-- `--qr-expire 10m` stops the session after ten minutes. Default 0 means
-  no expiry. `--qr-limit 1` requests shutdown after one local download or
-  one uploaded file. Default 0 means unlimited. Cloud downloads do not
-  support a count limit. Local batches exceeding the remaining allowance are refused.
-  Simultaneous cloud uploads can exceed the limit. Text does not count as a file.
+- Local HTTPS requires a matching certificate chain and key. The phone must
+  trust the certificate for the advertised address. Stop if it displays a warning.
+- `--qr-expire` defaults to five minutes. Use `--qr-expire 10m` for a longer
+  session. Passing `0` explicitly turns expiry off.
+- `--qr-limit` defaults to one item locally. A downloaded file or text counts
+  once. Each accepted upload, including text, uses one slot. Batches larger
+  than the remaining allowance are refused. Use `--qr-limit 0` to remove
+  the count limit. Cloud downloads do not support a count limit. Cloud uploads
+  count files only and concurrent uploads may exceed the requested limit.
+- Only share non-sensitive data over a trusted network if you explicitly
+  select `--qr-insecure-http` or type `HTTP` after the interactive warning.
+  Neither `--yes` nor `--headless` enables unencrypted transport.
 
 ```sh
-jend send --qr --qr-ip 100.101.102.103 --qr-expire 10m report.pdf
-jend receive --qr --port 8088 --qr-limit 1 --qr-expire 5m
+jend send --qr --qr-cert fullchain.pem --qr-key key.pem --qr-ip 100.101.102.103 --qr-expire 10m report.pdf
+jend receive --qr --qr-cert fullchain.pem --qr-key key.pem --qr-host laptop.example.com --port 8088 --qr-limit 3
 ```
 
 ## Automation and privacy
@@ -132,9 +148,10 @@ jend receive --qr --port 8088 --qr-limit 1 --qr-expire 5m
 | `jend config set-color primary "#FF6B6B"` | Override a theme color |
 | `jend config clear-colors` | Remove custom color overrides |
 | `jend config clear` | Reset **all** saved settings |
-| `jend history [code]` | Browse history or view a transfer |
+| `jend history [id]` | Browse local receipts or look up an independent receipt ID. New records keep only the ID, UTC day, direction and result. |
 | `jend history --headless` | Print the history table |
-| `jend history --clear` | Delete local history |
+| `jend history --redact` | Remove private details from older records on disk and keep minimal receipts. Older files can retain codes, names and hashes until redacted or cleared. |
+| `jend history --clear` | Delete local history. Backups and shell history are separate. |
 | `jend version` | Show version, commit and build date |
 | `jend update --check` | Compare versions without installing (v2.9.0 or later) |
 | `jend update` | Update a standalone release or show the package manager command |

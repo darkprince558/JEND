@@ -29,7 +29,7 @@ var connectCmd = &cobra.Command{
 	Use:   "connect [code]",
 	Short: "Connect two terminals directly (legacy mode, peers may see your IP)",
 	Long: `Establish a persistent connection to chat and share files freely.
-If no code is provided, JEND generates one and waits for a peer.
+If no code is provided, JEND generates a private c1- code. Update both terminals first.
 If a code is provided, JEND connects to the peer.
 This legacy connection may expose your IP address to the other device.
 For new browser and terminal rooms, use jend chat for relay-only messaging
@@ -37,7 +37,7 @@ or jend tunnel for direct file exchange. Their room codes are separate.
 
 Example:
   jend connect
-  jend connect confident-blue-eagle
+  jend connect CODE
   jend send --qr file.txt`,
 	Args: cobra.MaximumNArgs(1),
 	Run: func(cmd *cobra.Command, args []string) {
@@ -106,7 +106,7 @@ func startConnect(code string, headless bool, port string, timeout time.Duration
 	isHost := false
 	if code == "" {
 		isHost = true
-		code = petname.Generate(3, "-")
+		code = core.NewConnectCode()
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -122,8 +122,9 @@ func startConnect(code string, headless bool, port string, timeout time.Duration
 	if headless {
 		if isHost {
 			fmt.Printf("Connect Code (Host): %s\n", code)
+			fmt.Fprintln(os.Stderr, "Keep this code private. Use JEND 2.11+ on both devices.")
 		} else {
-			fmt.Printf("Connecting to (Client): %s\n", code)
+			fmt.Println("Connecting to the host…")
 		}
 		core.RunConnectCLI(ctx, nil, isHost, code, port, timeout, turnCfg)
 	} else {

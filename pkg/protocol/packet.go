@@ -7,7 +7,9 @@ import (
 
 // Packet Types
 const (
-	TypePAKE      = 0 // PAKE authentication message
+	TypeNativeAuth = 0 // Native code authentication message
+	// Deprecated: use TypeNativeAuth. The numeric wire type remains zero.
+	TypePAKE      = TypeNativeAuth
 	TypeHandshake = 1 // Initial metadata (Filename, Size, Hash)
 	TypeData      = 2 // File chunk data
 	TypeAck       = 3 // Acknowledgment of receipt
