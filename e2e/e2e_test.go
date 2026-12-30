@@ -167,8 +167,13 @@ func TestMP4Transfer(t *testing.T)        { roundtrip(t, "sample.mp4", 1<<20) }
 func TestAuditLog(t *testing.T) {
 	s := roundtrip(t, "audit.txt", 8192)
 	b, err := os.ReadFile(filepath.Join(s.dir, ".jend", "history.jsonl"))
-	if err != nil || !bytes.Contains(b, []byte("audit.txt")) || !bytes.Contains(b, []byte("success")) {
+	if err != nil || !bytes.Contains(b, []byte("success")) {
 		t.Fatal("audit entry missing", err)
+	}
+	for _, secret := range []string{"audit.txt", s.code, "file_name", "file_hash", "file_size", "duration_seconds", "code", "error"} {
+		if bytes.Contains(b, []byte(secret)) {
+			t.Fatal("private data present in history")
+		}
 	}
 }
 func TestNoHistory(t *testing.T) {

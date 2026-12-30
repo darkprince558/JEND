@@ -1,43 +1,64 @@
+// Package audit stores minimal, local transfer receipts. Sensitive transfer
+// inputs and error messages do not belong in the history schema.
 package audit
 
 import (
 	"bufio"
+	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
+	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"time"
 
-	"github.com/charmbracelet/lipgloss"
-	petname "github.com/dustinkirkland/golang-petname"
 	"github.com/gofrs/flock"
 )
 
-// LogEntry represents a single transfer event
 type LogEntry struct {
 	ID        string    `json:"id"`
-	Timestamp time.Time `json:"timestamp"`
-	Role      string    `json:"role"` // "sender" or "receiver"
-	FileName  string    `json:"file_name"`
-	FileSize  int64     `json:"file_size"`
-	FileHash  string    `json:"file_hash"`
-	Code      string    `json:"code"`
-	Status    string    `json:"status"` // "success" or "failed"
-	Error     string    `json:"error,omitempty"`
-	Duration  float64   `json:"duration_seconds"`
+	Timestamp time.Time `json:"timestamp"` // UTC day only
+	Role      string    `json:"role"`
+	Status    string    `json:"status"`
+	Legacy    bool      `json:"-"`
+}
+
+const LegacyNotice = "Older records may still contain private details on disk. Run jend history --redact to remove those details."
+
+func HasLegacy(entries []LogEntry) bool {
+	return slices.ContainsFunc(entries, func(e LogEntry) bool { return e.Legacy })
+}
+
+var recordID = regexp.MustCompile("^h-[0-9a-f]{16}$")
+
+func newID() string {
+	var id [8]byte
+	_, _ = rand.Read(id[:]) // Go 1.24+ fills the buffer or terminates.
+	return "h-" + hex.EncodeToString(id[:])
+}
+
+func (e *LogEntry) minimize() {
+	e.Timestamp = e.Timestamp.UTC().Truncate(24 * time.Hour)
+	if e.Role != "sender" && e.Role != "receiver" {
+		e.Role = "unknown"
+	}
+	if e.Status != "success" && e.Status != "failed" {
+		e.Status = "unknown"
+	}
 }
 
 var logPathOverride string
 
-// SetLogPathOverride sets a custom path for the log file (for testing)
-func SetLogPathOverride(path string) {
-	logPathOverride = path
-}
+func SetLogPathOverride(path string) { logPathOverride = path }
 
-// GetLogPath returns the path to the history log file
 func GetLogPath() (string, error) {
 	if logPathOverride != "" {
 		return logPathOverride, nil
@@ -47,162 +68,140 @@ func GetLogPath() (string, error) {
 		return "", err
 	}
 	dir := filepath.Join(home, ".jend")
-	if err := os.MkdirAll(dir, 0755); err != nil {
+	if err := os.MkdirAll(dir, 0700); err != nil {
 		return "", err
+	}
+	info, err := os.Lstat(dir)
+	if err != nil {
+		return "", err
+	}
+	if !info.IsDir() {
+		return "", errors.New("history requires a private .jend directory")
+	}
+	if runtime.GOOS != "windows" && info.Mode().Perm()&0077 != 0 {
+		if err := os.Chmod(dir, 0700); err != nil {
+			return "", err
+		}
 	}
 	return filepath.Join(dir, "history.jsonl"), nil
 }
 
-// getLockPath returns the path to the lock file
-func getLockPath() (string, error) {
-	logPath, err := GetLogPath()
-	if err != nil {
-		return "", err
-	}
-	return logPath + ".lock", nil
-}
-
-// withLock executes the given function with an exclusive file lock
-func withLock(action func() error) error {
-	lockPath, err := getLockPath()
+func withLock(read bool, action func(string) error) error {
+	path, err := GetLogPath()
 	if err != nil {
 		return err
 	}
-
-	fileLock := flock.New(lockPath)
-
-	// Try to lock with a timeout to avoid indefinite hanging
-	// 5 seconds should be plenty for even a slow rewrite
+	lock := flock.New(path+".lock", flock.SetPermissions(0600))
+	try := lock.TryLockContext
+	if read {
+		try = lock.TryRLockContext
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-
-	locked, err := fileLock.TryLockContext(ctx, 100*time.Millisecond)
+	ok, err := try(ctx, 100*time.Millisecond)
 	if err != nil {
-		return fmt.Errorf("failed to acquire lock: %w", err)
+		return fmt.Errorf("history lock: %w", err)
 	}
-	if !locked {
-		return fmt.Errorf("timed out waiting for history lock")
+	if !ok {
+		return errors.New("timed out waiting for history lock")
 	}
-	defer fileLock.Unlock() //nolint:errcheck
-
-	return action()
+	defer lock.Unlock() //nolint:errcheck
+	return action(path)
 }
 
-// withReadLock executes the given function with a shared read lock
-func withReadLock(action func() error) error {
-	lockPath, err := getLockPath()
-	if err != nil {
-		return err
-	}
+const maxRecords = 1000
 
-	fileLock := flock.New(lockPath)
-
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-
-	locked, err := fileLock.TryRLockContext(ctx, 100*time.Millisecond)
-	if err != nil {
-		return fmt.Errorf("failed to acquire read lock: %w", err)
-	}
-	if !locked {
-		return fmt.Errorf("timed out waiting for history read lock")
-	}
-	defer fileLock.Unlock() //nolint:errcheck
-
-	return action()
-}
-
-// WriteEntry appends a log entry to the history file
 func WriteEntry(entry LogEntry) error {
-	return withLock(func() error {
-		path, err := GetLogPath()
+	entry.ID = newID()
+	if entry.Timestamp.IsZero() {
+		entry.Timestamp = time.Now()
+	}
+	entry.minimize()
+	return withLock(false, func(path string) error {
+		entries, err := loadHistoryInternal(path)
 		if err != nil {
 			return err
 		}
-
-		// Ensure ID is set
-		if entry.ID == "" {
-			entry.ID = petname.Generate(2, "-") // Simple ID
+		if len(entries) >= maxRecords {
+			return rewriteHistoryInternal(path, append([]LogEntry{entry}, entries[:maxRecords-1]...))
 		}
-		if entry.Timestamp.IsZero() {
-			entry.Timestamp = time.Now()
+		f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0600)
+		if err != nil {
+			return err
 		}
-
-		// Prune if necessary (Keep last 1000)
-		entries, err := loadHistoryInternal(path)
-
-		// If log is large, prune
-		if err == nil && len(entries) >= 1000 {
-			all := append([]LogEntry{entry}, entries...)
-			// Re-sort
-			sort.Slice(all, func(i, j int) bool {
-				return all[i].Timestamp.After(all[j].Timestamp)
-			})
-
-			// Keep top 1000
-			keep := all[:1000]
-			return rewriteHistoryInternal(path, keep)
+		if err := json.NewEncoder(f).Encode(entry); err != nil {
+			_ = f.Close()
+			return err
 		}
-
-		// Otherwise, just append
-		return appendEntryInternal(path, entry)
+		return f.Close()
 	})
 }
 
-// RewriteHistory overwrites the log file with the provided entries
-func RewriteHistory(entries []LogEntry) error {
-	return withLock(func() error {
-		path, err := GetLogPath()
-		if err != nil {
+// RedactHistory preserves the minimal receipts and removes legacy columns.
+// A malformed record or failed rewrite leaves the original file intact.
+func RedactHistory() error {
+	return withLock(false, func(path string) error {
+		entries, err := loadHistoryInternal(path)
+		if err != nil || !HasLegacy(entries) {
 			return err
 		}
 		return rewriteHistoryInternal(path, entries)
 	})
 }
 
-// ClearHistory deletes the history log file
-func ClearHistory() error {
-	return withLock(func() error {
-		path, err := GetLogPath()
-		if err != nil {
-			return err
-		}
-		return os.Remove(path)
-	})
-}
-
-// GetEntry finds a specific log entry by ID (prefix match supported)
-func GetEntry(id string) (LogEntry, error) {
-	var found LogEntry
-	err := withReadLock(func() error {
-		path, err := GetLogPath()
-		if err != nil {
-			return err
-		}
+// DeleteEntry reloads under the write lock so a concurrent transfer isn't lost.
+func DeleteEntry(entry LogEntry) error {
+	return withLock(false, func(path string) error {
 		entries, err := loadHistoryInternal(path)
 		if err != nil {
 			return err
 		}
-		for _, e := range entries {
-			if strings.HasPrefix(e.ID, id) {
-				found = e
-				return nil
-			}
+		i := slices.Index(entries, entry)
+		if i < 0 {
+			return errors.New("history changed, reopen the viewer")
 		}
-		return fmt.Errorf("entry not found")
+		return rewriteHistoryInternal(path, slices.Delete(entries, i, i+1))
 	})
-	return found, err
 }
 
-// LoadHistory reads all log entries from the history file
+func ClearHistory() error {
+	return withLock(false, func(path string) error {
+		err := os.Remove(path)
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return err
+	})
+}
+
+func GetEntry(id string) (LogEntry, error) {
+	entries, err := LoadHistory()
+	if err != nil {
+		return LogEntry{}, err
+	}
+	var found LogEntry
+	matches := 0
+	for _, e := range entries {
+		if e.ID == id {
+			return e, nil
+		}
+		if id != "" && strings.HasPrefix(e.ID, id) {
+			matches++
+			found = e
+		}
+	}
+	if matches > 1 {
+		return LogEntry{}, errors.New("ambiguous ID, use the full history ID")
+	}
+	if found.ID == "" {
+		return LogEntry{}, errors.New("entry not found")
+	}
+	return found, nil
+}
+
 func LoadHistory() ([]LogEntry, error) {
 	var entries []LogEntry
-	err := withReadLock(func() error {
-		path, err := GetLogPath()
-		if err != nil {
-			return err
-		}
-
+	err := withLock(true, func(path string) error {
 		var loadErr error
 		entries, loadErr = loadHistoryInternal(path)
 		return loadErr
@@ -210,200 +209,79 @@ func LoadHistory() ([]LogEntry, error) {
 	return entries, err
 }
 
-// Internal helpers (NO LOCKING)
-
 func loadHistoryInternal(path string) ([]LogEntry, error) {
+	info, err := os.Lstat(path)
+	if os.IsNotExist(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, errors.New("history must be a regular file")
+	}
 	f, err := os.Open(path)
 	if err != nil {
-		if os.IsNotExist(err) {
-			return []LogEntry{}, nil
-		}
 		return nil, err
 	}
 	defer f.Close() //nolint:errcheck
-
+	if runtime.GOOS != "windows" && info.Mode().Perm()&0077 != 0 {
+		if err := f.Chmod(0600); err != nil {
+			return nil, err
+		}
+	}
 	var entries []LogEntry
 	scanner := bufio.NewScanner(f)
+	scanner.Buffer(nil, 1024*1024)
 	for scanner.Scan() {
-		var entry LogEntry
-		if err := json.Unmarshal(scanner.Bytes(), &entry); err != nil {
-			continue // Skip malformed lines
+		var e LogEntry
+		if err := json.Unmarshal(scanner.Bytes(), &e); err != nil || e.Timestamp.IsZero() {
+			return nil, fmt.Errorf("invalid history record on line %d, no changes made", len(entries)+1)
 		}
-		entries = append(entries, entry)
+		e.minimize()
+		// Old IDs and free-form fields never reach the viewer. Give legacy
+		// rows a local reference until they are explicitly redacted.
+		canonical, err := json.Marshal(e)
+		if err != nil {
+			return nil, err
+		}
+		if !recordID.MatchString(e.ID) || !bytes.Equal(canonical, scanner.Bytes()) {
+			e.ID = fmt.Sprintf("old-%d", len(entries)+1)
+			e.Legacy = true
+		}
+		entries = append(entries, e)
 	}
-
-	// Sort by timestamp descending (newest first)
-	sort.Slice(entries, func(i, j int) bool {
-		return entries[i].Timestamp.After(entries[j].Timestamp)
-	})
-
-	return entries, scanner.Err()
+	if err := scanner.Err(); err != nil {
+		return nil, err
+	}
+	// Preserve newest-first order for transfers within one UTC day.
+	slices.Reverse(entries)
+	sort.SliceStable(entries, func(i, j int) bool { return entries[i].Timestamp.After(entries[j].Timestamp) })
+	return entries, nil
 }
 
 func rewriteHistoryInternal(path string, entries []LogEntry) error {
-	f, err := os.Create(path)
+	f, err := os.CreateTemp(filepath.Dir(path), ".history-*")
 	if err != nil {
 		return err
 	}
-	defer f.Close() //nolint:errcheck
-
-	// Reverse to write oldest first (if desired for append log style)
-	// But JSONL doesn't strictly require order.
+	defer func() { _ = f.Close(); _ = os.Remove(f.Name()) }()
+	enc := json.NewEncoder(f)
 	for i := len(entries) - 1; i >= 0; i-- {
-		data, err := json.Marshal(entries[i])
-		if err != nil {
-			continue
+		e := entries[i]
+		e.minimize()
+		if e.Legacy || !recordID.MatchString(e.ID) {
+			e.ID = newID()
 		}
-		if _, err := f.Write(append(data, '\n')); err != nil {
+		if err := enc.Encode(e); err != nil {
 			return err
 		}
 	}
-	return nil
-}
-
-func appendEntryInternal(path string, entry LogEntry) error {
-	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
-	if err != nil {
+	if err := f.Sync(); err != nil {
 		return err
 	}
-	defer f.Close() //nolint:errcheck
-
-	data, err := json.Marshal(entry)
-	if err != nil {
+	if err := f.Close(); err != nil {
 		return err
 	}
-
-	_, err = f.Write(append(data, '\n'))
-	return err
-}
-
-// --- Display Logic ---
-
-var (
-	headerStyle = lipgloss.NewStyle().
-			Bold(true).
-			Foreground(lipgloss.Color("#FAFAFA")).
-			Background(lipgloss.Color("#7D56F4")).
-			Padding(0, 1)
-
-	rowStyle = lipgloss.NewStyle().
-			Padding(0, 1)
-
-	statusSuccessStr = lipgloss.NewStyle().Foreground(lipgloss.Color("#00FF00")).Render("SUCCESS")
-	statusFailStr    = lipgloss.NewStyle().Foreground(lipgloss.Color("#FF0000")).Render("FAILED")
-)
-
-func ShowHistory() {
-	entries, err := LoadHistory()
-	if err != nil {
-		fmt.Printf("Error loading history: %v\n", err)
-		return
-	}
-
-	if len(entries) == 0 {
-		fmt.Println("No transfer history found.")
-		return
-	}
-
-	// Define Columns
-	// DATE | ROLE | FILE | SIZE | TIME | STATUS | HASH
-
-	fmt.Println("")
-	fmt.Printf("%s %s %s %s %s %s %s\n",
-		headerStyle.Width(20).Render("DATE"),
-		headerStyle.Width(10).Render("ROLE"),
-		headerStyle.Width(25).Render("FILE"),
-		headerStyle.Width(10).Render("SIZE"),
-		headerStyle.Width(8).Render("TIME"),
-		headerStyle.Width(10).Render("STATUS"),
-		headerStyle.Width(10).Render("HASH"),
-	)
-	fmt.Println("")
-
-	for _, e := range entries {
-		ts := e.Timestamp.Format("2006-01-02 15:04")
-		role := e.Role
-		file := e.FileName
-		if len(file) > 23 {
-			file = file[:20] + "..."
-		}
-		size := formatBytes(e.FileSize)
-		duration := fmt.Sprintf("%.1fs", e.Duration)
-		status := statusSuccessStr
-		if e.Status != "success" {
-			status = statusFailStr
-		}
-		hash := ""
-		if len(e.FileHash) > 8 {
-			hash = e.FileHash[:8] + "..."
-		}
-
-		// Color coding for role
-		var roleStr string
-		if role == "sender" {
-			roleStr = lipgloss.NewStyle().Foreground(lipgloss.Color("#FFA500")).Render("SENDER")
-		} else {
-			roleStr = lipgloss.NewStyle().Foreground(lipgloss.Color("#00FFFF")).Render("RECEIVER")
-		}
-
-		fmt.Printf("%s %s %s %s %s %s %s\n",
-			rowStyle.Width(20).Render(ts),
-			rowStyle.Width(10).Render(roleStr),
-			rowStyle.Width(25).Render(file),
-			rowStyle.Width(10).Render(size),
-			rowStyle.Width(8).Render(duration),
-			rowStyle.Width(10).Render(status),
-			rowStyle.Width(10).Render(hash),
-		)
-	}
-	fmt.Println("")
-}
-
-func ShowDetail(id string) {
-	entry, err := GetEntry(id)
-	if err != nil {
-		fmt.Printf("Error: %v\n", err)
-		return
-	}
-
-	fmt.Println("")
-	fmt.Println(headerStyle.Render("TRANSFER DETAILS"))
-	fmt.Println("")
-
-	printKV := func(k, v string) {
-		fmt.Printf("%s %s\n", lipgloss.NewStyle().Bold(true).Width(15).Foreground(lipgloss.Color("240")).Render(k+":"), v)
-	}
-
-	printKV("ID", entry.ID)
-	printKV("Date", entry.Timestamp.Format(time.RFC822))
-	printKV("Role", strings.ToUpper(entry.Role))
-	printKV("Status", entry.Status)
-	printKV("File", entry.FileName)
-	printKV("Size", formatBytes(entry.FileSize))
-	printKV("Code", entry.Code)
-	printKV("Duration", fmt.Sprintf("%.2fs", entry.Duration))
-	fmt.Println("")
-
-	fmt.Println(lipgloss.NewStyle().Bold(true).Render("Integrity Proof:"))
-	fmt.Println(lipgloss.NewStyle().Foreground(lipgloss.Color("#00FFFF")).Render(entry.FileHash))
-	fmt.Println("")
-
-	if entry.Error != "" {
-		fmt.Println(lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("#FF0000")).Render("Error Log:"))
-		fmt.Println(entry.Error)
-		fmt.Println("")
-	}
-}
-
-func formatBytes(b int64) string {
-	const unit = 1024
-	if b < unit {
-		return fmt.Sprintf("%d B", b)
-	}
-	div, exp := int64(unit), 0
-	for n := b / unit; n >= unit; n /= unit {
-		div *= unit
-		exp++
-	}
-	return fmt.Sprintf("%.1f %cB", float64(b)/float64(div), "KMGTPE"[exp])
+	return os.Rename(f.Name(), path)
 }

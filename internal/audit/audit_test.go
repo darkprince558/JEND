@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 )
@@ -29,22 +28,18 @@ func TestAuditLogLifecycle(t *testing.T) {
 		t.Fatalf("LoadHistory failed: %v", err)
 	}
 	if len(entries) != 1 {
-		t.Errorf("Expected 1 entry, got %d", len(entries))
+		t.Fatalf("Expected 1 entry, got %d", len(entries))
 	}
-	if entries[0].ID != "1" {
-		t.Errorf("Expected ID 1, got %s", entries[0].ID)
+	if !recordID.MatchString(entries[0].ID) {
+		t.Errorf("Expected an independent local ID, got %s", entries[0].ID)
 	}
 
-	// 3. Test Pruning (Simulate 1005 entries)
-	// We manually write 1005 entries (append)
-	// Wait, WriteEntry handles pruning.
-	// Append 1100 entries to test log rotation.
-	// Write directly for speed.
+	// Append enough entries to exercise retention.
 	for i := 0; i < 1100; i++ {
 		// We set timestamp to be monotonic so sorting is stable
 		e := LogEntry{
 			ID:        fmt.Sprintf("p-%d", i),
-			Timestamp: time.Now().Add(time.Duration(i) * time.Second),
+			Timestamp: time.Now().Add(time.Duration(i) * 24 * time.Hour),
 		}
 		if err := WriteEntry(e); err != nil {
 			t.Fatalf("WriteEntry loop failed at %d: %v", i, err)
@@ -59,12 +54,8 @@ func TestAuditLogLifecycle(t *testing.T) {
 	if len(entries) > 1000 {
 		t.Errorf("Pruning failed. Expected <= 1000 entries, got %d", len(entries))
 	}
-	// Since we added 1101 entries (1 initial + 1100 loop), and they are time sorted.
-	// The last inserted (newest) should remain.
-	// entries[0] is newest.
-	// ID should be "p-1099"
-	if !strings.HasPrefix(entries[0].ID, "p-") {
-		t.Logf("Warning: entries[0] ID does not have p- prefix, got: %s", entries[0].ID)
+	if len(entries) != maxRecords || !entries[0].Timestamp.After(entries[1].Timestamp) {
+		t.Error("pruning did not preserve newest receipts")
 	}
 
 	// 5. Test Clear
@@ -92,8 +83,6 @@ func TestEntryMarshaling(t *testing.T) {
 		ID:        "test-id",
 		Timestamp: time.Now(),
 		Role:      "sender",
-		FileName:  "foo.txt",
-		FileSize:  1024,
 		Status:    "success",
 	}
 

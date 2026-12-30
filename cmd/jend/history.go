@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 
 	"github.com/darkprince558/jend/internal/audit"
@@ -8,45 +9,47 @@ import (
 	"github.com/spf13/cobra"
 )
 
-var (
-	historyClear bool
-)
+var historyClear, historyRedact bool
 
 var historyCmd = &cobra.Command{
-	Use:   "history [code]",
-	Short: "View transfer history",
-	Long: `View a list of past transfers or detailed info about a specific transfer.
-Example:
-  jend history
-  jend history partial-red-panda
-  jend history --clear`,
+	Use:   "history [id]",
+	Short: "View private local transfer receipts",
+	Long: `History keeps an independent record ID, UTC day, direction and result.
+Use the ID shown by jend history --headless to view a receipt.
+Older records can still contain transfer details on disk. Use --redact to
+keep the receipts and remove those details, or --clear to remove all records.
+Use --no-history or --incognito when sending or receiving to skip history.`,
 	Args: cobra.MaximumNArgs(1),
-	Run: func(cmd *cobra.Command, args []string) {
-		if historyClear {
-			if err := audit.ClearHistory(); err != nil {
-				fmt.Printf("Error clearing history: %v\n", err)
-			} else {
-				fmt.Println("History cleared.")
-			}
-			return
+	RunE: func(cmd *cobra.Command, args []string) error {
+		if len(args) > 0 && (historyRedact || historyClear) {
+			return errors.New("omit the receipt ID for actions that affect all history")
 		}
-
-		if len(args) > 0 {
-			// Detail view for a specific entry
-			audit.ShowDetail(args[0])
-		} else if headless {
-			// Non-interactive table
-			audit.ShowHistory()
-		} else {
-			// Interactive TUI
-			if err := ui.RunHistoryViewer(); err != nil {
-				fmt.Printf("Error: %v\n", err)
+		switch {
+		case historyClear:
+			if err := audit.ClearHistory(); err != nil {
+				return err
 			}
+			_, err := fmt.Fprintln(cmd.OutOrStdout(), "History cleared.")
+			return err
+		case historyRedact:
+			if err := audit.RedactHistory(); err != nil {
+				return err
+			}
+			_, err := fmt.Fprintln(cmd.OutOrStdout(), "History now contains only local receipt IDs, UTC dates, directions and results.")
+			return err
+		case len(args) > 0:
+			return audit.ShowDetail(cmd.OutOrStdout(), args[0])
+		case headless:
+			return audit.ShowHistory(cmd.OutOrStdout())
+		default:
+			return ui.RunHistoryViewer()
 		}
 	},
 }
 
 func init() {
 	rootCmd.AddCommand(historyCmd)
-	historyCmd.Flags().BoolVar(&historyClear, "clear", false, "Clear history")
+	historyCmd.Flags().BoolVar(&historyClear, "clear", false, "Delete all local transfer receipts")
+	historyCmd.Flags().BoolVar(&historyRedact, "redact", false, "Remove private details from older records and assign new local IDs")
+	historyCmd.MarkFlagsMutuallyExclusive("clear", "redact")
 }

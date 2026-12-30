@@ -3,7 +3,6 @@ package ui
 import (
 	"fmt"
 	"strings"
-	"time"
 
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
@@ -30,20 +29,19 @@ type HistoryModel struct {
 	roleFilter int // 0=all, 1=sent, 2=received
 
 	// Sort
-	sortField int // 0=date, 1=size, 2=duration
+	sortField int // 0=date, 1=status
 	sortAsc   bool
 
 	// Delete confirmation
 	confirmDelete bool
 
-	// Deleted entry (for undo feedback)
-	deleted bool
+	feedback string
 }
 
 // NewHistoryModel creates a new interactive history model.
 func NewHistoryModel(entries []audit.LogEntry) HistoryModel {
 	ti := textinput.New()
-	ti.Placeholder = "Search files, codes..."
+	ti.Placeholder = "Search ID, date, role, result..."
 	ti.CharLimit = 64
 	ti.Width = 40
 
@@ -102,20 +100,21 @@ func (m HistoryModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			case "y", "Y":
 				if len(m.filtered) > 0 {
 					entry := m.filtered[m.cursor]
-					// Remove from entries
-					newEntries := make([]audit.LogEntry, 0, len(m.entries)-1)
-					for _, e := range m.entries {
-						if e.ID != entry.ID {
-							newEntries = append(newEntries, e)
+					if err := audit.DeleteEntry(entry); err != nil {
+						m.feedback = "Could not remove entry. Reopen history and try again."
+					} else {
+						entries, err := audit.LoadHistory()
+						if err != nil {
+							m.feedback = "Entry removed. Reopen history to refresh."
+							entries = nil
+						} else {
+							m.feedback = "Entry removed."
 						}
+						m.entries = entries
+						m.applyFilters()
+						m.cursor = max(0, min(m.cursor, len(m.filtered)-1))
+						m.adjustScroll()
 					}
-					m.entries = newEntries
-					_ = audit.RewriteHistory(m.entries)
-					m.applyFilters()
-					if m.cursor >= len(m.filtered) && m.cursor > 0 {
-						m.cursor--
-					}
-					m.deleted = true
 				}
 				m.confirmDelete = false
 				return m, nil
@@ -125,7 +124,7 @@ func (m HistoryModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 		}
 
-		m.deleted = false
+		m.feedback = ""
 
 		switch msg.String() {
 		case "q", "ctrl+c":
@@ -183,7 +182,7 @@ func (m HistoryModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.offset = 0
 			m.applyFilters()
 		case "s":
-			m.sortField = (m.sortField + 1) % 3
+			m.sortField = (m.sortField + 1) % 2
 			m.applyFilters()
 		case "r":
 			m.sortAsc = !m.sortAsc
@@ -212,8 +211,11 @@ func (m *HistoryModel) adjustScroll() {
 }
 
 func (m HistoryModel) visibleRows() int {
-	// Header(2) + stats(3) + search(2) + detail(10) + help(2) + margins(4)
-	overhead := 23
+	// Leave space for the summary, selected receipt, controls and legacy notice.
+	overhead := 15
+	if audit.HasLegacy(m.entries) {
+		overhead += 3
+	}
 	rows := m.height - overhead
 	if rows < 3 {
 		rows = 3
@@ -251,6 +253,11 @@ func (m HistoryModel) View() string {
 	s.WriteString(header)
 	s.WriteString("\n")
 
+	if audit.HasLegacy(m.entries) {
+		s.WriteString(lipgloss.NewStyle().Foreground(ColorAccent).Width(max(1, w-4)).Render(audit.LegacyNotice))
+		s.WriteString("\n")
+	}
+
 	// ── Stats Bar ──
 	s.WriteString(m.renderStats())
 	s.WriteString("\n")
@@ -269,7 +276,7 @@ func (m HistoryModel) View() string {
 	}
 	filterBar := strings.Join(filterParts, " ")
 
-	sortLabels := []string{"Date", "Size", "Duration"}
+	sortLabels := []string{"Date", "Result"}
 	sortDir := "v"
 	if m.sortAsc {
 		sortDir = "^"
@@ -297,7 +304,7 @@ func (m HistoryModel) View() string {
 
 	// ── Divider ──
 	divider := lipgloss.NewStyle().Foreground(ColorPanel).
-		Render(strings.Repeat("─", min(w-4, 90)))
+		Render(strings.Repeat("─", max(0, min(w-4, 90))))
 	s.WriteString(divider)
 	s.WriteString("\n")
 
@@ -351,9 +358,9 @@ func (m HistoryModel) View() string {
 	}
 
 	// ── Deleted feedback ──
-	if m.deleted {
+	if m.feedback != "" {
 		s.WriteString(lipgloss.NewStyle().Foreground(ColorSecondary).
-			Render("  Entry removed."))
+			Render("  " + m.feedback))
 		s.WriteString("\n")
 	}
 
@@ -370,21 +377,17 @@ func (m HistoryModel) View() string {
 
 func (m HistoryModel) renderStats() string {
 	totalTransfers := len(m.entries)
-	var totalBytes int64
-	var totalDuration float64
 	successCount := 0
 	sentCount := 0
 	recvCount := 0
 
 	for _, e := range m.entries {
-		totalBytes += e.FileSize
-		totalDuration += e.Duration
 		if e.Status == "success" {
 			successCount++
 		}
 		if e.Role == "sender" {
 			sentCount++
-		} else {
+		} else if e.Role == "receiver" {
 			recvCount++
 		}
 	}
@@ -401,7 +404,6 @@ func (m HistoryModel) renderStats() string {
 		labelStyle.Render("Total ") + valueStyle.Render(fmt.Sprintf("%d", totalTransfers)),
 		labelStyle.Render("Sent ") + valueStyle.Foreground(lipgloss.Color("#FFA500")).Render(fmt.Sprintf("%d", sentCount)),
 		labelStyle.Render("Received ") + valueStyle.Foreground(ColorAccent).Render(fmt.Sprintf("%d", recvCount)),
-		labelStyle.Render("Data ") + valueStyle.Render(FormatBytes(totalBytes)),
 		labelStyle.Render("Success ") + valueStyle.Foreground(ColorSecondary).Render(fmt.Sprintf("%d%%", successRate)),
 	}
 
@@ -413,8 +415,10 @@ func (m HistoryModel) renderRow(e audit.LogEntry, selected bool) string {
 	var roleIcon string
 	if e.Role == "sender" {
 		roleIcon = lipgloss.NewStyle().Foreground(lipgloss.Color("#FFA500")).Render("SEND")
-	} else {
+	} else if e.Role == "receiver" {
 		roleIcon = lipgloss.NewStyle().Foreground(ColorAccent).Render("RECV")
+	} else {
+		roleIcon = " —  "
 	}
 
 	// Status
@@ -425,23 +429,8 @@ func (m HistoryModel) renderRow(e audit.LogEntry, selected bool) string {
 		statusDot = lipgloss.NewStyle().Foreground(ColorError).Render("x")
 	}
 
-	// File name (truncated)
-	name := e.FileName
-	if len(name) > 28 {
-		name = name[:25] + "..."
-	}
-
-	// Duration
-	dur := fmt.Sprintf("%.1fs", e.Duration)
-
-	// Time
-	ts := m.formatRelativeTime(e.Timestamp)
-
-	// Size
-	size := FormatBytes(e.FileSize)
-
-	row := fmt.Sprintf("  %s %s  %-28s  %8s  %6s  %s",
-		statusDot, roleIcon, name, size, dur, ts)
+	row := fmt.Sprintf("  %s %s  %-18s  %s UTC  %s",
+		statusDot, roleIcon, e.ID, e.Timestamp.Format("2006-01-02"), e.Status)
 
 	if selected {
 		return lipgloss.NewStyle().
@@ -454,93 +443,8 @@ func (m HistoryModel) renderRow(e audit.LogEntry, selected bool) string {
 }
 
 func (m HistoryModel) renderDetail(e audit.LogEntry) string {
-	var s strings.Builder
-
-	labelStyle := lipgloss.NewStyle().Foreground(ColorSubtext).Width(12).Align(lipgloss.Right).PaddingRight(2)
-	valueStyle := lipgloss.NewStyle().Foreground(ColorText).Bold(true)
-	hashStyle := lipgloss.NewStyle().Foreground(ColorAccent).Faint(true)
-
-	s.WriteString("  ")
-	s.WriteString(lipgloss.NewStyle().Foreground(ColorPrimary).Bold(true).Render("Details"))
-	s.WriteString("\n")
-
-	// Row 1: File + Code
-	s.WriteString("  ")
-	s.WriteString(labelStyle.Render("File"))
-	s.WriteString(valueStyle.Render(e.FileName))
-	s.WriteString("\n")
-
-	s.WriteString("  ")
-	s.WriteString(labelStyle.Render("Code"))
-	s.WriteString(lipgloss.NewStyle().Foreground(ColorAccent).Bold(true).Render(e.Code))
-	s.WriteString("\n")
-
-	// Row 2: Date + Duration + Size
-	s.WriteString("  ")
-	s.WriteString(labelStyle.Render("Date"))
-	s.WriteString(valueStyle.Render(e.Timestamp.Format("2006-01-02 15:04:05")))
-	s.WriteString("    ")
-	s.WriteString(lipgloss.NewStyle().Foreground(ColorSubtext).Render("Duration "))
-	s.WriteString(valueStyle.Render(fmt.Sprintf("%.2fs", e.Duration)))
-	s.WriteString("    ")
-	s.WriteString(lipgloss.NewStyle().Foreground(ColorSubtext).Render("Size "))
-	s.WriteString(valueStyle.Render(FormatBytes(e.FileSize)))
-	s.WriteString("\n")
-
-	// Row 3: SHA-256
-	s.WriteString("  ")
-	s.WriteString(labelStyle.Render("SHA-256"))
-	if e.FileHash != "" {
-		s.WriteString(hashStyle.Render(e.FileHash))
-	} else {
-		s.WriteString(hashStyle.Render("n/a"))
-	}
-	s.WriteString("\n")
-
-	// Error (if any)
-	if e.Error != "" {
-		s.WriteString("  ")
-		s.WriteString(labelStyle.Render("Error"))
-		s.WriteString(lipgloss.NewStyle().Foreground(ColorError).Render(e.Error))
-		s.WriteString("\n")
-	}
-
-	return s.String()
-}
-
-func (m HistoryModel) formatRelativeTime(t time.Time) string {
-	d := time.Since(t)
-
-	switch {
-	case d < time.Minute:
-		return "just now"
-	case d < time.Hour:
-		mins := int(d.Minutes())
-		if mins == 1 {
-			return "1m ago"
-		}
-		return fmt.Sprintf("%dm ago", mins)
-	case d < 24*time.Hour:
-		hours := int(d.Hours())
-		if hours == 1 {
-			return "1h ago"
-		}
-		return fmt.Sprintf("%dh ago", hours)
-	case d < 7*24*time.Hour:
-		days := int(d.Hours() / 24)
-		if days == 1 {
-			return "yesterday"
-		}
-		return fmt.Sprintf("%dd ago", days)
-	case d < 30*24*time.Hour:
-		weeks := int(d.Hours() / 24 / 7)
-		if weeks == 1 {
-			return "1w ago"
-		}
-		return fmt.Sprintf("%dw ago", weeks)
-	default:
-		return t.Format("Jan 2")
-	}
+	return lipgloss.NewStyle().Foreground(ColorSubtext).Render(
+		"  Receipt " + e.ID + " · Use --no-history to skip local history.\n")
 }
 
 // ── Filtering & Sorting ──
@@ -567,8 +471,7 @@ func (m *HistoryModel) applyFilters() {
 		q := strings.ToLower(m.searchQuery)
 		var searched []audit.LogEntry
 		for _, e := range roleFiltered {
-			if strings.Contains(strings.ToLower(e.FileName), q) ||
-				strings.Contains(strings.ToLower(e.Code), q) ||
+			if strings.Contains(e.Timestamp.Format("2006-01-02"), q) ||
 				strings.Contains(strings.ToLower(e.ID), q) ||
 				strings.Contains(strings.ToLower(e.Role), q) ||
 				strings.Contains(strings.ToLower(e.Status), q) {
@@ -586,17 +489,11 @@ func (m *HistoryModel) applyFilters() {
 		} else {
 			sortEntries(roleFiltered, func(a, b audit.LogEntry) bool { return a.Timestamp.After(b.Timestamp) })
 		}
-	case 1: // Size
+	case 1: // Result
 		if m.sortAsc {
-			sortEntries(roleFiltered, func(a, b audit.LogEntry) bool { return a.FileSize < b.FileSize })
+			sortEntries(roleFiltered, func(a, b audit.LogEntry) bool { return a.Status < b.Status })
 		} else {
-			sortEntries(roleFiltered, func(a, b audit.LogEntry) bool { return a.FileSize > b.FileSize })
-		}
-	case 2: // Duration
-		if m.sortAsc {
-			sortEntries(roleFiltered, func(a, b audit.LogEntry) bool { return a.Duration < b.Duration })
-		} else {
-			sortEntries(roleFiltered, func(a, b audit.LogEntry) bool { return a.Duration > b.Duration })
+			sortEntries(roleFiltered, func(a, b audit.LogEntry) bool { return a.Status > b.Status })
 		}
 	}
 
