@@ -1,5 +1,13 @@
 # Changelog
 
+## v2.10.0
+
+[Room guide and upgrade instructions](docs/releases/v2.10.0.md)
+
+- Add Tunnel and relay-only Chat for two to eight participants using browsers and terminals together.
+- Support private recipients, delivery receipts, per-recipient drafts, file approval and two-way streaming without a cumulative attachment cap.
+- Separate new room codes from legacy Connect links and explain IP visibility before joining a legacy browser session.
+
 ## v2.9.0
 
 [Release guide and upgrade instructions](docs/releases/v2.9.0.md)

@@ -72,9 +72,12 @@ Scan once and keep sending. For printed notes or a QR code in a photo, choose **
 | A folder | **Folder** → edit names, choose compression and name the ZIP → **Get code** |
 | A document | **Scan** → capture one or more pages → export a JPEG or PDF |
 | A snippet | **Text** → type or paste → **Get code** |
-| A conversation | [Chat](https://www.jend.app/connect) → **Start chat** → share the private invite |
+| A conversation | **Chat** → **Start chat** → share the private invite |
+| An open file exchange | **Tunnel** → **Create tunnel** → invite people and drop files |
 
-Switch between **Transfer**, **Chat** and **Nearby** without losing drafts or interrupting an active transfer or chat. Switching away from the camera stops it until you resume.
+The [new room protocol](docs/ROOMS.md) supports up to eight browsers and terminals together. Chat requires a relay to keep peer IP addresses private. Tunnel may connect directly. The new commands `jend chat` and `jend tunnel` require v2.10.0 or later and matching web signaling.
+
+Switch between **Transfer**, **Tunnel**, **Chat** and **Nearby** without losing drafts or interrupting an active transfer or chat. Switching away from the camera stops it until you resume.
 
 <details>
 <summary><strong>Transfer limits, receipts and restricted Wi-Fi</strong></summary>
@@ -82,7 +85,7 @@ Switch between **Transfer**, **Chat** and **Nearby** without losing drafts or in
 - **Files up to 512 MiB** arrive in browser memory. A receipt means the other browser has the bytes. Save the file before closing the tab.
 - **Larger single files** need a direct connection and a desktop Chrome or Edge receiver. Choose where to save first. JEND streams to disk and confirms the completed write. An interrupted browser transfer restarts from the beginning. For resumable or terabyte-scale transfers, see [large files](docs/LARGE_TRANSFERS.md).
 - **Folders and batches** support up to 2,000 files and 128 MiB total. ZIPs preserve paths and omit empty folders.
-- **Text** supports up to 48,000 UTF-8 bytes. **Chat attachments** have a separate limit of 64 MiB per direction per session.
+- **Transfer → Text** supports up to 48,000 UTF-8 bytes. New Chat and Tunnel rooms stream attachments to disk or browser storage, with no cumulative attachment cap.
 - **School or work Wi-Fi** can block direct connections. For eligible transfers, JEND can relay encrypted WebRTC traffic through Cloudflare TURN over TLS on port 443. If both routes are blocked, use another approved network or ask your administrator.
 
 </details>
@@ -91,7 +94,7 @@ Switch between **Transfer**, **Chat** and **Nearby** without losing drafts or in
 
 [Get the CLI](https://www.jend.app/install) shows instructions for your computer. Use it for [Nearby](#nearby), [resumable transfers](docs/LARGE_TRANSFERS.md) or sending files from the terminal.
 
-[Linux](#linux) · [macOS](#macos) · [Windows](#windows) · [First transfer](#quick-start) · [Update](#update) · [Uninstall](#uninstall) · [v2.9.0 downloads](https://github.com/darkprince558/JEND/releases/tag/v2.9.0)
+[Linux](#linux) · [macOS](#macos) · [Windows](#windows) · [First transfer](#quick-start) · [Update](#update) · [Uninstall](#uninstall) · [v2.10.0 downloads](https://github.com/darkprince558/JEND/releases/tag/v2.10.0)
 
 ### Linux
 
@@ -115,7 +118,7 @@ jend send
 
 ### Windows
 
-Download the [Windows x64 ZIP](https://github.com/darkprince558/JEND/releases/download/v2.9.0/jend_Windows_x86_64.zip) or [Windows ARM64 ZIP](https://github.com/darkprince558/JEND/releases/download/v2.9.0/jend_Windows_arm64.zip). Check **Settings → System → About → System type** if unsure. Extract the ZIP, open PowerShell in that folder and run `.\jend.exe send`. Use `.\jend.exe` in place of `jend` below.
+Download the [Windows x64 ZIP](https://github.com/darkprince558/JEND/releases/download/v2.10.0/jend_Windows_x86_64.zip) or [Windows ARM64 ZIP](https://github.com/darkprince558/JEND/releases/download/v2.10.0/jend_Windows_arm64.zip). Check **Settings → System → About → System type** if unsure. Extract the ZIP, open PowerShell in that folder and run `.\jend.exe send`. Use `.\jend.exe` in place of `jend` below.
 
 With [Scoop](https://scoop.sh/) installed, run these commands in PowerShell instead.
 
@@ -166,7 +169,7 @@ Close JEND first. Use the same method you installed with. Keep your transfers an
 <details>
 <summary>Linux packages, local installer and Go</summary>
 
-[Release assets](https://github.com/darkprince558/JEND/releases/tag/v2.9.0) include `.deb` for Debian and Ubuntu, `.rpm` for Fedora and `.apk` for Alpine. Use `amd64` for Intel or AMD x64 and `arm64` for 64-bit ARM. Compare downloads with the [release checksums](https://github.com/darkprince558/JEND/releases/download/v2.9.0/checksums.txt).
+[Release assets](https://github.com/darkprince558/JEND/releases/tag/v2.10.0) include `.deb` for Debian and Ubuntu, `.rpm` for Fedora and `.apk` for Alpine. Use `amd64` for Intel or AMD x64 and `arm64` for 64-bit ARM. Compare downloads with the [release checksums](https://github.com/darkprince558/JEND/releases/download/v2.10.0/checksums.txt).
 
 To inspect the script before running it, open [scripts/install.sh](scripts/install.sh) in a checkout and run `sh scripts/install.sh`. It requires curl, tar, install and either sha256sum or shasum. For offline removal, run `sh scripts/install.sh --uninstall`. If you set `JEND_INSTALL_DIR` to a custom absolute path, use that same directory for removal. The script leaves unmanaged and modified binaries alone.
 

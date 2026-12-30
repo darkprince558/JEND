@@ -4,6 +4,10 @@ Run `jend` for a quick start, `jend --help` for all commands, or
 `jend send --help` and `jend receive --help` for the full flag lists.
 Only `send` and `receive` open transfer menus without arguments.
 
+## Group rooms
+
+Run `jend tunnel` for two-way file sharing or `jend chat` for relay-only chat. Add a room code or invite link to join. See [Tunnel and Chat](ROOMS.md) for private recipients, file approval, privacy boundaries and setup.
+
 ## New local commands
 
 Run [`jend nearby`](NEARBY.md) for the device picker, favorites, PINs, trusted file receipt, clipboard handoff and delivery queue. Use [`jend vault`](VAULT.md) for encrypted personal file snapshots. The web app accepts file batches and folders as ZIPs. The CLI web sender prints a QR link for the public site.
