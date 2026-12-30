@@ -1,3 +1,5 @@
+import { stripJPEG } from '../lib/cleanImage'
+import { markFreshScan } from '../lib/metadata'
 import { useEffect, useRef, useState } from 'react'
 import {
   ArrowRight,
@@ -68,7 +70,7 @@ async function encode(image: ImageData, draft: Draft): Promise<Page> {
       canvas.toBlob(resolve, 'image/jpeg', 0.92),
     )
     if (!jpeg || jpeg.type !== 'image/jpeg') throw Error()
-    return { jpeg, width: fixed.width, height: fixed.height }
+    return { jpeg: await stripJPEG(jpeg), width: fixed.width, height: fixed.height }
   } finally {
     canvas.width = 0
   }
@@ -228,9 +230,11 @@ export function Scanner({ onDone, onClose }: Props) {
       const document = pdf || scanned.length > 1
       const output = document ? scanPDF(scanned) : scanned[0].jpeg
       onDone(
-        new File([output], 'Scan-' + Date.now() + (document ? '.pdf' : '.jpg'), {
-          type: output.type,
-        }),
+        markFreshScan(
+          new File([output], 'Scan-' + Date.now() + (document ? '.pdf' : '.jpg'), {
+            type: output.type,
+          }),
+        ),
       )
     } catch {
       setError('Could not export this scan. Try fewer pages.')

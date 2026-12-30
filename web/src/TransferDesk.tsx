@@ -1,3 +1,4 @@
+import { MetadataOption } from './MetadataOption'
 import { TransferMeter } from './TransferMeter'
 import { TextLinkIcon } from './TextLinkIcon'
 import { DeviceLink } from './DeviceLink'
@@ -70,6 +71,7 @@ export function TransferDesk({
   const [capture, setCapture] = useState<'camera' | 'scan'>()
   const [paired, setPaired] = useState(false)
   const [pairID, setPairID] = useState(0)
+  const [clean, setClean] = useState(false)
   const [options, setOptions] = useState<BundleOptions>({})
   const [sendPolicy, setSendPolicy] = useState(defaults)
   const [receivePolicy, setReceivePolicy] = useState(defaults)
@@ -278,7 +280,8 @@ export function TransferDesk({
       const controller = new AbortController()
       stop.current = () => controller.abort()
       try {
-        if (!textMode && !file) file = await prepareCopy(files, options, image, controller.signal)
+        if (!textMode && !file)
+          file = await prepareCopy(files, options, image, controller.signal, clean)
         if (controller.signal.aborted) return
         checkOutput(file?.size ?? textBytes, policy)
         if (file) setPacked(file.size)
@@ -732,6 +735,16 @@ export function TransferDesk({
               </>
             )}
             {menu}
+            {!textMode && files.length > 0 && (
+              <MetadataOption
+                files={files}
+                checked={clean}
+                onChange={(checked) => {
+                  setClean(checked)
+                  setError('')
+                }}
+              />
+            )}
             {(textMode || files.length > 0) && (
               <button
                 className="primary"

@@ -1,3 +1,5 @@
+import { MetadataOption } from '../MetadataOption'
+import { cleanBundle } from '../lib/metadata'
 import { TransferMeter } from '../TransferMeter'
 import { useRef, useState, useEffect } from 'react'
 import {
@@ -142,6 +144,7 @@ export function PhoneSender() {
   const picker = useRef<HTMLInputElement>(null)
   const [files, setFiles] = useState<File[]>([])
   const [options, setOptions] = useState<BundleOptions>({})
+  const [clean, setClean] = useState(false)
   const [packing, setPacking] = useState(false)
   const controller = useRef<AbortController | undefined>(undefined)
   useEffect(() => () => controller.current?.abort(), [status])
@@ -176,16 +179,18 @@ export function PhoneSender() {
   const tooBig = tool === 'text' && new Blob([text]).size > 48000
   async function submit() {
     if (tool === 'text') return send(text)
-    if (file) return send(file)
+    if (file && !clean) return send(file)
     if (controller.current || !files.length) return
     const job = new AbortController()
     controller.current = job
     setPacking(true)
     setSelectionError('')
     try {
-      const zip = await bundle(files, options, job.signal)
-      if (zip.size > capacity) throw Error('ZIP exceeds 128 MiB. Choose fewer files.')
-      if (!job.signal.aborted) await send(zip)
+      const output = await (clean
+        ? cleanBundle(files, options, job.signal)
+        : bundle(files, options, job.signal))
+      if (output.size > capacity) throw Error('Files exceed 128 MiB. Choose fewer files.')
+      if (!job.signal.aborted) await send(output)
     } catch (error) {
       if (!job.signal.aborted)
         setSelectionError(error instanceof Error ? error.message : 'Could not create ZIP.')
@@ -232,7 +237,7 @@ export function PhoneSender() {
         ) : packing ? (
           <div className="stack center">
             <LoaderCircle className="spin" />
-            <p role="status">Creating ZIP…</p>
+            <p role="status">{clean ? 'Removing metadata…' : 'Creating ZIP…'}</p>
             <button className="secondary" onClick={() => controller.current?.abort()}>
               Cancel
             </button>
@@ -367,6 +372,16 @@ export function PhoneSender() {
               </>
             )}
             {selectionError && <p role="alert">{selectionError}</p>}
+            {tool === 'review' && (
+              <MetadataOption
+                files={files}
+                checked={clean}
+                onChange={(checked) => {
+                  setClean(checked)
+                  setSelectionError('')
+                }}
+              />
+            )}
             {tooBig && <p role="alert">Too large. Send a smaller item.</p>}
             <button
               className="primary"

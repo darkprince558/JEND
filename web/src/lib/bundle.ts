@@ -1,6 +1,7 @@
 import { memoryLimit, validOffer } from './diskTransfer.ts'
 
 export type BundleOptions = {
+  neutralDates?: boolean
   zip?: boolean
   name?: string
   level?: 0 | 1 | 6 | 9
@@ -149,6 +150,9 @@ export async function bundle(
       options.level === 0 || file.size < 12
         ? new ZipPassThrough(path)
         : new ZipDeflate(path, { level: options.level ?? 6 })
+    // ZIP requires a DOS date. Fixed local time yields identical header bytes
+    // in every time zone, independent of the original file or the send time.
+    if (options.neutralDates) entry.mtime = new Date(1980, 0, 1)
     zip.add(entry)
     for (let start = 0; start < file.size || start === 0; start += chunk) {
       if (signal?.aborted) throw new DOMException('Cancelled', 'AbortError')

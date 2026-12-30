@@ -67,6 +67,12 @@ Scan once and keep sending. To start on your phone without pairing, open [Send](
 
 **Scanning a page?** Keep all four edges in view. Tap **Auto** to switch to manual capture or use the gallery icon to import a page. Detection and straightening run on your device. Choose **JPG** for a single image.
 
+**Remove metadata** before sharing photos or PDFs. Turn it on before **Get code** or **Send**. In Chat or Tunnel, turn it on before attaching files. JEND rebuilds copies locally, drops original filenames and folder paths, and leaves your originals untouched. An unsupported file stops the whole batch.
+
+- Photos become JPEG or PNG stills. The browser must be able to decode the source. Imported photos support up to 32 MiB and 16 megapixels.
+- Imported PDFs become image-only documents. Text selection, working links, interactive forms and digital signatures are lost. Use up to 32 pages and 32 MiB. Fonts and annotations may look different.
+- Visible faces, handwriting, addresses and other identifying content remain. The option applies to file contents and names. It does not hide network traffic or destination details.
+
 **Checking your network?** Open **… → Check connection** to test browser support and time the connection to JEND’s signaling server. A peer connection still needs both devices. Longer transfers show a speed graph and the route when available. Wait for the receipt before closing the tab.
 
 **If a tab reloads**, phone pairing tries to reconnect for 25 seconds. Chat and Tunnel can rejoin within 30 seconds while the invite is open and a previous participant remains. Recovery uses temporary connection details in that tab. Save received items before reloading. Unsent drafts and received files in the reloaded tab are cleared. For a one-off transfer, select the content again and share a fresh code.

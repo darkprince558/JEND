@@ -1,3 +1,4 @@
+import { MetadataOption } from '../../MetadataOption'
 import { TextLinkIcon } from '../../TextLinkIcon'
 import { useState, useEffect, useRef, lazy } from 'react'
 import { ArrowUp, Camera, Check, Download, FileText, LoaderCircle, Plus, X } from 'lucide-react'
@@ -27,6 +28,10 @@ function formatBytes(b: number) {
 
 function DirectUpload({ base, target }: { base: string; target: string }) {
   const [files, setFiles] = useState<File[]>([])
+  const [removeMetadata, setRemoveMetadata] = useState(false)
+  const [preparing, setPreparing] = useState(false)
+  const cleaning = useRef<AbortController | null>(null)
+  useEffect(() => () => cleaning.current?.abort(), [base])
   const [typing, setTyping] = useState(false)
   const [text, setText] = useState('')
   const [error, setError] = useState('')
@@ -53,12 +58,30 @@ function DirectUpload({ base, target }: { base: string; target: string }) {
     else setFiles([])
   }
 
-  function upload() {
-    if (!files.length) return
+  async function upload() {
+    if (!files.length || cleaning.current) return
     setError('')
+    let outgoing = files
+    if (removeMetadata) {
+      const job = new AbortController()
+      cleaning.current = job
+      setPreparing(true)
+      try {
+        const { cleanFiles } = await import('../../lib/metadata')
+        outgoing = await cleanFiles(files, job.signal)
+        if (job.signal.aborted) return
+      } catch (error) {
+        if (!job.signal.aborted)
+          setError(error instanceof Error ? error.message : 'Could not remove metadata.')
+        return
+      } finally {
+        cleaning.current = null
+        setPreparing(false)
+      }
+    }
     setProgress(0)
     const body = new FormData()
-    files.forEach((file) => body.append('files', file))
+    outgoing.forEach((file) => body.append('files', file))
     const xhr = new XMLHttpRequest()
     xhr.open('POST', base + '/upload')
     xhr.upload.onprogress = (e) => {
@@ -104,6 +127,16 @@ function DirectUpload({ base, target }: { base: string; target: string }) {
     }
   }
 
+  if (preparing)
+    return (
+      <div className="stack center">
+        <LoaderCircle className="spin" />
+        <p role="status">Removing metadata…</p>
+        <button className="secondary" onClick={() => cleaning.current?.abort()}>
+          Cancel
+        </button>
+      </div>
+    )
   if (sent)
     return (
       <div className="stack center">
@@ -240,6 +273,16 @@ function DirectUpload({ base, target }: { base: string; target: string }) {
               </button>
             )}
           </div>
+          {files.length > 0 && (
+            <MetadataOption
+              checked={removeMetadata}
+              files={files}
+              onChange={(enabled) => {
+                setRemoveMetadata(enabled)
+                setError('')
+              }}
+            />
+          )}
           {files.length > 0 && (
             <button className="primary" onClick={upload}>
               {files.length === 1 ? 'Send file' : 'Send ' + files.length + ' files'} <ArrowUp />

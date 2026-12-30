@@ -1,3 +1,4 @@
+import { MetadataOption } from './MetadataOption'
 import { useEffect, useRef, useState } from 'react'
 import {
   ArrowRight,
@@ -16,7 +17,7 @@ import {
   Star,
   X,
 } from 'lucide-react'
-import { bundle, chooseFolder } from './lib/bundle'
+import { archiveName, bundle, chooseFolder, validateSelection } from './lib/bundle'
 import { Command } from './Install'
 import { Shell } from './Shell'
 import { DeviceLink } from './DeviceLink'
@@ -95,7 +96,9 @@ function LocalInbox() {
   const [error, setError] = useState('')
   const [message, setMessage] = useState('')
   const [selected, pick] = useState<string[]>([])
-  const [file, setFile] = useState<File>()
+  const [files, setFiles] = useState<File[]>([])
+  const [removeMetadata, setRemoveMetadata] = useState(false)
+  const file = files.length === 1 && !files[0].webkitRelativePath ? files[0] : undefined
   const [busy, setBusy] = useState(false)
   const [dragging, setDragging] = useState(false)
   const [waiting, setWaiting] = useState(false)
@@ -107,6 +110,7 @@ function LocalInbox() {
   const [status, setStatus] = useState('')
   const picker = useRef<HTMLInputElement>(null)
   const controller = useRef<AbortController | null>(null)
+  useEffect(() => () => controller.current?.abort(), [selected])
   const previous = useRef(new Set<string>())
   const lastSaved = useRef(0)
   useEffect(() => {
@@ -166,18 +170,17 @@ function LocalInbox() {
       return false
     }
   }
-  async function load(files: FileList | null) {
-    if (!files?.length || busy) return
-    setBusy(true)
+  function load(list: FileList | null) {
+    if (!list?.length || busy) return
     setError('')
-    setMessage('Preparing files…')
+    setMessage('')
     try {
-      setFile(await bundle(Array.from(files)))
+      const next = Array.from(list)
+      if (validateSelection(next)) archiveName(next, {})
+      setFiles(next)
     } catch (e) {
+      setFiles([])
       setError(e instanceof Error ? e.message : String(e))
-    } finally {
-      setBusy(false)
-      setMessage('')
     }
   }
   const peers = [...(data?.devices || [])].sort(
@@ -190,12 +193,31 @@ function LocalInbox() {
   const hasOffline = targets.some((p) => !p.Online)
   async function send() {
     if (busy || !targets.length) return
-    const body = textMode ? new File([note], 'Clipboard.txt', { type: 'text/plain' }) : file
-    if (!body) return
+    if (!textMode && !files.length) return
     setBusy(true)
     setError('')
     const stop = new AbortController()
     controller.current = stop
+    let body: File
+    try {
+      if (textMode) body = new File([note], 'Clipboard.txt', { type: 'text/plain' })
+      else if (removeMetadata) {
+        setMessage('Removing metadata…')
+        const { cleanBundle } = await import('./lib/metadata')
+        body = await cleanBundle(files, {}, stop.signal)
+      } else {
+        setMessage('Preparing files…')
+        body = await bundle(files, {}, stop.signal)
+      }
+      stop.signal.throwIfAborted()
+    } catch (error) {
+      if (!stop.signal.aborted)
+        setError(error instanceof Error ? error.message : 'Could not prepare files.')
+      setBusy(false)
+      setMessage('')
+      controller.current = null
+      return
+    }
     const results: string[] = []
     let completed = 0
     for (const p of targets) {
@@ -551,21 +573,29 @@ function LocalInbox() {
                     }}
                   >
                     <FileUp />
-                    <strong>{file ? file.name : 'Choose or drop files'}</strong>
-                    {file && <span>{format(file.size)}</span>}
+                    <strong>
+                      {file
+                        ? file.name
+                        : files.length
+                          ? archiveName(files, {})
+                          : 'Choose or drop files'}
+                    </strong>
+                    {files.length > 0 && (
+                      <span>{file ? format(file.size) : files.length + ' files'}</span>
+                    )}
                   </button>
                   <div className="tools">
                     <button disabled={busy} onClick={() => chooseFolder(load)}>
                       <Folder />
                       Folder
                     </button>
-                    {file && (
+                    {files.length > 0 && (
                       <button
                         disabled={busy}
                         aria-label="Remove file"
                         title="Remove file"
                         onClick={() => {
-                          setFile(undefined)
+                          setFiles([])
                           setMessage('')
                         }}
                       >
@@ -574,6 +604,16 @@ function LocalInbox() {
                     )}
                   </div>
                 </>
+              )}
+              {!textMode && !busy && files.length > 0 && (
+                <MetadataOption
+                  checked={removeMetadata}
+                  files={files}
+                  onChange={(enabled) => {
+                    setRemoveMetadata(enabled)
+                    setError('')
+                  }}
+                />
               )}
               {targets.length === 1 && !hasOffline && (
                 <input
@@ -613,7 +653,7 @@ function LocalInbox() {
                   !targets.length ||
                   targets.length !== selected.length ||
                   (hasOffline && (!offline || textMode || !!pin)) ||
-                  (textMode ? !note || new Blob([note]).size > 48000 : !file)
+                  (textMode ? !note || new Blob([note]).size > 48000 : !files.length)
                 }
                 onClick={send}
               >
@@ -621,9 +661,7 @@ function LocalInbox() {
                   ? 'Send to ' + targets.length + (targets.length === 1 ? ' device' : ' devices')
                   : 'Choose a device'}
               </button>
-              {busy && message.startsWith('Waiting') && (
-                <button onClick={() => controller.current?.abort()}>Cancel transfer</button>
-              )}
+              {busy && <button onClick={() => controller.current?.abort()}>Cancel transfer</button>}
               {waiting && <DeviceLink state="pairing" remote="laptop" />}
               <div role="status">{message}</div>
             </section>

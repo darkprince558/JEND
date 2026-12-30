@@ -56,10 +56,17 @@ export async function prepareCopy(
   pack: BundleOptions,
   photo: PhotoSettings,
   signal: AbortSignal,
+  clean = false,
 ) {
+  if (clean && photo.format === 'webp')
+    throw Error('Choose original, JPEG or PNG in Options to remove metadata.')
   const source =
     files.length === 1 && !files[0].webkitRelativePath && photo.format !== 'original'
       ? [await convertPhoto(files[0], photo, signal)]
       : files
+  if (clean) {
+    const { cleanBundle } = await import('./metadata')
+    return cleanBundle(source, pack, signal)
+  }
   return bundle(source, pack, signal, true)
 }

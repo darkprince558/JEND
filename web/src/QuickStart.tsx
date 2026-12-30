@@ -49,6 +49,10 @@ export function QuickStart() {
             <ChevronDown />
           </summary>
           <p>
+            Select <b>Remove metadata</b> to send renamed, locally rebuilt copies of photos and PDFs.
+            PDFs become image-only. Anything visible on the page stays visible.
+          </p>
+          <p>
             Choose <b>Scan</b> and hold the page still, or tap <b>Auto</b> for manual capture.
             Adjust the corners, then choose <b>Add page</b> or <b>Use PDF</b>. For printed English
             text or QR codes, select a photo, then choose <b>Scan text &amp; QR</b>. Check the

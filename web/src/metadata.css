@@ -1,0 +1,65 @@
+.metadata-option {
+  min-width: 0;
+  width: 100%;
+  text-align: left;
+}
+.jend .metadata-option label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 550;
+  font-size: 14px;
+  color: var(--ink);
+  cursor: pointer;
+  min-height: 44px;
+}
+.jend .metadata-option small {
+  display: block;
+  text-align: left;
+  font-size: 13px;
+  color: var(--muted);
+  line-height: 1.4;
+}
+.jend .metadata-option svg {
+  color: var(--accent);
+}
+.jend .metadata-option label input[type='checkbox'] {
+  appearance: none;
+  flex: none;
+  width: 42px;
+  height: 26px;
+  border-radius: 20px;
+  background: var(--muted);
+  padding: 3px;
+  margin: 0 0 0 auto;
+  cursor: pointer;
+  border: none;
+}
+.jend .metadata-option input::before {
+  display: block;
+  content: '';
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: white;
+  box-shadow: 0 1px 3px #180e3b45;
+}
+.jend .metadata-option label input[type='checkbox']:checked {
+  background: #6939e4;
+}
+.jend .metadata-option input:checked::before {
+  transform: translateX(16px);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .jend .metadata-option input::before {
+    transition: transform 150ms ease-out;
+  }
+}
+@media (forced-colors: active) {
+  .jend .metadata-option label input[type='checkbox'] {
+    appearance: auto;
+  }
+  .jend .metadata-option input::before {
+    display: none;
+  }
+}

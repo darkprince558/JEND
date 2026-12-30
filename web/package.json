@@ -21,6 +21,7 @@
     "jsqr": "^1.4.0",
     "lucide-react": "^0.577.0",
     "motion": "^12.36.0",
+    "pdfjs-dist": "6.5.438",
     "pixelarticons": "^2.0.2",
     "qrcode.react": "^4.2.0",
     "react": "^19.2.0",

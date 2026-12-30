@@ -1,3 +1,4 @@
+import { MetadataOption } from './MetadataOption'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
   ArrowDown,
@@ -227,6 +228,9 @@ export default function Tunnel({ chat = false, embedded = false, initialCode }: 
     () => initialCode ?? (embedded ? '' : parseInvite(location.href, chat)),
   )
   const [issue, setIssue] = useState('')
+  const [removeMetadata, setRemoveMetadata] = useState(false)
+  const [preparing, setPreparing] = useState(false)
+  const cleaning = useRef<AbortController | null>(null)
   const [target, setTarget] = useState('all')
   const [drafts, setDrafts] = useState<Record<string, string>>({})
   const draft = drafts[target] ?? ''
@@ -263,12 +267,24 @@ export default function Tunnel({ chat = false, embedded = false, initialCode }: 
   const ready = target === 'all' ? peers.length > 0 : !!selected
   const to = target === 'all' ? 'Everyone' : (selected?.name ?? 'Recipient left')
   const files = entries.filter((e) => e.name)
-  const active = files.some(
-    (e) =>
-      e.accept ||
-      e.url ||
-      ['Queued', 'Waiting for approval', 'Transferring'].includes(e.state ?? ''),
-  )
+  // If the destination changes while rebuilding a file, no attachment
+  // should be offered to the replacement recipient or a newly joined peer.
+  const recipients =
+    target === 'all'
+      ? peers
+          .map((p) => p.id)
+          .sort()
+          .join(',')
+      : selected?.id
+  useLayoutEffect(() => () => cleaning.current?.abort(), [invite, target, recipients])
+  const active =
+    preparing ||
+    files.some(
+      (e) =>
+        e.accept ||
+        e.url ||
+        ['Queued', 'Waiting for approval', 'Transferring'].includes(e.state ?? ''),
+    )
   const waiting = !!invite && !entries.length && !peers.length
   const inviteVisible = !!invite && open && (sharing || (waiting && invite.create))
   const title = chat ? 'Chat' : 'Tunnel'
@@ -347,6 +363,7 @@ export default function Tunnel({ chat = false, embedded = false, initialCode }: 
     setInvite({ create, code })
   }
   function leave() {
+    cleaning.current?.abort()
     forgetRoom()
     setInvite(undefined)
     setTarget('all')
@@ -356,14 +373,33 @@ export default function Tunnel({ chat = false, embedded = false, initialCode }: 
     setConfirm(false)
     setDrag(false)
   }
-  function attach(items: FileList | null) {
-    if (!items?.length) return
+  async function attach(items: FileList | null) {
+    if (!items?.length || cleaning.current) return
     if (!ready) {
       setIssue('Choose a connected recipient first.')
       return
     }
+    let outgoing = Array.from(items)
+    if (removeMetadata) {
+      const job = new AbortController()
+      cleaning.current = job
+      setIssue('')
+      setPreparing(true)
+      try {
+        const { cleanFiles } = await import('./lib/metadata')
+        outgoing = await cleanFiles(outgoing, job.signal)
+        if (job.signal.aborted) return
+      } catch (error) {
+        if (!job.signal.aborted)
+          setIssue(error instanceof Error ? error.message : 'Could not remove metadata.')
+        return
+      } finally {
+        cleaning.current = null
+        setPreparing(false)
+      }
+    }
     setIssue(
-      offer(Array.from(items), target)
+      offer(outgoing, target)
         ? ''
         : 'Some files could not be offered. Check their names and your connection.',
     )
@@ -436,7 +472,7 @@ export default function Tunnel({ chat = false, embedded = false, initialCode }: 
         onDragOver={(e) => {
           if (e.dataTransfer.types.includes('Files')) {
             e.preventDefault()
-            if (ready) setDrag(true)
+            if (ready && !preparing) setDrag(true)
           }
         }}
         onDragLeave={(e) => {
@@ -464,7 +500,14 @@ export default function Tunnel({ chat = false, embedded = false, initialCode }: 
               {sharing ? 'Hide' : 'Invite'}
             </button>
           )}
-          <button className="plain" onClick={() => (active ? setConfirm(true) : leave())}>
+          <button
+            className="plain"
+            onClick={() => {
+              cleaning.current?.abort()
+              if (active) setConfirm(true)
+              else leave()
+            }}
+          >
             <LogOut />
             Leave
           </button>
@@ -556,6 +599,24 @@ export default function Tunnel({ chat = false, embedded = false, initialCode }: 
                   : 'No one else is connected.'}
               </p>
             )}
+            {preparing ? (
+              <div className="row">
+                <span role="status">Removing metadata…</span>
+                <button className="plain" onClick={() => cleaning.current?.abort()}>
+                  Cancel
+                </button>
+              </div>
+            ) : (
+              ready && (
+                <MetadataOption
+                  checked={removeMetadata}
+                  onChange={(enabled) => {
+                    setRemoveMetadata(enabled)
+                    setIssue('')
+                  }}
+                />
+              )
+            )}
             <input
               type="file"
               hidden
@@ -570,7 +631,7 @@ export default function Tunnel({ chat = false, embedded = false, initialCode }: 
               {!chat && (
                 <section className="tn-lane">
                   <button
-                    disabled={!ready}
+                    disabled={!ready || preparing}
                     className="tn-drop"
                     onClick={() => fileInput.current?.click()}
                   >
@@ -593,7 +654,7 @@ export default function Tunnel({ chat = false, embedded = false, initialCode }: 
                 >
                   <button
                     type="button"
-                    disabled={!ready}
+                    disabled={!ready || preparing}
                     aria-label="Attach files"
                     className="plain"
                     onClick={() => fileInput.current?.click()}
