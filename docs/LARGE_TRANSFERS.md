@@ -1,6 +1,6 @@
 # Large files over native QUIC
 
-For a file larger than 1 TB, use a current JEND CLI on both computers and keep both awake. This path streams one regular file in 64 KiB data blocks. The receiver normally uses four parallel streams for files over 100 MiB. Neither endpoint needs memory proportional to file size.
+For a file larger than 1 TB, build the CLI from the current source on both computers (v2.8.1 predates these changes) and keep both awake. This path streams one regular file in 64 KiB data blocks. The receiver normally uses four parallel streams for files over 100 MiB. Neither endpoint needs memory proportional to file size.
 
 ## Send one file
 

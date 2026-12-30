@@ -3,10 +3,10 @@ package update
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 
 	"github.com/darkprince558/jend/internal/config"
@@ -19,7 +19,9 @@ const (
 )
 
 type ghRelease struct {
-	TagName string `json:"tag_name"`
+	TagName    string `json:"tag_name"`
+	Draft      bool   `json:"draft"`
+	Prerelease bool   `json:"prerelease"`
 }
 
 // Keep update metadata separate from settings. A slow check must never
@@ -65,7 +67,7 @@ func saveCache(path string, cache updateCache) error {
 }
 
 func CheckBackgroundAsync() {
-	go checkForUpdate(&http.Client{Timeout: 3 * time.Second}, time.Now().Unix())
+	go checkForUpdate(Client(3*time.Second), time.Now().Unix())
 }
 
 func checkForUpdate(client *http.Client, now int64) {
@@ -80,7 +82,7 @@ func checkForUpdate(client *http.Client, now int64) {
 	defer resp.Body.Close()
 	if resp.StatusCode == http.StatusOK {
 		var release ghRelease
-		if json.NewDecoder(resp.Body).Decode(&release) == nil && semver.IsValid("v"+strings.TrimPrefix(release.TagName, "v")) {
+		if json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&release) == nil && !release.Draft && !release.Prerelease && semver.IsValid(normal(release.TagName)) && semver.Prerelease(normal(release.TagName)) == "" {
 			cache.LatestVersion = release.TagName
 		}
 	}
@@ -91,7 +93,7 @@ func checkForUpdate(client *http.Client, now int64) {
 // GetUpdateNotice returns an update notice string if a new version is available, relative to the current version.
 // If no update is available or the current version is "dev", returns an empty string.
 func GetUpdateNotice(currentVersion string) string {
-	if currentVersion == "dev" {
+	if !semver.IsValid(normal(currentVersion)) {
 		return ""
 	}
 
@@ -100,21 +102,17 @@ func GetUpdateNotice(currentVersion string) string {
 		return ""
 	}
 
-	// Normalize
-	current := currentVersion
-	if !strings.HasPrefix(current, "v") {
-		current = "v" + current
+	current, latest := normal(currentVersion), normal(cfg.LatestVersion)
+	if semver.IsValid(latest) && semver.Prerelease(latest) == "" && semver.Compare(latest, current) > 0 {
+		command := "jend update"
+		if path, err := os.Executable(); err == nil {
+			if resolved, err := filepath.EvalSymlinks(path); err == nil {
+				if manager := ManagerCommand(resolved); manager != "" {
+					command = manager
+				}
+			}
+		}
+		return fmt.Sprintf("\n  JEND %s is available. Update with %s.\n", latest, command)
 	}
-	latest := cfg.LatestVersion
-	if !strings.HasPrefix(latest, "v") {
-		latest = "v" + latest
-	}
-
-	// Very simple check: if the latest version from our cache is different, notify.
-	// Since we only query /releases/latest, it shouldn't go backwards.
-	if semver.IsValid(latest) && semver.Compare(latest, current) > 0 {
-		return fmt.Sprintf("\n  \033[36m\033[1mA new version of JEND is available! (%s)\033[0m\n  Run \033[1mjend update\033[0m to install it.\n", latest)
-	}
-
 	return ""
 }

@@ -66,7 +66,7 @@ jobs:
         with:
           go-version-file: go.mod
       - name: Check native paths and transfer argument handling
-        run: go test -mod=readonly ./cmd/jend
+        run: go test -mod=readonly ./cmd/jend ./internal/update
       - name: Build the Windows console executable
         env:
           CGO_ENABLED: '0'

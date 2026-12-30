@@ -132,4 +132,5 @@ jend receive --qr --port 8088 --qr-limit 1 --qr-expire 5m
 | `jend history --headless` | Print the history table |
 | `jend history --clear` | Delete local history |
 | `jend version` | Show version, commit and build date |
-| `jend update` | Check for a release and update the executable |
+| `jend update --check` | Compare versions without installing (available in source after v2.8.1) |
+| `jend update` | Update a standalone release or show the package manager command |

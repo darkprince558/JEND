@@ -16,7 +16,7 @@ Open [JEND](https://www.jend.app/) in a recent browser on each device.
 
 1. **Send** — Drop files into the window or select **Choose files**, **Folder** or **Text**. Check the selection and choose **Get code**.
 2. **Receive** — Open the shared link, scan the QR with your camera, or enter the code in **Receive**. Choose **Join transfer**.
-3. **Save** — Choose **Save file** or **Copy text**. The sender’s confirmation means the other browser received the data in memory. Saving it to disk is a separate step.
+3. **Save** — Choose **Save file** or **Copy text**. For transfers up to 512 MiB, confirmation means the other browser received the data in memory. Save it before closing the tab. For a larger file, choose a destination before the transfer starts. JEND confirms delivery after the write finishes.
 
 Share the code privately and keep both tabs open. Unclaimed codes expire after four minutes. Ask for a fresh code if a transfer ended.
 
@@ -83,6 +83,8 @@ jend send
 ### Update
 
 Use the same method you installed with. Updating a published package gives you the latest release. A new website deployment does not change the installed CLI.
+
+The current source adds `jend update --check` to show the installed and latest versions without replacing anything. Standalone updates verify the release SHA-256 checksum before replacing the executable. Package-managed installations show the appropriate upgrade command. For v2.8.1, use the table below.
 
 | Installation | Update |
 | --- | --- |
