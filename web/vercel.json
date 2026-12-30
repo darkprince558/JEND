@@ -1,4 +1,5 @@
 {
+  "buildCommand": "npm run build && cp src/media/jend-demo.mp4 dist/",
   "functions": { "api/ws.js": { "maxDuration": 300 } },
   "rewrites": [
     { "source": "/phone", "destination": "/index.html" },
