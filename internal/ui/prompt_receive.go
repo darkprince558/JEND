@@ -33,7 +33,6 @@ type ReceivePromptModel struct {
 	errCodeValid string
 	qrModel      QRPromptModel
 	result       ReceiveOptions
-	cancelled    bool
 }
 
 func NewReceivePromptModel() ReceivePromptModel {

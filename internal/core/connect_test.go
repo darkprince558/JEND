@@ -126,5 +126,5 @@ func TestConnectSession_Real(t *testing.T) {
 	data, err := os.ReadFile(filepath.Join(outDir, "test.txt"))
 	assert.NoError(t, err)
 	assert.Equal(t, "Hello from the client test file", string(data))
-	conn.CloseWithError(0, "done")
+	assert.NoError(t, conn.CloseWithError(0, "done"))
 }
