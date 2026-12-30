@@ -35,11 +35,14 @@ Run [`jend nearby`](NEARBY.md) for the device picker, favorites, PINs, trusted f
 | Computer to computer | `jend send "Trip photos"` | `jend receive CODE` with the sender's actual code |
 | Computer to iPhone | `jend send --qr --qr-cert fullchain.pem --qr-key key.pem --qr-host laptop.example.com report.pdf` | Scan the QR or open the printed URL in Safari |
 | iPhone to computer | `jend receive --qr --qr-cert fullchain.pem --qr-key key.pem --qr-host laptop.example.com --dir "Trip photos"` | Scan the QR, select the files and upload |
-| Browser on another network | Use `jend receive --qr --qr-mode cloud` for browser uploads | Scan or enter the six-character code on the printed web page |
+| Browser on another network | `jend send --web report.pdf` | Enter the code at [Receive](https://www.jend.app/receive) |
+| Phone upload over the internet | Open [Receive](https://www.jend.app/receive) on the computer | Scan the phone pairing QR and choose the file |
 
 Keep the sender running. Share codes and URLs privately. Local QR requires HTTPS by default. Replace the example host and certificate paths with your own. See [local QR security](QR_SECURITY.md). Stop sharing with Ctrl+C.
 
 ## Direct transfers and discovery
+
+Current private native codes use hosted WebSocket signaling after local discovery. Use this checkout on both computers for cross-network transfers. The v2.11.0 AWS pool and registry are unavailable. See [diagnosis and alternatives](NATIVE_CONNECTIVITY.md).
 
 Use one code argument and preserve its case. `receive --qr` opens an upload
 page and takes no code. To join a CLI sender use `receive CODE`.
@@ -104,7 +107,7 @@ jend receive CODE --dir "$HOME/Downloads"
   `s3v1-` code. Keep it private. Anyone holding it can read the file or
   authenticate a receipt. The receiver writes the receipt after saving.
   Clients enforce a 10-minute pickup window. Configure bucket lifecycle
-  cleanup separately for both objects. Use `JEND_S3_BUCKET` to select a bucket.
+  cleanup separately for both objects. Set `JEND_S3_BUCKET` and `JEND_IDENTITY_POOL_ID` for your deployment. The old default pool is unavailable.
 - `--web` uses an eight-character case-insensitive code and a WebSocket signaler.
   The browser acknowledges receipt in memory before you choose Save file.
   See [local checks](RELEASE_CHECKS.md) for the signaler settings.
@@ -132,7 +135,7 @@ Use the same updated website, CLI and signaling service for these features.
   assigned locally. A phone using a Tailscale address needs access to that
   device through Tailscale. This flag only selects the advertised address.
   The local server still listens on all interfaces.
-- `--qr-mode cloud` uses WebRTC and requires internet access for signaling.
+- `send --qr --qr-mode cloud` uses the hosted one-recipient web transfer. The printed code works on [Receive](https://www.jend.app/receive). The old cloud upload and QR chat services are unavailable. Use browser phone pairing or `jend chat`. Private legacy deployments require their own matching HTTPS client via `JEND_QR_WEB_ORIGIN` and either `JEND_MQTT_ENDPOINT` or both `JEND_IOT_ENDPOINT` and `JEND_IDENTITY_POOL_ID`.
 - Local HTTPS requires a matching certificate chain and key. The phone must
   trust the certificate for the advertised address. Stop if it displays a warning.
 - `--qr-expire` defaults to five minutes. Use `--qr-expire 10m` for a longer

@@ -2,6 +2,7 @@
 // lifetime. A rotating, per-member ticket transfers only that member's slot.
 // Already established data channels never need to reconnect for a new invite.
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
+import { admissionMs } from './tunnel.js'
 const digest = (s) => createHash('sha256').update(s).digest('hex')
 const token = () => randomBytes(32).toString('hex')
 const valid = (s) => typeof s === 'string' && /^[a-f0-9]{64}$/.test(s)
@@ -30,13 +31,18 @@ function deliver(socket, text) {
 }
 
 export async function liveTunnel(socket, msg, local, shared) {
+  // Released clients use the same approval and relay protocol but cannot
+  // rotate tickets. Keep them in the same room, with the original time limit.
+  const legacy = msg.renewable !== true
+  if (legacy) msg = { ...msg, seconds: admissionMs / 1000, limit: 8 }
   const key = 'jend:live:' + digest(msg.room)
   const route = 'jend:live-socket:' + randomUUID()
   const { redis, sub, clients = localClients } = shared ?? {}
   const resuming = msg.memberId !== undefined || msg.ticket !== undefined
   if (
     resuming &&
-    (!valid(msg.ticket) ||
+    (legacy ||
+      !valid(msg.ticket) ||
       typeof msg.memberId !== 'string' ||
       !/^[a-f0-9-]{36}$/.test(msg.memberId) ||
       msg.intent !== 'join' ||
@@ -67,10 +73,10 @@ export async function liveTunnel(socket, msg, local, shared) {
     send: emit,
     close: (c) => socket.close(c),
   })
-  let expiry, pending
+  let expiry, pending, lifetime
   function timer() {
     clearTimeout(expiry)
-    expiry = setTimeout(() => socket.close(1000), lease)
+    expiry = setTimeout(() => socket.close(1000), lifetime)
     expiry.unref?.()
   }
   socket.once('close', () => {
@@ -142,7 +148,9 @@ export async function liveTunnel(socket, msg, local, shared) {
       const me = slots[id]
       let reply
       if (joining) {
-        const slot = { route, expires: now + lease, proof: digest(ticket) }
+        lifetime = legacy ? Math.min(admissionMs, Math.max(0, state.until - now)) : lease
+        const slot = { route, expires: now + lifetime }
+        if (!legacy) slot.proof = digest(ticket)
         if (resuming) {
           if (!me || me.waiting || me.proof !== digest(msg.ticket)) return 4004
           // The client closes its previous socket after this assignment arrives.
@@ -171,10 +179,9 @@ export async function liveTunnel(socket, msg, local, shared) {
         reply = {
           type: slot.waiting ? 'pending' : resuming ? 'renewed' : 'members',
           id,
-          ticket,
           approval: true,
-          renewAfterMs,
           ...info(),
+          ...(legacy ? { expiresInMs: lifetime } : { ticket, renewAfterMs }),
         }
         if (!slot.waiting) reply.peers = peers
         if (state.host === id) {
@@ -222,8 +229,8 @@ export async function liveTunnel(socket, msg, local, shared) {
                 approval: true,
                 id: to,
                 peers: members(),
-                renewAfterMs,
                 ...info(),
+                ...(guest.proof ? { renewAfterMs } : { expiresInMs: guest.expires - now }),
               })
               guest.waiting = false
             }

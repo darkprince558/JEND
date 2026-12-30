@@ -1,6 +1,6 @@
 import { MetadataOption } from '../../MetadataOption'
 import { TextLinkIcon } from '../../TextLinkIcon'
-import { useState, useEffect, useRef, lazy } from 'react'
+import { useState, useEffect, useLayoutEffect, useRef, lazy } from 'react'
 import { ArrowUp, Camera, Check, Download, FileText, LoaderCircle, Plus, X } from 'lucide-react'
 import { Shell, CopyButton } from '../../Shell'
 import { Parcel } from '../../Parcel'
@@ -441,9 +441,40 @@ function LocalTransfer({ base, receive }: { base: string; receive: boolean }) {
   )
 }
 
+// Local QR servers provide their own /info, /upload and /download endpoints.
+// The hosted site cannot use those URLs, or join an old MQTT chat over WSS.
+function RetiredLink({ direction }: { direction: string }) {
+  useLayoutEffect(() => {
+    history.replaceState(null, '', '/qr-help')
+  }, [])
+  const chat = direction === 'c'
+  const download = direction === 'd'
+  return (
+    <Shell direct>
+      <section className="window stack center">
+        <h1>{chat ? 'This chat link has expired' : 'Use a fresh transfer link'}</h1>
+        <p>
+          {chat
+            ? 'Start a new chat and share the invite privately.'
+            : 'For local transfers, scan the QR on the computer again. To use JEND online, start a new transfer.'}
+        </p>
+        <a className="primary" href={chat ? '/connect' : download ? '/receive' : '/'}>
+          {chat ? 'Open Chat' : download ? 'Open Receive' : 'Send files or text'}
+        </a>
+      </section>
+    </Shell>
+  )
+}
+
 export function CleanMobileApp() {
   const [consent, setConsent] = useState(false)
   const [, direction, token] = location.pathname.split('/')
+  const [retired] = useState(() =>
+    ['jend.app', 'www.jend.app'].includes(location.hostname) || location.hostname.endsWith('.vercel.app')
+      ? direction
+      : '',
+  )
+  if (retired) return <RetiredLink direction={retired} />
   return (
     <Shell direct>
       {!token ? (

@@ -1,12 +1,10 @@
 # JEND Deployment Guide
 
-While JEND works purely peer-to-peer on local networks out of the box, its true power comes from its cloud infrastructure, which enables NAT traversal (hole punching) across strict firewalls and a seamless web-based receiver for users without the CLI installed.
+The hosted site uses `/api/ws`, `/api/turn` and `/api/drop`. Current native CLI transfers and legacy terminal connect sessions with newly generated private codes use hosted signaling by default. Set `JEND_NATIVE_SIGNAL_URL` for a compatible private WSS endpoint. A private service must provide a TURN issuer via `JEND_TURN_AUTH_URL` or a configured custom relay to offer relayed connections.
 
-This document explains how to deploy the supporting AWS infrastructure and the React web frontend.
+## 1. Optional legacy AWS infrastructure (CDK)
 
-## 1. AWS Infrastructure (CDK)
-
-JEND uses the AWS Cloud Development Kit (CDK) to provision its backend services. The backend handles:
+The original Cognito pool and registry in the published v2.11.0 configuration are unavailable. Do not rely on those values. Use a separately configured deployment for S3 or legacy MQTT.
 
 - **Registry & Discovery:** DynamoDB + Lambda for matching sender/receiver connection offers.
 - **Relay (TURN/STUN):** An EC2 instance running `coturn` to relay WebRTC/QUIC traffic when direct P2P is blocked (e.g., symmetric NATs, enterprise firewalls).
@@ -39,12 +37,11 @@ JEND uses the AWS Cloud Development Kit (CDK) to provision its backend services.
 
 ### Updating the App Settings
 
-After deployment, you need to update the default identifiers in the JEND Go code if you want to use your custom deployment.
-Update the constants in `internal/config/defaults.go`:
+Set only the variables for the features you run on your own infrastructure. Verify permissions and test before distributing codes.
 
-- `DefaultIdentityPoolID`
-- `DefaultAPIEndpoint`
-- `DefaultS3Bucket`
+- For S3 set `JEND_S3_BUCKET`, `AWS_REGION` for the bucket and `JEND_IDENTITY_POOL_ID` for Cognito.
+- For legacy signaling set `JEND_MQTT_ENDPOINT` or the AWS IoT hostname `JEND_IOT_ENDPOINT` and `JEND_IDENTITY_POOL_ID` on both devices. A private QR client also requires its HTTPS origin in `JEND_QR_WEB_ORIGIN`.
+- For legacy registry discovery set `JEND_REGISTRY_URL` to your HTTPS API base. New private codes skip this registry.
 
 ## 2. Web Frontend (React)
 
@@ -82,7 +79,7 @@ The output will be generated in `web/dist`. You can host these static files on a
 
 ### Configuration
 
-Ensure the web app points to your deployed AWS infrastructure by updating the `API_ENDPOINT` and `IDENTITY_POOL_ID` constants in `web/src/useSignaling.ts`.
+The production web client uses same-origin services. Build the hosted site with `npm run build:site` and deploy the matching functions and rewrites. A static-only host cannot serve these functions. For development, set `VITE_SIGNAL_URL`, `VITE_TUNNEL_URL` and `VITE_TURN_AUTH_URL` as appropriate.
 
 ## Browser rooms across server instances
 

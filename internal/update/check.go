@@ -1,9 +1,10 @@
 package update
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -34,6 +35,7 @@ type ghRelease struct {
 // Keep update metadata separate from settings. A slow check must never
 // overwrite a concurrent configuration change or copy relay credentials.
 type updateCache struct {
+	LastAttempt     int64  `json:"last_attempt,omitempty"`
 	LastUpdateCheck int64  `json:"last_update_check"`
 	LatestVersion   string `json:"latest_version"`
 }
@@ -54,7 +56,7 @@ func readCache() (string, updateCache, error) {
 	if err != nil {
 		return "", updateCache{}, err
 	}
-	return path, updateCache{cfg.LastUpdateCheck, cfg.LatestVersion}, nil
+	return path, updateCache{LastUpdateCheck: cfg.LastUpdateCheck, LatestVersion: cfg.LatestVersion}, nil
 }
 
 func saveCache(path string, cache updateCache) error {
@@ -77,23 +79,37 @@ func CheckBackgroundAsync() {
 	go checkForUpdate(Client(3*time.Second), time.Now().Unix())
 }
 
+func stableRelease(ctx context.Context, client *http.Client) (ghRelease, error) {
+	metadata, err := fetch(ctx, client, githubAPIURL, 1<<20)
+	if err != nil {
+		return ghRelease{}, err
+	}
+	var rel ghRelease
+	if json.Unmarshal(metadata, &rel) != nil || !semver.IsValid(rel.TagName) || semver.Prerelease(rel.TagName) != "" || rel.Draft || rel.Prerelease {
+		return ghRelease{}, errors.New("invalid stable release metadata")
+	}
+	return rel, nil
+}
+
 func checkForUpdate(client *http.Client, now int64) {
 	path, cache, err := readCache()
-	if err != nil || now-cache.LastUpdateCheck < 86400 {
-		return
-	}
-	resp, err := client.Get(githubAPIURL)
 	if err != nil {
 		return
 	}
-	defer resp.Body.Close()
-	if resp.StatusCode == http.StatusOK {
-		var release ghRelease
-		if json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&release) == nil && !release.Draft && !release.Prerelease && semver.IsValid(normal(release.TagName)) && semver.Prerelease(normal(release.TagName)) == "" {
+	recent := func(last, interval int64) bool { return last > 0 && last <= now && now-last < interval }
+	// A temporary outage should not suppress the next check for a whole
+	// day. Back off on failed requests without replacing the last good tag.
+	if recent(cache.LastUpdateCheck, 86400) || recent(cache.LastAttempt, 900) {
+		return
+	}
+	cache.LastAttempt = now
+	release, err := stableRelease(context.Background(), client)
+	if err == nil {
+		if _, err = release.platformArchive(); err == nil {
 			cache.LatestVersion = release.TagName
+			cache.LastUpdateCheck = now
 		}
 	}
-	cache.LastUpdateCheck = now
 	_ = saveCache(path, cache)
 }
 

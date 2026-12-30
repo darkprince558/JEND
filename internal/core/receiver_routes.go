@@ -50,53 +50,57 @@ func (r receiverRoutes) connect(ctx context.Context, host, port string) (*quic.C
 		}
 	}
 
-	r.status("Searching for sender on local network...")
-	addrs, _ := r.local(ctx)
 	seen := make(map[string]bool)
-	for _, addr := range addrs {
-		if ctx.Err() != nil || len(seen) == 3 {
-			break
-		}
-		if seen[addr] {
-			continue
-		}
-		seen[addr] = true
-		if conn, err := dial(addr); err == nil {
-			return conn, nil, nil
-		}
-	}
-	if ctx.Err() != nil {
-		return nil, nil, ctx.Err()
-	}
-
-	r.status("No reachable LAN sender. Checking cloud registry...")
-	item, err := r.registry(ctx)
-	if ctx.Err() != nil {
-		return nil, nil, ctx.Err()
-	}
-	if err == nil && item != nil && (item.ExpiresAt == 0 || item.ExpiresAt > time.Now().Unix()) {
-		// S3 metadata records intentionally have no usable direct endpoint.
-		var meta map[string]string
-		if json.Unmarshal(item.PublicKey, &meta) == nil && meta["type"] == "s3" {
-			return nil, meta, nil
-		}
-		addr, addrErr := item.DirectAddress()
-		switch {
-		case addrErr != nil:
-			r.status("Registry returned an unusable address.")
-		case seen[addr]:
-			r.status("Registry repeated an unreachable address.")
-		default:
+	if r.local != nil {
+		r.status("Searching for sender on local network...")
+		addrs, _ := r.local(ctx)
+		for _, addr := range addrs {
+			if ctx.Err() != nil || len(seen) == 3 {
+				break
+			}
+			if seen[addr] {
+				continue
+			}
+			seen[addr] = true
 			if conn, err := dial(addr); err == nil {
 				return conn, nil, nil
 			}
-			r.status("Registry address did not accept QUIC.")
 		}
-	} else {
-		r.status("Registry lookup failed or record expired.")
+		if ctx.Err() != nil {
+			return nil, nil, ctx.Err()
+		}
+
 	}
-	if ctx.Err() != nil {
-		return nil, nil, ctx.Err()
+	if r.registry != nil {
+		r.status("No reachable LAN sender. Checking cloud registry...")
+		item, err := r.registry(ctx)
+		if ctx.Err() != nil {
+			return nil, nil, ctx.Err()
+		}
+		if err == nil && item != nil && (item.ExpiresAt == 0 || item.ExpiresAt > time.Now().Unix()) {
+			// S3 metadata records intentionally have no usable direct endpoint.
+			var meta map[string]string
+			if json.Unmarshal(item.PublicKey, &meta) == nil && meta["type"] == "s3" {
+				return nil, meta, nil
+			}
+			addr, addrErr := item.DirectAddress()
+			switch {
+			case addrErr != nil:
+				r.status("Registry returned an unusable address.")
+			case seen[addr]:
+				r.status("Registry repeated an unreachable address.")
+			default:
+				if conn, err := dial(addr); err == nil {
+					return conn, nil, nil
+				}
+				r.status("Registry address did not accept QUIC.")
+			}
+		} else {
+			r.status("Registry lookup failed or record expired.")
+		}
+		if ctx.Err() != nil {
+			return nil, nil, ctx.Err()
+		}
 	}
 	r.status("Trying ICE. A TURN relay may carry encrypted traffic.")
 	attempt, cancel := context.WithTimeout(ctx, 25*time.Second)

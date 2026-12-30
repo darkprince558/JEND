@@ -107,6 +107,7 @@ type room struct {
 	staged                       string
 	host, inviting               bool
 	requests                     map[string]string
+	awaitingOffer                map[string]time.Time
 	peers                        map[string]*peer
 }
 
@@ -133,7 +134,11 @@ func (r *room) signalLoop(socket *websocket.Conn) {
 				}
 				r.inviting = false
 				clear(r.requests)
-				r.log("Invites closed. Existing connections can continue.")
+				if websocket.IsCloseError(err, websocket.CloseInternalServerErr, websocket.CloseTryAgainLater) {
+					r.log("Room signaling service unavailable. Invites closed. Existing connections can continue.")
+				} else {
+					r.log("Invites closed. Existing connections can continue.")
+				}
 			})
 			return
 		}
@@ -192,10 +197,14 @@ func (r *room) admission(mode string) (signal, error) {
 			switch {
 			case r.ctx.Err() != nil:
 				return signal{}, r.ctx.Err()
+			case websocket.IsCloseError(err, websocket.CloseInternalServerErr, websocket.CloseTryAgainLater):
+				return signal{}, errors.New("room signaling service unavailable, try again shortly")
 			case websocket.IsCloseError(err, 4004):
 				return signal{}, errors.New("invite has expired or the host has left")
 			case websocket.IsCloseError(err, 4008):
 				return signal{}, errors.New("room is full")
+			case websocket.IsCloseError(err, 4009):
+				return signal{}, errors.New("room conflict, retry to generate a new ID")
 			case websocket.IsCloseError(err, 4010):
 				return signal{}, errors.New("join request declined or closed")
 			case websocket.IsCloseError(err, 4012):
@@ -219,8 +228,17 @@ func (r *room) admission(mode string) (signal, error) {
 		if m.Type != "members" || !m.Approval {
 			return signal{}, errors.New("this service did not confirm host approval support, update both clients and signaling")
 		}
-		if !uuidPattern.MatchString(m.ID) || (waiting != "" && waiting != m.ID) || len(m.Peers) > 7 || (r.host && len(m.Peers) != 0) {
+		if !uuidPattern.MatchString(m.ID) || len(m.Peers) > 7 ||
+			(r.host && len(m.Peers) != 0) || (!r.host && (waiting != m.ID || len(m.Peers) == 0)) {
 			return signal{}, errors.New("invalid room assignment")
+		}
+		// Never accept a peer list with duplicate or ambiguous temporary names.
+		names := map[string]bool{alias(m.ID): true}
+		for _, id := range m.Peers {
+			if !uuidPattern.MatchString(id) || names[alias(id)] {
+				return signal{}, errors.New("invalid room assignment")
+			}
+			names[alias(id)] = true
 		}
 		_ = r.socket.SetReadDeadline(time.Time{})
 		return m, nil
@@ -349,12 +367,24 @@ func RunWithSettings(parent context.Context, mode, input string, in io.Reader, o
 					r.renew()
 				}
 			}
+			r.checkApprovals(now)
 			for _, p := range r.peers {
 				p.check(now)
 			}
 			if !r.inviting && len(r.peers) == 0 {
 				return errors.New("no remaining participants, open a new room")
 			}
+		}
+	}
+}
+
+// A guest without TURN access may never send an offer. The normal peer
+// timeout only starts after an offer, so track approved requests separately.
+func (r *room) checkApprovals(now time.Time) {
+	for id, deadline := range r.awaitingOffer {
+		if !now.Before(deadline) {
+			delete(r.awaitingOffer, id)
+			r.log("%s could not connect. Ask them to check relay access and rejoin.", alias(id))
 		}
 	}
 }
@@ -393,6 +423,7 @@ func (r *room) signal(m signal) {
 	}
 	switch m.Type {
 	case "offer":
+		delete(r.awaitingOffer, m.From)
 		r.connect(m.From, m.SDP)
 	case "answer":
 		p := r.peers[m.From]
@@ -419,7 +450,9 @@ func (r *room) negotiate(id, sdp string, retry bool) {
 			return
 		}
 	}
-	if r.renewable && time.Since(r.configured) > 45*time.Second {
+	// Both modes can outlive the issuer's minimum accepted credential TTL.
+	// Long guest approval waits count against the credentials as well.
+	if time.Since(r.configured) > 45*time.Second {
 		cfg, err := configuration(r.ctx, r.endpoint == hosted)
 		if err != nil {
 			r.log("Could not refresh relay credentials.")

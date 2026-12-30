@@ -135,7 +135,7 @@ Use -- before a filename starting with a dash. Keep the code or URL private.`,
 			sendNoClipboard = true
 		}
 
-		if (useQR || useS3) && (senderApproval || highSecurity) {
+		if (useS3 || (useQR && qrMode != "cloud")) && (senderApproval || highSecurity) {
 			return fmt.Errorf("sender approval and high security require a native or --web send")
 		}
 		// QR Mode: start local QR server instead of P2P sender
@@ -159,7 +159,19 @@ Use -- before a filename starting with a dash. Keep the code or URL private.`,
 				if err := validateDownloadLimit(qrMode, qrLimit); err != nil {
 					return err
 				}
-				startCloudQRSender(filePath, textContent, isText, forceTar, forceZip)
+				origin, err := legacyQROrigin()
+				if err != nil {
+					return err
+				}
+				if origin != "" {
+					if senderApproval || highSecurity {
+						return fmt.Errorf("private MQTT QR transfers do not support sender approval. Use --web")
+					}
+					return startCloudQRSender(origin, filePath, textContent, isText, forceTar, forceZip)
+				}
+				// Built-in cloud QR uses the same single-recipient WebRTC path as
+				// --web. Honor saved approval settings, relay preferences and expiry.
+				useWeb = true
 			} else {
 				if err := authorizeLocalQR(); err != nil {
 					return err
@@ -169,8 +181,8 @@ Use -- before a filename starting with a dash. Keep the code or URL private.`,
 					return err
 				}
 				startQRSender(host, filePath, textContent, isText, forceTar, forceZip)
+				return nil
 			}
-			return nil
 		}
 
 		cfg, err := config.Load()
@@ -222,13 +234,13 @@ func init() {
 	sendCmd.Flags().StringVar(&relayUser, "relay-user", "", "TURN Relay Username")
 	sendCmd.Flags().StringVar(&relayPass, "relay-pass", "", "TURN Relay Password")
 	sendCmd.Flags().StringVar(&flagPort, "port", "9000", "UDP port for direct sends or TCP port for local QR")
-	sendCmd.Flags().BoolVar(&useS3, "s3", false, "Use S3 for file transfer (limit 200MB)")
+	sendCmd.Flags().BoolVar(&useS3, "s3", false, "Use your own JEND_IDENTITY_POOL_ID and JEND_S3_BUCKET (up to 200 MiB)")
 	sendCmd.Flags().BoolVar(&useQR, "qr", false, "Generate a QR code for browser-based download (no JEND needed on receiver)")
 	sendCmd.Flags().BoolVar(&useWeb, "web", false, "Send to the web app using a WebSocket signaler (JEND_SIGNAL_URL)")
 	sendCmd.Flags().StringVar(&qrIP, "qr-ip", "", "Advertise this computer's LAN or Tailscale IP in a local QR link")
 	sendCmd.Flags().IntVar(&qrLimit, "qr-limit", 1, "Local QR download limit (0 = unlimited)")
-	sendCmd.Flags().DurationVar(&qrExpire, "qr-expire", localQRExpiry, "Expire QR sharing after this duration (0 disables expiry)")
-	sendCmd.Flags().StringVar(&qrMode, "qr-mode", "local", "QR transfer mode: local or cloud")
+	sendCmd.Flags().DurationVar(&qrExpire, "qr-expire", localQRExpiry, "Expire QR sharing after this duration (0 disables QR expiry, hosted sends also respect --timeout)")
+	sendCmd.Flags().StringVar(&qrMode, "qr-mode", "local", "QR transfer mode: local or cloud (one receiver on jend.app)")
 }
 
 // startSender initializes the sender process.
@@ -243,16 +255,17 @@ func startSender(filePath string, textContent string, isText bool, headless bool
 		noHistory = true
 	}
 
-	// Copy to Clipboard
-	if loopbackOnly {
-		noClipboard = true
-	}
-	if !noClipboard {
-		_ = clipboard.WriteAll(code) // Ignore error, just try best effort
-	}
-
 	ctx, cancel := signal.NotifyContext(context.Background(), osutils.ShutdownSignals...)
 	defer cancel()
+
+	if !loopbackOnly && !noClipboard {
+		copyCode := func() { _ = clipboard.WriteAll(code) }
+		if useS3 {
+			ctx = core.WithS3Ready(ctx, copyCode)
+		} else {
+			copyCode()
+		}
+	}
 
 	if loopbackOnly {
 		ctx = core.Loopback(ctx)
@@ -266,11 +279,13 @@ func startSender(filePath string, textContent string, isText bool, headless bool
 		ctx = core.WithSenderApproval(ctx, func(wait context.Context) bool { return askTransfer(wait, "Approve this authenticated receiver?") })
 	}
 	if headless {
-		fmt.Printf("Code: %s\n", code)
+		if !useS3 {
+			fmt.Printf("Code: %s\n", code)
+		}
 		if highSecurity && !useS3 {
 			fmt.Fprintln(os.Stderr, "Case sensitive. Use current clients on both devices.")
 		} else if !useS3 {
-			fmt.Fprintln(os.Stderr, "Keep this code private. Use JEND 2.11+ on both devices.")
+			fmt.Fprintln(os.Stderr, "Keep this code private. Use the latest CLI on both devices for cross-network transfers.")
 		}
 		return core.RunSender(ctx, nil, ui.RoleSender, filePath, textContent, isText, code, port, timeout, forceTar, forceZip, noHistory, turnCfg, useS3, pair)
 	} else {
@@ -282,6 +297,9 @@ func startSender(filePath string, textContent string, isText bool, headless bool
 			displayName = filepath.Base(filePath)
 		}
 		model := ui.NewModel(ui.RoleSender, displayName, code)
+		if useS3 {
+			model.Code = "" // Wait for CodeReadyMsg after the upload.
+		}
 		p := tea.NewProgram(model, tea.WithAltScreen())
 
 		return runInteractive(p, cancel, func() error {
@@ -470,9 +488,8 @@ func startQRSender(host, filePath string, textContent string, isText bool, force
 }
 
 // startCloudQRSender handles the --qr --qr-mode=cloud mode.
-// It connects to MQTT for signaling, starts a WebRTC engine, and prints a QR code
-// pointing to the public web app at jend.app/qr#token.
-func startCloudQRSender(filePath string, textContent string, isText bool, forceTar, forceZip bool) {
+// Only a private deployment with its own matching MQTT web client uses this path.
+func startCloudQRSender(origin, filePath string, textContent string, isText bool, forceTar, forceZip bool) error {
 	var fileName string
 	var fileSize int64
 	var fileHash string
@@ -485,16 +502,14 @@ func startCloudQRSender(filePath string, textContent string, isText bool, forceT
 	} else {
 		info, err := os.Stat(filePath)
 		if err != nil {
-			fmt.Printf("Error: %v\n", err)
-			os.Exit(1)
+			return fmt.Errorf("cloud QR: %w", err)
 		}
 
 		if info.IsDir() || forceTar {
 			fmt.Println("Compressing to .tar.gz...")
 			tempPath, err := core.CompressPath(filePath, "tar.gz")
 			if err != nil {
-				fmt.Printf("Error compressing: %v\n", err)
-				os.Exit(1)
+				return fmt.Errorf("cloud QR compressing: %w", err)
 			}
 			defer func() { _ = os.Remove(tempPath) }()
 			fileName = filepath.Base(filePath) + ".tar.gz"
@@ -503,8 +518,7 @@ func startCloudQRSender(filePath string, textContent string, isText bool, forceT
 			fmt.Println("Compressing to .zip...")
 			tempPath, err := core.CompressPath(filePath, "zip")
 			if err != nil {
-				fmt.Printf("Error compressing: %v\n", err)
-				os.Exit(1)
+				return fmt.Errorf("cloud QR compressing: %w", err)
 			}
 			defer func() { _ = os.Remove(tempPath) }()
 			fileName = filepath.Base(filePath) + ".zip"
@@ -515,15 +529,13 @@ func startCloudQRSender(filePath string, textContent string, isText bool, forceT
 
 		info, err = os.Stat(filePath)
 		if err != nil {
-			fmt.Printf("Error: %v\n", err)
-			os.Exit(1)
+			return fmt.Errorf("cloud QR: %w", err)
 		}
 		fileSize = info.Size()
 
 		fileHash, err = core.HashFile(filePath)
 		if err != nil {
-			fmt.Printf("Error hashing file: %v\n", err)
-			os.Exit(1)
+			return fmt.Errorf("cloud QR hashing file: %w", err)
 		}
 	}
 
@@ -536,9 +548,7 @@ func startCloudQRSender(filePath string, textContent string, isText bool, forceT
 
 	signalClient, err := signaling.NewIoTClient(ctx, "jend-qr-"+token)
 	if err != nil {
-		fmt.Printf("Error connecting to signaling server: %v\n", err)
-		fmt.Println("Cloud mode requires internet access for signaling.")
-		os.Exit(1)
+		return fmt.Errorf("cloud QR signaling: %w", err)
 	}
 	defer signalClient.Disconnect()
 
@@ -564,47 +574,41 @@ func startCloudQRSender(filePath string, textContent string, isText bool, forceT
 		},
 	})
 
-	// Handle interrupt
-	sigChan := make(chan os.Signal, 1)
-	signal.Notify(sigChan, osutils.ShutdownSignals...)
-	go func() {
-		<-sigChan
-		fmt.Println("\n\nShutting down...")
-		cancel()
-	}()
+	run, stop := signal.NotifyContext(ctx, osutils.ShutdownSignals...)
+	defer stop()
+	ready := func() {
+		cloudURL := origin + "/qr#" + token
+		printQR(cloudURL)
 
-	// Generate QR code pointing to the public web app
-	cloudURL := fmt.Sprintf("https://jend.app/qr#%s", token)
+		hintStyle := lipgloss.NewStyle().Foreground(ui.ColorSubtext).Faint(true)
+		urlStyle := lipgloss.NewStyle().Foreground(ui.ColorAccent).Bold(true)
+		nameStyle := lipgloss.NewStyle().Foreground(ui.ColorText).Bold(true)
+		sizeStyle := lipgloss.NewStyle().Foreground(ui.ColorSubtext)
+		modeStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("#00F0FF")).Bold(true)
+		codeStyle := lipgloss.NewStyle().
+			Foreground(ui.ColorText).
+			Background(lipgloss.Color("#242629")).
+			Bold(true).
+			Padding(0, 2).
+			MarginLeft(2)
 
-	printQR(cloudURL)
-
-	hintStyle := lipgloss.NewStyle().Foreground(ui.ColorSubtext).Faint(true)
-	urlStyle := lipgloss.NewStyle().Foreground(ui.ColorAccent).Bold(true)
-	nameStyle := lipgloss.NewStyle().Foreground(ui.ColorText).Bold(true)
-	sizeStyle := lipgloss.NewStyle().Foreground(ui.ColorSubtext)
-	modeStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("#00F0FF")).Bold(true)
-	codeStyle := lipgloss.NewStyle().
-		Foreground(ui.ColorText).
-		Background(lipgloss.Color("#242629")).
-		Bold(true).
-		Padding(0, 2).
-		MarginLeft(2)
-
-	fmt.Printf("  %s %s\n", hintStyle.Render("Mode:"), modeStyle.Render("Cloud (WebRTC)"))
-	fmt.Printf("  %s %s\n", hintStyle.Render("URL:"), urlStyle.Render(strings.SplitN(cloudURL, "#", 2)[0]))
-	fmt.Printf("  %s %s\n", hintStyle.Render("File:"), nameStyle.Render(terminalText(fileName))+" "+sizeStyle.Render("("+formatBytesLocal(fileSize)+")"))
-	fmt.Printf("  %s %s\n", hintStyle.Render("SHA-256:"), sizeStyle.Render(fileHash[:16]+"..."))
-	fmt.Println()
-	fmt.Printf("  %s\n", hintStyle.Render("No QR scanner? Enter this code at the URL above:"))
-	fmt.Println(codeStyle.Render(token))
-	fmt.Println()
-	fmt.Println(hintStyle.Render("  Waiting for download... (Ctrl+C to cancel)"))
-	fmt.Println()
+		fmt.Printf("  %s %s\n", hintStyle.Render("Mode:"), modeStyle.Render("Cloud (WebRTC)"))
+		fmt.Printf("  %s %s\n", hintStyle.Render("URL:"), urlStyle.Render(strings.SplitN(cloudURL, "#", 2)[0]))
+		fmt.Printf("  %s %s\n", hintStyle.Render("File:"), nameStyle.Render(terminalText(fileName))+" "+sizeStyle.Render("("+formatBytesLocal(fileSize)+")"))
+		fmt.Printf("  %s %s\n", hintStyle.Render("SHA-256:"), sizeStyle.Render(fileHash[:16]+"..."))
+		fmt.Println()
+		fmt.Printf("  %s\n", hintStyle.Render("No QR scanner? Enter this code at the URL above:"))
+		fmt.Println(codeStyle.Render(token))
+		fmt.Println()
+		fmt.Println(hintStyle.Render("  Waiting for download... (Ctrl+C to cancel)"))
+		fmt.Println()
+	}
 
 	// Start the WebRTC sender (blocks until ctx is cancelled)
-	if err := sender.Run(ctx); err != nil {
-		fmt.Printf("WebRTC error: %v\n", err)
+	if err := sender.Run(run, ready); err != nil {
+		return fmt.Errorf("cloud QR sender: %w", err)
 	}
+	return ctx.Err()
 }
 
 func formatBytesLocal(b int64) string {
@@ -693,7 +697,11 @@ func startWebSender(filePath string, textContent string, isText bool, forceTar, 
 	}
 	parent, stop := signal.NotifyContext(context.Background(), osutils.ShutdownSignals...)
 	defer stop()
-	ctx, cancel := context.WithTimeout(parent, timeout)
+	deadline := timeout
+	if useQR && qrExpire > 0 && qrExpire < deadline {
+		deadline = qrExpire
+	}
+	ctx, cancel := context.WithTimeout(parent, deadline)
 	defer cancel()
 	endpoint := os.Getenv("JEND_SIGNAL_URL")
 	if endpoint == "" {
@@ -722,7 +730,11 @@ func startWebSender(filePath string, textContent string, isText bool, forceTar, 
 			if os.Getenv("JEND_SIGNAL_URL") != "" {
 				fmt.Println("Open Receive in the web app using the same signaler.")
 			} else {
-				fmt.Println("Open Receive on jend.app and enter this code.")
+				if useQR {
+					fmt.Println("One receiver. Scan the QR or enter this code at https://www.jend.app/receive.")
+				} else {
+					fmt.Println("Open Receive on jend.app and enter this code.")
+				}
 				if !headless {
 					fmt.Println(ui.RenderQR("https://www.jend.app/receive#code=" + token))
 				}

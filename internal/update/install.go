@@ -8,7 +8,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -94,9 +93,20 @@ func fetch(ctx context.Context, client *http.Client, url string, limit int64) ([
 
 // Require one exact archive with a bounded size before making further requests.
 // GitHub's digest and the publisher's checksum must agree before downloading.
-func (rel ghRelease) archive(name string) (ghAsset, error) {
+func (rel ghRelease) platformArchive() (ghAsset, error) {
+	name, err := archiveName(runtime.GOOS, runtime.GOARCH)
+	if err != nil {
+		return ghAsset{}, err
+	}
 	var target ghAsset
+	checksumCount := 0
 	for _, asset := range rel.Assets {
+		if asset.Name == "checksums.txt" {
+			if asset.Size <= 0 || asset.Size > 128<<10 {
+				return ghAsset{}, errors.New("invalid release checksum file size")
+			}
+			checksumCount++
+		}
 		if asset.Name != name {
 			continue
 		}
@@ -111,7 +121,11 @@ func (rel ghRelease) archive(name string) (ghAsset, error) {
 	if target.Size <= 0 || target.Size > archiveLimit {
 		return ghAsset{}, errors.New("invalid release archive size")
 	}
-	if !strings.HasPrefix(target.Digest, "sha256:") || len(target.Digest) != len("sha256:")+sha256.Size*2 {
+	if checksumCount != 1 {
+		return ghAsset{}, errors.New("missing or duplicate release checksum file")
+	}
+	digest, err := hex.DecodeString(strings.TrimPrefix(target.Digest, "sha256:"))
+	if !strings.HasPrefix(target.Digest, "sha256:") || err != nil || len(digest) != sha256.Size {
 		return ghAsset{}, errors.New("missing or invalid release archive digest")
 	}
 	return target, nil
@@ -120,13 +134,9 @@ func (rel ghRelease) archive(name string) (ghAsset, error) {
 // Run checks the published stable tag and only updates a known, older version.
 // Download paths are derived from the tag rather than trusting arbitrary asset URLs.
 func Run(ctx context.Context, client *http.Client, path, current string, checkOnly bool, out io.Writer) error {
-	metadata, err := fetch(ctx, client, githubAPIURL, 1<<20)
+	rel, err := stableRelease(ctx, client)
 	if err != nil {
 		return err
-	}
-	var rel ghRelease
-	if json.Unmarshal(metadata, &rel) != nil || !semver.IsValid(rel.TagName) || semver.Prerelease(rel.TagName) != "" || rel.Draft || rel.Prerelease {
-		return errors.New("invalid stable release metadata")
 	}
 	latest := rel.TagName
 	fmt.Fprintf(out, "Current: %s\nLatest:  %s\n", current, latest)
@@ -142,19 +152,15 @@ func Run(ctx context.Context, client *http.Client, path, current string, checkOn
 		fmt.Fprintln(out, "Update with "+manager+".")
 		return nil
 	}
+	asset, err := rel.platformArchive()
+	if err != nil {
+		return err
+	}
 	if checkOnly {
 		fmt.Fprintln(out, "Run jend update to install "+latest+".")
 		return nil
 	}
-
-	name, err := archiveName(runtime.GOOS, runtime.GOARCH)
-	if err != nil {
-		return err
-	}
-	asset, err := rel.archive(name)
-	if err != nil {
-		return err
-	}
+	name := asset.Name
 	base := "https://github.com/" + githubRepo + "/releases/download/" + latest + "/"
 	sums, err := fetch(ctx, client, base+"checksums.txt", 128<<10)
 	if err != nil {

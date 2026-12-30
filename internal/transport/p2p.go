@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"os"
+	"strings"
 	"time"
 
 	"github.com/darkprince558/jend/internal/discovery"
@@ -22,10 +24,10 @@ type Signaler interface {
 
 var NewAgentFunc = NewICEAgent
 
-// P2PManager handles the establishment of a P2P connection via ICE & MQTT
+// P2PManager handles the establishment of a P2P connection via ICE and a signaling channel
 type P2PManager struct {
-	Signaling  Signaler
-	Code       string
+	subscribe  func(func([]byte)) error
+	publish    func([]byte) error
 	Agent      *ice.Agent
 	TurnConfig *CustomTurnConfig
 }
@@ -33,8 +35,10 @@ type P2PManager struct {
 // NewP2PManager creates a manager for a specific transfer session
 func NewP2PManager(sig Signaler, code string, turnCfg *CustomTurnConfig) *P2PManager {
 	return &P2PManager{
-		Signaling:  sig,
-		Code:       code,
+		subscribe: func(handle func([]byte)) error {
+			return sig.Subscribe("jend/signal/"+code, func(_ mqtt.Client, msg mqtt.Message) { handle(msg.Payload()) })
+		},
+		publish:    func(b []byte) error { return sig.Publish("jend/signal/"+code, b) },
 		TurnConfig: turnCfg,
 	}
 }
@@ -56,7 +60,7 @@ func (m *P2PManager) EstablishConnection(ctx context.Context, isOfferer bool) (n
 		}
 	}()
 
-	topic := fmt.Sprintf("jend/signal/%s", m.Code)
+	relayOnly := os.Getenv("JEND_RELAY_ONLY") == "true"
 	localType, peerType := signaling.TypeOffer, signaling.TypeAnswer
 	connect := agent.Dial
 	if !isOfferer {
@@ -67,9 +71,9 @@ func (m *P2PManager) EstablishConnection(ctx context.Context, isOfferer bool) (n
 	// Keep credentials together. A partial message must never block
 	// cancellation or get paired with a different message's password.
 	credentials := make(chan signaling.SignalMessage, 1)
-	err = m.Signaling.Subscribe(topic, func(_ mqtt.Client, msg mqtt.Message) {
+	err = m.subscribe(func(data []byte) {
 		var peer signaling.SignalMessage
-		if ctx.Err() != nil || json.Unmarshal(msg.Payload(), &peer) != nil || peer.Type != peerType {
+		if ctx.Err() != nil || json.Unmarshal(data, &peer) != nil || peer.Type != peerType {
 			return
 		}
 		if peer.Ufrag != "" && peer.Pwd != "" {
@@ -91,7 +95,7 @@ func (m *P2PManager) EstablishConnection(ctx context.Context, isOfferer bool) (n
 		}
 	})
 	if err != nil {
-		return nil, fmt.Errorf("mqtt subscribe failed: %w", err)
+		return nil, fmt.Errorf("signaling subscription failed: %w", err)
 	}
 
 	publish := func(msg signaling.SignalMessage) error {
@@ -100,11 +104,18 @@ func (m *P2PManager) EstablishConnection(ctx context.Context, isOfferer bool) (n
 		if err != nil {
 			return err
 		}
-		return m.Signaling.Publish(topic, payload)
+		return m.publish(payload)
 	}
 	if err := agent.OnCandidate(func(c ice.Candidate) {
 		if c != nil && ctx.Err() == nil {
-			if err := publish(signaling.SignalMessage{Candidate: c.Marshal()}); err != nil {
+			candidate := c.Marshal()
+			if relayOnly {
+				if c.Type() != ice.CandidateTypeRelay {
+					return
+				}
+				candidate, _, _ = strings.Cut(candidate, " raddr ")
+			}
+			if err := publish(signaling.SignalMessage{Candidate: candidate}); err != nil && ctx.Err() == nil {
 				fmt.Println("Warning: ICE candidate publication failed")
 			}
 		}
@@ -123,7 +134,7 @@ func (m *P2PManager) EstablishConnection(ctx context.Context, isOfferer bool) (n
 		}
 	}
 
-	// The registry can be visible before the sender has subscribed. Retry
+	// An MQTT host may still be subscribing when the first offer arrives. Retry
 	// the same offer twice without creating another ICE agent or session.
 	var retry <-chan time.Time
 	if isOfferer {
@@ -152,7 +163,7 @@ func (m *P2PManager) EstablishConnection(ctx context.Context, isOfferer bool) (n
 		}
 	}
 
-	// MQTT messages are not retained. Gather only after both peers have
+	// Signaling messages are not retained. Gather only after both peers have
 	// subscribed so a sender started earlier doesn't lose its candidates.
 	if err := agent.GatherCandidates(); err != nil {
 		return nil, err

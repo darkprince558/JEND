@@ -204,6 +204,8 @@ To build the CLI from source, install [Go 1.24.2 or newer](go.mod), open a check
 
 ## Quick start
 
+**Using v2.11.0 on different networks?** Run `jend send --web report.pdf` and enter the code at [Receive](https://www.jend.app/receive). The old default AWS identity pool is unavailable. Native cross-network transfers need the updated source on **both** computers. See [native connectivity](docs/NATIVE_CONNECTIVITY.md). Local discovery and explicit addresses still work independently.
+
 Run this in Terminal or PowerShell to open the send menu.
 
 ```sh
@@ -257,9 +259,9 @@ Use `--yes` only when you trust the sender. Direct headless receives skip the in
 The following guidance applies to the current checkout. Check the receiving client and service configuration before using an older release.
 
 - **HTTPS links** work between browsers and the [CLI built from this checkout](docs/CLI_REFERENCE.md#one-time-https-links). The packaged v2.11.0 CLI predates this feature.
-- **Browser code sharing** uses WebRTC. `jend send --web report.pdf` requires the browser and CLI to use the same WebSocket signaling service. Use the eight-character code in either case or select High security for an exact 24-character code with sender approval. See [transfer settings](docs/CLI_REFERENCE.md#transfer-security). Cloud QR (`--qr-mode cloud`) uses separate infrastructure and requires a compatible hosted client.
+- **Browser code sharing** uses WebRTC. `jend send --web report.pdf` requires the browser and CLI to use the same WebSocket signaling service. Use the eight-character code in either case or select High security for an exact 24-character code with sender approval. See [transfer settings](docs/CLI_REFERENCE.md#transfer-security). Cloud QR sends now use the hosted browser transfer by default. For phone uploads, open [Receive](https://www.jend.app/receive) on the computer.
 - **Direct CLI transfers** use QUIC. See [native connectivity](docs/NATIVE_CONNECTIVITY.md) for discovery, connection paths and relay requirements.
-- **S3 delivery** uses `jend send --s3 data.tar.gz` with configured storage and compatible clients on both sides. The receiver writes a receipt after saving. The pickup window is ten minutes. Anyone holding the private `s3v1-` code can read the file and authenticate a receipt.
+- **S3 delivery** requires a separately configured identity pool and bucket. See [CLI configuration](docs/CLI_REFERENCE.md). The old public AWS defaults are unavailable.
 - **Local testing** — Follow the [release checks](docs/RELEASE_CHECKS.md) to run a local browser pair, test CLI interoperability and review outstanding device checks.
 
 [Architecture](docs/ARCHITECTURE.md) · [Troubleshooting](docs/DEBUGGING.md) · [Vault](docs/VAULT.md) · [Deployment](docs/DEPLOYMENT.md)

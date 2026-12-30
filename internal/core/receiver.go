@@ -139,7 +139,7 @@ func RunReceiver(parent context.Context, p *tea.Program, code string, host strin
 		}
 	}
 	if legacy {
-		sendMsg(ui.StatusMsg("Legacy discovery shares the code with infrastructure. Prefer an updated sender and a fresh n1- code."))
+		sendMsg(ui.StatusMsg("Legacy services may see the code. Prefer an updated sender and a fresh n1- code."))
 		// Only legacy codes may race the old browser transport.
 		go func() {
 			sigClientWeb, err := signaling.NewIoTClient(ctx, "receiver-web-"+lookup)
@@ -204,17 +204,10 @@ func RunReceiver(parent context.Context, p *tea.Program, code string, host strin
 		},
 		dial: tr.DialContext,
 		ice: func(ctx context.Context) (*quic.Conn, error) {
-			sig, err := signaling.NewIoTClient(ctx, "receiver-"+lookup)
-			if err != nil {
-				return nil, fmt.Errorf("signaling unavailable: %w", err)
-			}
-			defer sig.Disconnect()
-			manager := transport.NewP2PManager(sig, lookup, turnCfg)
-			pc, err := manager.EstablishConnection(ctx, true)
+			pc, err := transport.NativeICE(ctx, code, lookup, "receiver", true, legacy, turnCfg, func(msg string) { sendMsg(ui.StatusMsg(msg)) })
 			if err != nil {
 				return nil, err
 			}
-			sendMsg(ui.StatusMsg(manager.SelectedRoute()))
 			conn, err := tr.DialPacketContext(ctx, pc, nil)
 			if err != nil {
 				_ = pc.Close()
@@ -226,6 +219,13 @@ func RunReceiver(parent context.Context, p *tea.Program, code string, host strin
 		status: func(msg string) { sendMsg(ui.StatusMsg(msg)) },
 	}
 
+	if !legacy || !discovery.RegistryEnabled() {
+		routes.registry = nil
+	}
+	if os.Getenv("JEND_RELAY_ONLY") == "true" {
+		routes.local = nil
+		routes.registry = nil
+	}
 	if pair != nil {
 		if host == "" {
 			return fmt.Errorf("explicit peer required")
@@ -357,6 +357,7 @@ func handleReceiveSession(
 		return false, 0, "", fmt.Errorf("%w: only a file is allowed", errReceive)
 	}
 	fileSize = meta.Size
+	requireReceipt = requireReceipt || meta.Receipt
 
 	// ---- CONFIRMATION PROMPT ----
 	if !autoApprove {
@@ -404,6 +405,11 @@ func handleReceiveSession(
 		if fmt.Sprintf("%x", sha256.Sum256(text.Bytes())) != meta.Hash {
 			return false, fileSize, "", fmt.Errorf("%w: text integrity check failed", errReceive)
 		}
+		if requireReceipt {
+			if err := sendReceipt(secureStream, fileSize); err != nil {
+				return true, fileSize, meta.Hash, fmt.Errorf("verified text but receipt failed: %w", err)
+			}
+		}
 		content := text.String()
 		clipOK := !noClipboard && clipboard.WriteAll(content) == nil
 		sendMsg(ui.TextReceivedMsg{Content: content, ClipboardOk: clipOK})
@@ -449,17 +455,11 @@ func handleReceiveSession(
 	}
 	if parallel || requireReceipt {
 		// Complete the original control stream only after all ranges verify.
-		if err := sendOffset(stream, meta.Size); err != nil {
+		if err := sendReceipt(secureStream, meta.Size); err != nil {
 			if requireReceipt {
 				return true, fileSize, meta.Hash, fmt.Errorf("saved locally but receipt failed: %w", err)
 			}
 			sendMsg(ui.StatusMsg("Saved locally but could not notify sender"))
-		} else if control, ok := secureStream.rw.(*quic.Stream); ok {
-			// Give QUIC time to deliver the final offset before the CLI exits.
-			// The sender closes its side once it consumes the acknowledgement.
-			if err := control.SetReadDeadline(time.Now().Add(2 * time.Second)); err == nil {
-				_, _ = control.Read(make([]byte, 1))
-			}
 		}
 	}
 	fileHash = meta.Hash
@@ -472,6 +472,20 @@ func handleReceiveSession(
 	}
 	sendMsg(ui.ProgressMsg{SentBytes: meta.Size, TotalBytes: meta.Size})
 	return true, fileSize, fileHash, nil
+}
+
+// Keep the process alive until the peer closes the control stream or the
+// grace period expires. Closing the ICE socket immediately can drop the ACK.
+func sendReceipt(stream *SecureStream, size int64) error {
+	if err := sendOffset(stream, size); err != nil {
+		return err
+	}
+	if control, ok := stream.rw.(*quic.Stream); ok {
+		if err := control.SetReadDeadline(time.Now().Add(2 * time.Second)); err == nil {
+			_, _ = control.Read(make([]byte, 1))
+		}
+	}
+	return nil
 }
 
 func downloadSequential(stream io.ReadWriter, f *stagedFile, meta FileMeta, sendMsg func(tea.Msg)) error {

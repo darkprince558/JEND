@@ -66,13 +66,17 @@ func TestUpdateRelease(t *testing.T) {
 		return []ghAsset{other}
 	}
 	for _, tc := range []struct {
-		title, version, checksums                      string
-		assets                                         []ghAsset
-		checkOnly, badReceipt, fail, upgraded, corrupt bool
-		calls                                          int
+		title, version, checksums                                  string
+		assets                                                     []ghAsset
+		checkOnly, badReceipt, fail, upgraded, corrupt, noManifest bool
+		calls                                                      int
 	}{
 		{title: "upgrade", assets: valid, checksums: sums, upgraded: true, calls: 3},
-		{title: "check", checkOnly: true, calls: 1},
+		{title: "check", assets: valid, checkOnly: true, calls: 1},
+		{title: "check missing platform", checkOnly: true, fail: true, calls: 1},
+		{title: "check missing checksum file", assets: valid, noManifest: true, checkOnly: true, fail: true, calls: 1},
+		{title: "check duplicate checksum file", assets: []ghAsset{asset, {Name: "checksums.txt", Size: 100}}, checkOnly: true, fail: true, calls: 1},
+		{title: "check malformed digest", assets: []ghAsset{{Name: name, Size: asset.Size, Digest: "sha256:" + strings.Repeat("z", 64)}}, checkOnly: true, fail: true, calls: 1},
 		{title: "newer", version: "3.0.0", calls: 1},
 		{title: "current", version: "v2.0.0", calls: 1},
 		{title: "dev", version: "dev", calls: 1},
@@ -110,7 +114,11 @@ func TestUpdateRelease(t *testing.T) {
 				switch req.URL.String() {
 				case githubAPIURL:
 					var err error
-					body, err = json.Marshal(ghRelease{TagName: "v2.0.0", Assets: tc.assets})
+					assets := tc.assets
+					if !tc.noManifest {
+						assets = append(assets, ghAsset{Name: "checksums.txt", Size: int64(len(sums))})
+					}
+					body, err = json.Marshal(ghRelease{TagName: "v2.0.0", Assets: assets})
 					if err != nil {
 						t.Fatal(err)
 					}

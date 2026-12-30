@@ -74,9 +74,9 @@ export function sharedRooms(url) {
     },
     async connect(socket, msg) {
       const digest = createHash('sha256').update(msg.room).digest('hex')
-      if (msg.mode === 'tunnel' && msg.renewable === true)
+      if (msg.mode === 'tunnel')
         return liveTunnel(socket, msg, undefined, { redis, sub, clients })
-      if (msg.mode === 'tunnel' || msg.mode === 'group-chat')
+      if (msg.mode === 'group-chat')
         return sharedTunnel(
           socket,
           msg,

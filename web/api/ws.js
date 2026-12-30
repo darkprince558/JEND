@@ -109,9 +109,10 @@ ws.on('connection', (socket) => {
               shared ??= sharedRooms(process.env.JEND_REDIS_URL)
               tunnel = await shared.connect(socket, msg)
             } else
-              tunnel = managed
-                ? await liveTunnel(socket, msg, groups)
-                : attachTunnel(groups, socket, msg)
+              tunnel =
+                msg.mode === 'tunnel'
+                  ? await liveTunnel(socket, msg, groups)
+                  : attachTunnel(groups, socket, msg)
             clearTimeout(timeout)
             return
           }

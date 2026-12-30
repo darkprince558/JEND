@@ -59,7 +59,7 @@ Use --qr without a code to let a phone upload to this computer.`,
   jend receive CODE --host 100.101.102.103
   jend receive CODE --host fd7a:115c:a1e0::1 --port 9010
   jend receive --qr --qr-cert fullchain.pem --qr-key key.pem --qr-host laptop.example.com
-  jend receive --qr --qr-mode cloud`,
+  jend https receive`,
 	Args: validateReceive,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		if recIncognito {
@@ -94,7 +94,17 @@ Use --qr without a code to let a phone upload to this computer.`,
 
 		// QR mode: start upload server instead of P2P receiver
 		if recUseQR {
-			if recQRMode == "local" {
+			var origin string
+			if recQRMode == "cloud" {
+				var err error
+				origin, err = legacyQROrigin()
+				if err != nil {
+					return err
+				}
+				if origin == "" {
+					return fmt.Errorf("legacy cloud QR uploads are unavailable. Open https://www.jend.app/receive on this computer and scan the phone pairing QR, or run jend https receive for a private link")
+				}
+			} else {
 				if err := authorizeLocalQR(); err != nil {
 					return err
 				}
@@ -109,7 +119,7 @@ Use --qr without a code to let a phone upload to this computer.`,
 			}
 
 			if recQRMode == "cloud" {
-				startCloudQRReceiver(absDir)
+				return startCloudQRReceiver(origin, absDir)
 			} else {
 				host, err := localQRHost()
 				if err != nil {
@@ -225,7 +235,7 @@ func init() {
 	receiveCmd.Flags().StringVar(&qrIP, "qr-ip", "", "Advertise this computer's LAN or Tailscale IP in a local QR link")
 	receiveCmd.Flags().IntVar(&recQRLimit, "qr-limit", 1, "Upload limit (0 = unlimited, local files and text each count as one item)")
 	receiveCmd.Flags().DurationVar(&recQRExpire, "qr-expire", localQRExpiry, "Expire QR sharing after this duration (0 disables expiry)")
-	receiveCmd.Flags().StringVar(&recQRMode, "qr-mode", "local", "QR transfer mode: local or cloud")
+	receiveCmd.Flags().StringVar(&recQRMode, "qr-mode", "local", "QR upload mode: local or cloud (private QR server only)")
 }
 
 func receiverSession(code string) (context.Context, context.CancelFunc) {
@@ -366,8 +376,8 @@ func startQRReceiver(outputDir, host string, port int) {
 
 // startCloudQRReceiver starts a WebRTC-based upload receiver for cloud mode.
 // It connects to MQTT signaling, generates a QR code pointing to the
-// CloudFront-hosted upload page, and receives files streamed via DataChannel.
-func startCloudQRReceiver(outputDir string) {
+// deployment’s own upload page, and receives files streamed via DataChannel.
+func startCloudQRReceiver(origin, outputDir string) error {
 	// Generate a short 6-char alphanumeric transfer code.
 	token := generateReceiveTransferCode()
 
@@ -377,9 +387,7 @@ func startCloudQRReceiver(outputDir string) {
 
 	signalClient, err := signaling.NewIoTClient(ctx, "jend-qr-recv-"+token)
 	if err != nil {
-		fmt.Printf("Error connecting to signaling server: %v\n", err)
-		fmt.Println("Cloud mode requires internet access for signaling.")
-		os.Exit(1)
+		return fmt.Errorf("cloud QR signaling: %w", err)
 	}
 	defer signalClient.Disconnect()
 
@@ -437,53 +445,50 @@ func startCloudQRReceiver(outputDir string) {
 		},
 	})
 
-	// Handle interrupt.
-	sigChan := make(chan os.Signal, 1)
-	signal.Notify(sigChan, osutils.ShutdownSignals...)
-	go func() {
-		<-sigChan
-		fmt.Println("\n\nShutting down...")
-		cancel()
-	}()
+	run, stop := signal.NotifyContext(ctx, osutils.ShutdownSignals...)
+	defer stop()
+	ready := func() {
+		cloudURL := origin + "/qr/upload.html#" + token
+		printQR(cloudURL)
 
-	// Generate QR code pointing to the CloudFront upload page.
-	cloudURL := fmt.Sprintf("https://d36yyit6n9gsha.cloudfront.net/qr/upload.html#%s", token)
+		// Print info below QR.
+		hintStyle := lipgloss.NewStyle().Foreground(ui.ColorSubtext).Faint(true)
+		urlStyle := lipgloss.NewStyle().Foreground(ui.ColorAccent).Bold(true)
+		dirStyle := lipgloss.NewStyle().Foreground(ui.ColorText).Bold(true)
+		modeStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("#00F0FF")).Bold(true)
+		codeStyle := lipgloss.NewStyle().
+			Foreground(ui.ColorText).
+			Background(lipgloss.Color("#242629")).
+			Bold(true).
+			Padding(0, 2).
+			MarginLeft(2)
 
-	printQR(cloudURL)
+		fmt.Printf("  %s %s\n", hintStyle.Render("Mode:"), modeStyle.Render("Cloud Receive (WebRTC)"))
+		fmt.Printf("  %s %s\n", hintStyle.Render("URL:"), urlStyle.Render(strings.SplitN(cloudURL, "#", 2)[0]))
+		fmt.Printf("  %s %s\n", hintStyle.Render("Save to:"), dirStyle.Render(terminalText(outputDir)))
+		fmt.Println()
+		fmt.Printf("  %s\n", hintStyle.Render("No QR scanner? Enter this code at the URL above:"))
+		fmt.Println(codeStyle.Render(token))
+		fmt.Println()
 
-	// Print info below QR.
-	hintStyle := lipgloss.NewStyle().Foreground(ui.ColorSubtext).Faint(true)
-	urlStyle := lipgloss.NewStyle().Foreground(ui.ColorAccent).Bold(true)
-	dirStyle := lipgloss.NewStyle().Foreground(ui.ColorText).Bold(true)
-	modeStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("#00F0FF")).Bold(true)
-	codeStyle := lipgloss.NewStyle().
-		Foreground(ui.ColorText).
-		Background(lipgloss.Color("#242629")).
-		Bold(true).
-		Padding(0, 2).
-		MarginLeft(2)
+		warnStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("#ff6b6b")).Bold(true)
+		fmt.Println("  " + warnStyle.Render("⚠️  WARNING: Anyone with this code/URL can upload files"))
+		fmt.Println("  " + warnStyle.Render("             directly to your laptop over the internet."))
+		fmt.Println("  " + warnStyle.Render("             Executables and scripts are renamed to .jend-quarantine"))
 
-	fmt.Printf("  %s %s\n", hintStyle.Render("Mode:"), modeStyle.Render("Cloud Receive (WebRTC)"))
-	fmt.Printf("  %s %s\n", hintStyle.Render("URL:"), urlStyle.Render(strings.SplitN(cloudURL, "#", 2)[0]))
-	fmt.Printf("  %s %s\n", hintStyle.Render("Save to:"), dirStyle.Render(terminalText(outputDir)))
-	fmt.Println()
-	fmt.Printf("  %s\n", hintStyle.Render("No QR scanner? Enter this code at the URL above:"))
-	fmt.Println(codeStyle.Render(token))
-	fmt.Println()
-
-	warnStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("#ff6b6b")).Bold(true)
-	fmt.Println("  " + warnStyle.Render("⚠️  WARNING: Anyone with this code/URL can upload files"))
-	fmt.Println("  " + warnStyle.Render("             directly to your laptop over the internet."))
-	fmt.Println("  " + warnStyle.Render("             Executables and scripts are renamed to .jend-quarantine"))
-
-	fmt.Println()
-	fmt.Println(hintStyle.Render("  Waiting for connection... (Ctrl+C to cancel)"))
-	fmt.Println()
+		fmt.Println()
+		fmt.Println(hintStyle.Render("  Waiting for connection... (Ctrl+C to cancel)"))
+		fmt.Println()
+	}
 
 	// Start the WebRTC receiver (blocks until ctx is cancelled).
-	if err := receiver.Run(ctx); err != nil {
-		fmt.Printf("WebRTC error: %v\n", err)
+	if err := receiver.Run(run, ready); err != nil {
+		return fmt.Errorf("cloud QR receiver: %w", err)
 	}
+	if ctx.Err() == context.DeadlineExceeded {
+		return ctx.Err()
+	}
+	return nil
 }
 
 // generateReceiveTransferCode creates a 6-character alphanumeric code.

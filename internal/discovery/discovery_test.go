@@ -86,3 +86,16 @@ func TestRegisterCloud(t *testing.T) {
 		t.Error("Expected error for bad code, got nil")
 	}
 }
+
+func TestRetiredRegistry(t *testing.T) {
+	for _, base := range []string{"", "http://example.org", "https://u@example.org", "https://example.org/?query"} {
+		t.Setenv("JEND_REGISTRY_URL", base)
+		if RegistryEnabled() || NewRegistryClient().Endpoint != "" {
+			t.Fatal("unsafe default", base)
+		}
+	}
+	t.Setenv("JEND_REGISTRY_URL", "https://example.org/test/")
+	if !RegistryEnabled() || NewRegistryClient().Endpoint != "https://example.org/test" {
+		t.Fatal("private registry unavailable")
+	}
+}

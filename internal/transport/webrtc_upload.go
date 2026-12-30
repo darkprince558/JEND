@@ -81,7 +81,7 @@ func NewWebRTCUploadReceiver(signaler *signaling.IoTClient, cfg WebRTCUploadRece
 
 // Run starts listening for browser connections and receiving files.
 // It blocks until ctx is cancelled.
-func (r *WebRTCUploadReceiver) Run(ctx context.Context) error {
+func (r *WebRTCUploadReceiver) Run(ctx context.Context, onReady func()) error {
 	topic := fmt.Sprintf("jend/signal/qr-%s", r.config.Token)
 
 	initial, err := mqttWebRTCConfiguration(ctx)
@@ -115,6 +115,10 @@ func (r *WebRTCUploadReceiver) Run(ctx context.Context) error {
 		return fmt.Errorf("failed to subscribe to signaling topic: %w", err)
 	}
 
+	// Publish the invite only after TURN setup and the MQTT subscription.
+	if ctx.Err() == nil && onReady != nil {
+		onReady()
+	}
 	<-ctx.Done()
 
 	// Close all active PeerConnections.

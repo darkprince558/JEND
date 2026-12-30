@@ -11,7 +11,9 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/darkprince558/jend/internal/config"
+	"net/url"
+	"os"
+	"strings"
 )
 
 // RegistryClient handles interaction with the global JEND Registry Service.
@@ -20,13 +22,25 @@ type RegistryClient struct {
 	Endpoint string
 }
 
+// Only legacy invites may contact an explicitly configured HTTPS registry.
+func registryEndpoint() string {
+	u, err := url.Parse(strings.TrimSpace(os.Getenv("JEND_REGISTRY_URL")))
+	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
+		return ""
+	}
+	return strings.TrimRight(u.String(), "/")
+}
+
+func RegistryEnabled() bool { return registryEndpoint() != "" }
+
 // NewRegistryClient creates a new client with a default timeout.
 func NewRegistryClient() *RegistryClient {
 	return &RegistryClient{
 		client: &http.Client{
-			Timeout: 10 * time.Second,
+			Timeout:       10 * time.Second,
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		},
-		Endpoint: config.DefaultAPIEndpoint,
+		Endpoint: registryEndpoint(),
 	}
 }
 

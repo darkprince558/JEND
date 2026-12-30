@@ -38,7 +38,7 @@ func NewWebRTCConnectServer(signaler *signaling.IoTClient, token string) *WebRTC
 }
 
 // Run listens for incoming WebRTC offers from web clients (like phones).
-func (s *WebRTCConnectServer) Run(ctx context.Context) error {
+func (s *WebRTCConnectServer) Run(ctx context.Context, onReady func()) error {
 	topic := fmt.Sprintf("jend/signal/connect-%s", s.token)
 
 	initial, err := mqttWebRTCConfiguration(ctx)
@@ -74,6 +74,10 @@ func (s *WebRTCConnectServer) Run(ctx context.Context) error {
 		return err
 	}
 
+	// Publish the invite only after TURN setup and the MQTT subscription.
+	if ctx.Err() == nil && onReady != nil {
+		onReady()
+	}
 	<-ctx.Done()
 
 	s.mu.Lock()
@@ -202,52 +206,73 @@ func (s *WebRTCConnectServer) handleOffer(ctx context.Context, topic string, off
 	_ = s.signaler.Publish(topic, payload)
 }
 
-// SendMessage sends a text message to all connected clients
-func (s *WebRTCConnectServer) SendMessage(content string) {
-	meta := fileMetaMessage{
-		Type:        "meta",
-		IsText:      true,
-		TextPreview: content,
-	}
-	metaBytes, _ := json.Marshal(meta)
-
+func (s *WebRTCConnectServer) openChannels() ([]*webrtc.DataChannel, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	var channels []*webrtc.DataChannel
 	for _, dc := range s.dcs {
 		if dc.ReadyState() == webrtc.DataChannelStateOpen {
-			_ = dc.SendText(string(metaBytes))
+			channels = append(channels, dc)
 		}
 	}
+	if len(channels) == 0 {
+		return nil, fmt.Errorf("no browser connected")
+	}
+	return channels, nil
+}
+
+// SendMessage sends a text message to all connected clients.
+func (s *WebRTCConnectServer) SendMessage(content string) error {
+	channels, err := s.openChannels()
+	if err != nil {
+		return err
+	}
+	metaBytes, err := json.Marshal(fileMetaMessage{Type: "meta", IsText: true, TextPreview: content})
+	if err != nil {
+		return err
+	}
+	for _, dc := range channels {
+		if err := dc.SendText(string(metaBytes)); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // SendFile sends a file to all connected clients
 func (s *WebRTCConnectServer) SendFile(filePath string) error {
+	openDcs, err := s.openChannels()
+	if err != nil {
+		return err
+	}
 	file, err := os.Open(filePath)
 	if err != nil {
 		return err
 	}
 	defer file.Close()
 
-	info, _ := file.Stat()
+	info, err := file.Stat()
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("choose a regular file")
+	}
 	meta := fileMetaMessage{
 		Type:   "meta",
 		IsText: false,
 		Name:   filepath.Base(filePath),
 		Size:   info.Size(),
 	}
-	metaBytes, _ := json.Marshal(meta)
-
-	s.mu.Lock()
-	var openDcs []*webrtc.DataChannel
-	for _, dc := range s.dcs {
-		if dc.ReadyState() == webrtc.DataChannelStateOpen {
-			openDcs = append(openDcs, dc)
-		}
+	metaBytes, err := json.Marshal(meta)
+	if err != nil {
+		return err
 	}
-	s.mu.Unlock()
 
 	for _, dc := range openDcs {
-		_ = dc.SendText(string(metaBytes))
+		if err := dc.SendText(string(metaBytes)); err != nil {
+			return err
+		}
 	}
 
 	buf := make([]byte, 16*1024)
@@ -255,7 +280,9 @@ func (s *WebRTCConnectServer) SendFile(filePath string) error {
 		n, err := file.Read(buf)
 		if n > 0 {
 			for _, dc := range openDcs {
-				_ = dc.Send(buf[:n])
+				if err := dc.Send(buf[:n]); err != nil {
+					return err
+				}
 			}
 			time.Sleep(1 * time.Millisecond) // primitive rate limit
 		}
@@ -268,7 +295,9 @@ func (s *WebRTCConnectServer) SendFile(filePath string) error {
 	}
 
 	for _, dc := range openDcs {
-		_ = dc.SendText("EOF")
+		if err := dc.SendText("EOF"); err != nil {
+			return err
+		}
 	}
 
 	return nil

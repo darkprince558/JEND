@@ -27,9 +27,15 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/darkprince558/jend/internal/audit"
 	"github.com/darkprince558/jend/internal/discovery"
-	"github.com/darkprince558/jend/internal/signaling"
 	"github.com/gofrs/flock"
 )
+
+type s3ReadyKey struct{}
+
+// WithS3Ready defers copying a mailbox code until the upload has succeeded.
+func WithS3Ready(ctx context.Context, ready func()) context.Context {
+	return context.WithValue(ctx, s3ReadyKey{}, ready)
+}
 
 type loopbackKey struct{}
 type approveKey struct{}
@@ -76,6 +82,8 @@ func RunSender(ctx context.Context, p *tea.Program, role ui.Role, filePath, text
 				fmt.Printf("Error (%v): %v\n", m.Level, m.Err)
 			case ui.ErrorMsg:
 				fmt.Println("Error:", m)
+			case ui.CodeReadyMsg:
+				fmt.Printf("Code: %s\n", m)
 			case ui.StatusMsg:
 				fmt.Println("Status:", m)
 			case ui.ProgressMsg:
@@ -100,8 +108,11 @@ func RunSender(ctx context.Context, p *tea.Program, role ui.Role, filePath, text
 
 	// 1. S3 Transfer Mode
 	if useS3 {
-
-		sendMsg(ui.StatusMsg("Uploading to S3 (max 200MB)..."))
+		store, err := transfer.Client(ctx)
+		if err != nil {
+			return err
+		}
+		sendMsg(ui.StatusMsg("Uploading to S3 (max 200 MiB)..."))
 
 		if isText {
 			tmpFile, err := os.CreateTemp("", "jend-text-*.txt")
@@ -123,11 +134,13 @@ func RunSender(ctx context.Context, p *tea.Program, role ui.Role, filePath, text
 			filePath = tmpFile.Name()
 		}
 
-		store, err := transfer.Client(ctx)
-		if err != nil {
-			return err
-		}
-		err = transfer.Send(ctx, store, code, filePath, 3*time.Second, func() { sendMsg(ui.StatusMsg("Uploaded. Waiting for the receiver to save the file…")) })
+		err = transfer.Send(ctx, store, code, filePath, 3*time.Second, func() {
+			if ready, _ := ctx.Value(s3ReadyKey{}).(func()); ready != nil {
+				ready()
+			}
+			sendMsg(ui.CodeReadyMsg(code))
+			sendMsg(ui.StatusMsg("Uploaded. Waiting for the receiver to save the file…"))
+		})
 		if err != nil {
 			return err
 		}
@@ -308,12 +321,13 @@ func RunSender(ctx context.Context, p *tea.Program, role ui.Role, filePath, text
 	// 1. Direct Listener
 	var directListener transport.QUICListener
 	localOnly, _ := ctx.Value(loopbackKey{}).(bool)
+	relayOnly := !localOnly && pair == nil && os.Getenv("JEND_RELAY_ONLY") == "true"
 	if localOnly {
 		local, _ := transport.NewDirectPair("127.0.0.1", "127.0.0.1")
 		directListener, err = local.Listen(port)
 	} else if pair != nil {
 		directListener, err = pair.Listen(port)
-	} else {
+	} else if !relayOnly {
 		directListener, err = tr.Listen(port)
 	}
 	if err != nil {
@@ -321,7 +335,9 @@ func RunSender(ctx context.Context, p *tea.Program, role ui.Role, filePath, text
 		sendMsg(ui.DetailedErrorMsg{Err: err, Level: ui.LevelFatal})
 		return
 	}
-	multiListener.Add(directListener)
+	if directListener != nil {
+		multiListener.Add(directListener)
+	}
 
 	if pair == nil && !localOnly {
 		// Only a public lookup ID is allowed outside the native session.
@@ -329,50 +345,52 @@ func RunSender(ctx context.Context, p *tea.Program, role ui.Role, filePath, text
 		if err != nil {
 			return err
 		}
-		portInt := 9000
-		_, _ = fmt.Sscanf(port, "%d", &portInt)
-		stopAdvertising, err := discovery.StartAdvertisingContext(ctx, portInt, lookup)
-		if err != nil {
-			sendMsg(ui.DetailedErrorMsg{Err: fmt.Errorf("failed to advertise on local network: %v", err), Level: ui.LevelWarning})
-		} else {
-			defer stopAdvertising()
-			// StartAdvertising has already registered the direct address.
-			sendMsg(ui.StatusMsg("Broadcasting on local network..."))
-		}
+		if !relayOnly {
+			portInt := 9000
+			_, _ = fmt.Sscanf(port, "%d", &portInt)
+			stopAdvertising, err := discovery.AdvertiseLAN(portInt, lookup)
+			if err != nil {
+				sendMsg(ui.DetailedErrorMsg{Err: fmt.Errorf("failed to advertise on local network: %v", err), Level: ui.LevelWarning})
+			} else {
+				defer stopAdvertising()
 
+				sendMsg(ui.StatusMsg("Broadcasting on local network..."))
+			}
+
+		}
+		sendMsg(ui.StatusMsg(fmt.Sprintf("Waiting for receiver (timeout: %s)...", timeout)))
 		// Keep the signaling client and any selected ICE socket scoped to this sender.
 		iceCtx, stopICE := context.WithCancel(ctx)
 		defer stopICE()
 		go func() {
 			sendMsg(ui.StatusMsg("Connecting to Signaling Network..."))
-			sigClient, err := signaling.NewIoTClient(iceCtx, "sender-"+lookup)
+			pc, err := transport.NativeICE(iceCtx, code, lookup, "sender", false, false, turnCfg, func(msg string) { sendMsg(ui.StatusMsg(msg)) })
 			if err != nil {
-				sendMsg(ui.DetailedErrorMsg{Err: fmt.Errorf("cloud signaling unavailable (%v). Using local network only", err), Level: ui.LevelWarning})
-				return
-			}
-			defer sigClient.Disconnect()
-
-			p2p := transport.NewP2PManager(sigClient, lookup, turnCfg)
-
-			pc, err := p2p.EstablishConnection(iceCtx, false)
-			if err != nil {
-				sendMsg(ui.DetailedErrorMsg{Err: fmt.Errorf("P2P Signaling failed: %v", err), Level: ui.LevelWarning})
+				if iceCtx.Err() == nil {
+					if relayOnly {
+						multiListener.Fail(err)
+					} else {
+						sendMsg(ui.StatusMsg(fmt.Sprintf("Online unavailable (%v). Still listening locally.", err)))
+					}
+				}
 				return
 			}
 			context.AfterFunc(iceCtx, func() { _ = pc.Close() })
-			sendMsg(ui.StatusMsg(p2p.SelectedRoute()))
 
 			iceListener, err := tr.ListenPacket(pc)
 			if err != nil {
 				_ = pc.Close()
-				sendMsg(ui.DetailedErrorMsg{Err: fmt.Errorf("failed to listen on ICE: %v", err), Level: ui.LevelWarning})
+				if relayOnly {
+					multiListener.Fail(err)
+					return
+				}
+				sendMsg(ui.StatusMsg(fmt.Sprintf("Online unavailable (%v). Still listening locally.", err)))
 				return
 			}
 
-			multiListener.Add(iceListener)
+			multiListener.AddRoute(iceListener, transport.HostedICE(false))
 		}()
 
-		sendMsg(ui.StatusMsg(fmt.Sprintf("Waiting for receiver (timeout: %s)...", timeout)))
 	} else {
 		sendMsg(ui.StatusMsg("Direct-only listener ready. Waiting for the selected peer."))
 	}
@@ -384,7 +402,7 @@ func RunSender(ctx context.Context, p *tea.Program, role ui.Role, filePath, text
 		}
 		// Browser sends have a separate explicit --web / --qr flow. A native
 		// invite never starts a browser listener or shares its secret with one.
-		conn, err := multiListener.Accept(ctx)
+		conn, hosted, err := multiListener.AcceptRoute(ctx)
 		if err != nil {
 			finalErr = fmt.Errorf("waiting for receiver: %w", err)
 			sendMsg(ui.DetailedErrorMsg{Err: finalErr, Level: ui.LevelFatal})
@@ -445,10 +463,10 @@ func RunSender(ctx context.Context, p *tea.Program, role ui.Role, filePath, text
 					}
 				}()
 
-				done, sendErr := handleConnection(peerCtx, s, file, isText, fileName, code, fileHash, currentOffset, fileSize, startTime, startModTime, sendMsg, false, pair != nil && first)
+				done, sendErr := handleConnection(peerCtx, s, file, isText, fileName, code, fileHash, currentOffset, fileSize, startTime, startModTime, sendMsg, false, (pair != nil || hosted) && first)
 				// A range stream completes only its own slice. The original
 				// stream signals completion after the receiver verifies the file.
-				if first && sendErr != nil && (pair != nil || errors.Is(sendErr, errPeerDeclined) || errors.Is(sendErr, errSenderDeclined)) {
+				if first && sendErr != nil && (hosted || pair != nil || errors.Is(sendErr, errPeerDeclined) || errors.Is(sendErr, errSenderDeclined)) {
 					firstErr = sendErr
 					cancelAccept()
 					_ = conn.CloseWithError(1, "transfer failed")
@@ -536,6 +554,9 @@ func handleConnection(
 		"size":            fileSize,
 		"hash":            fileHash,
 		"verify_progress": fileSize > config.ParallelThreshold,
+	}
+	if requireReceipt {
+		meta["receipt"] = true
 	}
 	if isText {
 		meta["type"] = "text"
@@ -685,16 +706,23 @@ func handleConnection(
 	// Strict single-file mode waits for the receiver to verify and publish.
 	// Parallel transfers already acknowledge the entire file on this stream.
 	if requireReceipt && fileSize <= config.ParallelThreshold {
-		kind, n, err := protocol.DecodeHeader(stream)
-		if err != nil {
-			return false, fmt.Errorf("missing delivery receipt: %w", err)
-		}
-		var count int64
-		if kind != protocol.TypeAck || n != 8 || binary.Read(stream, binary.LittleEndian, &count) != nil || count != fileSize {
-			return false, fmt.Errorf("invalid delivery receipt")
+		if err := readDeliveryReceipt(stream, fileSize); err != nil {
+			return false, err
 		}
 	}
 	return true, nil
+}
+
+func readDeliveryReceipt(stream io.Reader, fileSize int64) error {
+	kind, n, err := protocol.DecodeHeader(stream)
+	if err != nil {
+		return fmt.Errorf("missing delivery receipt: %w", err)
+	}
+	var count int64
+	if kind != protocol.TypeAck || n != 8 || binary.Read(stream, binary.LittleEndian, &count) != nil || count != fileSize {
+		return fmt.Errorf("invalid delivery receipt")
+	}
+	return nil
 }
 
 // BundleFiles creates a temporary zip archive containing all the given paths.

@@ -68,11 +68,19 @@ func TestApprovalHandshake(t *testing.T) {
 		wantErr   string
 	}{
 		{"approved", []signal{pending, admitted}, 0, ""},
+		{"missing request", []signal{admitted}, 0, "invalid room assignment"},
+		{"no host", []signal{pending, {Type: "members", ID: guestID, Approval: true}}, 0, "invalid room assignment"},
+		{"self assigned", []signal{pending, {Type: "members", ID: guestID, Approval: true, Peers: []string{guestID}}}, 0, "invalid room assignment"},
+		{"duplicate host", []signal{pending, {Type: "members", ID: guestID, Approval: true, Peers: []string{hostID, hostID}}}, 0, "invalid room assignment"},
 		{"old signaler", []signal{{Type: "members", ID: guestID}}, 0, "approval support"},
 		{"alias changed", []signal{pending, {Type: "members", ID: hostID, Approval: true}}, 0, "invalid room assignment"},
 		{"invalid wait", []signal{{Type: "pending", ID: guestID, ExpiresInMS: 999999}}, 0, "invalid approval"},
 		{"duplicate pending", []signal{pending, pending}, 0, "invalid approval"},
 		{"declined", []signal{pending}, 4010, "declined"},
+		{"signaler unavailable", nil, 1011, "signaling service unavailable"},
+		{"outage awaiting approval", []signal{pending}, 1011, "signaling service unavailable"},
+		{"signaler busy", []signal{pending}, 1013, "signaling service unavailable"},
+		{"room collision", nil, 4009, "room conflict"},
 		{"update required", nil, 4012, "updated room clients"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -142,5 +150,41 @@ func TestHostDecisions(t *testing.T) {
 	r.command("/approve Guest-ddeeff")
 	if len(r.requests) != 0 || !strings.Contains(out.String(), "Only the host") {
 		t.Fatal("unexpected guest approval")
+	}
+}
+
+func TestApprovedGuestWithoutOfferIsReportedOnce(t *testing.T) {
+	var out bytes.Buffer
+	r, _ := fixtureRoom(t, true, &out)
+	r.me = alias(hostID)
+	r.signal(signal{Type: "request", ID: guestID})
+	r.command("/approve " + alias(guestID))
+	r.signal(signal{Type: "withdraw", ID: guestID}) // server removed it from the pending queue
+	r.checkApprovals(time.Now())
+	if len(r.awaitingOffer) != 1 || strings.Contains(out.String(), "could not connect") {
+		t.Fatalf("premature timeout: %v", out.String())
+	}
+	r.checkApprovals(time.Now().Add(time.Minute))
+	r.checkApprovals(time.Now().Add(time.Minute))
+	if len(r.awaitingOffer) != 0 || strings.Count(out.String(), "could not connect") != 1 {
+		t.Fatalf("silent or repeated timeout: %v", out.String())
+	}
+	r.signal(signal{Type: "request", ID: guestID})
+	r.command("/deny " + alias(guestID))
+	if len(r.awaitingOffer) != 0 {
+		t.Fatal("denied guest started connection timeout")
+	}
+}
+
+func TestChatRefreshesStaleCredentialsBeforeOffer(t *testing.T) {
+	t.Setenv("JEND_TURN_AUTH_URL", "")
+	var out bytes.Buffer
+	r, _ := fixtureRoom(t, true, &out)
+	r.me = alias(hostID)
+	r.configured = time.Now().Add(-time.Minute)
+	r.awaitingOffer = map[string]time.Time{guestID: time.Now().Add(time.Minute)}
+	r.signal(signal{Type: "offer", From: guestID, SDP: "fixture"})
+	if len(r.awaitingOffer) != 0 || !strings.Contains(out.String(), "Could not refresh relay credentials") || len(r.peers) != 0 {
+		t.Fatal("stale credentials used or duplicate timeout armed", out.String())
 	}
 }

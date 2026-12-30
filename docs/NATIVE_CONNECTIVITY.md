@@ -2,6 +2,12 @@
 
 A successful iPhone transfer checks a different path from a Windows CLI transfer. The phone can use the QR web server or WebRTC. Native peers need QUIC, usually on UDP port 9000. A registry entry records an address, which can be a router's public IP. It cannot tell whether a device on the same network can reach that address.
 
+## Across networks
+
+The default AWS pool used by v2.11.0 returned `ResourceNotFoundException` on December 30, 2026. The old registry hostname also failed to resolve. A warning about local-only operation means that sender cannot use the old signaling route. For a v2.11.0 sender, run `jend send --web report.pdf` and open [Receive](https://www.jend.app/receive) in a browser. Share the code privately.
+
+With the current source on both computers, run `jend send report.pdf` and `jend receive CODE`. The sender should show **Online signaling ready** while waiting. A successful cross-network transfer reports the selected ICE route, verifies the downloaded file and waits for the receiver's acknowledgement. Sender approval remains available. For a one-off file up to 8 MiB where only HTTPS is permitted, use [an HTTPS link](CLI_REFERENCE.md#one-time-https-links).
+
 ## Diagnose Windows on a trusted LAN
 
 1. Confirm both peers are on the intended network and the sender is still running. In PowerShell, use `Get-NetIPConfiguration` to identify the active adapter. On a Windows sender, `Get-NetUDPEndpoint -LocalPort 9000` shows local listeners. Use the sender's actual port if different. A TCP port test cannot confirm UDP reachability.
@@ -15,7 +21,8 @@ Only use a peer already authenticated and permitted on your tailnet. Confirm the
 
 ## How fallback works
 
-- Explicit host mode skips receiver discovery, browser signaling and ICE. It tries the same host up to three times. The sender's normal registration and signaling still run.
+- Explicit host mode skips receiver discovery, browser signaling and ICE. It tries the same host up to three times. The sender can still offer a hosted session. Use the explicit pair mode on both computers when discovery and cloud services must remain off.
 - Automatic mode prefers on-link addresses from matching mDNS records and tries up to three distinct LAN candidates. The existing IPv4 discovery probe only runs on a private IPv4 LAN after mDNS fails. It returns no transfer port, so set matching `--port` values for a non-default port.
-- After failed LAN dials, the receiver checks the registry. S3 records retain their separate transfer path. A usable public IP gets one QUIC attempt unless already tried. Each direct handshake has a three-second context. Failed discovery never silently switches to loopback.
-- Native ICE has a 25-second receiver setup budget and may contact signaling, STUN and TURN services. A server-reflexive address from STUN does not indicate a relay. JEND reports TURN when either selected ICE candidate is relayed and reports uncertainty if the selected pair is unavailable. This describes the initial ICE path only. Browser WebRTC signaling runs independently during automatic discovery.
+- After failed LAN dials, current private codes use an encrypted ICE exchange via `wss://www.jend.app/api/ws`. The lookup sent to the pair service is separate from the LAN identifier. The private code, file and ICE password are never sent in plaintext to the service. Peers can see each other's addresses on direct routes. The signaling service sees client addresses and session timing.
+- The receiver allows 25 seconds for ICE and QUIC setup. Short-lived TURN credentials are fetched after a peer joins. With `JEND_RELAY_ONLY=true` on both ends, automatic native transfers skip LAN discovery and require a TURN allocation. An explicit host or local-only flag still selects that specific path. For a stale invite, start fresh on both devices. Networks can block both signaling and TURN.
+- An explicit `JEND_MQTT_ENDPOINT` or `JEND_IOT_ENDPOINT` selects the legacy broker configuration. Remove stale overrides on both sides when using hosted signaling. An AWS IoT hostname also requires `JEND_IDENTITY_POOL_ID`. A pool alone leaves hosted signaling enabled. Only older codes use the optional HTTPS registry at `JEND_REGISTRY_URL`. S3 uses independent storage, credentials and receipts.

@@ -33,6 +33,7 @@ const (
 
 // Messages
 type StatusMsg string
+type CodeReadyMsg string
 type DetailedErrorMsg struct {
 	Err   error
 	Level ErrorLevel
@@ -248,6 +249,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.TextViewport.SetContent(formattedContent)
 		return m, nil // Don't quit — let user read the text
 
+	case CodeReadyMsg:
+		m.Code = string(msg)
 	case StatusMsg:
 		m.Status = string(msg)
 		if m.State == StateStart {
@@ -378,9 +381,9 @@ func (m Model) View() string {
 		header := RenderBannerWithTagline()
 
 		info := ""
-		if m.Role == RoleSender {
+		if m.Role == RoleSender && m.Code != "" {
 			info = ViewCode(m.Code)
-		} else {
+		} else if m.Role == RoleReceiver {
 			info = SubTextStyle.Render("waiting for connection...")
 		}
 

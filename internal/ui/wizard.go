@@ -647,7 +647,7 @@ func (m SendWizardModel) viewStepOptions() string {
 	s.WriteString("\n")
 
 	s.WriteString(m.renderRadio("Direct (P2P)", "Fastest · real-time · both online", m.optCursor == 0, m.modeChoice == 0))
-	s.WriteString(m.renderRadio("Cloud (S3)  ", "10-minute code · up to 200 MiB", m.optCursor == 1, m.modeChoice == 1))
+	s.WriteString(m.renderRadio("Cloud (S3)  ", "Your own AWS setup · 10 min · 200 MiB", m.optCursor == 1, m.modeChoice == 1))
 	s.WriteString(m.renderRadio("QR / Browser", "Share via browser · no JEND needed", m.optCursor == 2, m.modeChoice == 2))
 
 	if m.modeChoice == 2 {
@@ -659,7 +659,7 @@ func (m SendWizardModel) viewStepOptions() string {
 		modeDescs := []string{"HTTPS or explicit HTTP consent", "WebRTC with online signaling"}
 		s.WriteString(m.renderValuePicker("QR Mode", modes[m.qrModeIdx], modeDescs[m.qrModeIdx], m.optCursor == 3))
 		if m.qrModeIdx == 1 {
-			s.WriteString(m.renderValuePicker("Downloads", "Unlimited", "Cloud has no download limit", m.optCursor == 4))
+			s.WriteString(m.renderValuePicker("Downloads", "Automatic", "One receiver on jend.app", m.optCursor == 4))
 		} else {
 			s.WriteString(m.renderValuePicker("Downloads", downloadChoices[m.qrDownloadIdx].label, "Max allowed downloads", m.optCursor == 4))
 		}
@@ -799,7 +799,7 @@ func (m SendWizardModel) getConfirmItems() []confirmItem {
 	modeDesc := "Fastest · real-time · both online"
 	if m.result.UseS3 {
 		modeVal = "Cloud (S3)"
-		modeDesc = "10-minute code · up to 200 MiB"
+		modeDesc = "Your own AWS setup · 10 min · 200 MiB"
 	}
 	if m.result.UseQR {
 		modeVal, modeDesc = "Local QR", "HTTPS or explicit HTTP consent"

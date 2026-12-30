@@ -88,9 +88,10 @@ func TestConnectSession_Real(t *testing.T) {
 	assert.NoError(t, err)
 
 	clientSession := &ConnectSession{
-		conn: conn,
-		key:  key,
-		ctx:  ctx,
+		requireReceipt: true,
+		conn:           conn,
+		key:            key,
+		ctx:            ctx,
 		sendMsg: func(msg tea.Msg) {
 			clientReceived <- true
 		},
@@ -104,6 +105,10 @@ func TestConnectSession_Real(t *testing.T) {
 
 	err = clientSession.SendMessage(testFile, true)
 	assert.NoError(t, err)
+	// A hosted sender must only finish once the verified file exists.
+	delivered, readErr := os.ReadFile(filepath.Join(outDir, "test.txt"))
+	assert.NoError(t, readErr)
+	assert.Equal(t, "Hello from the client test file", string(delivered))
 
 	// Wait for assertions
 	select {

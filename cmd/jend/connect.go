@@ -19,10 +19,11 @@ import (
 )
 
 var (
-	connectUseQR    bool
-	connectQRMode   string
-	connectRelayURL string
-	connectPort     string
+	connectUseQR                       bool
+	connectQRMode                      string
+	connectRelayURL                    string
+	connectRelayUser, connectRelayPass string
+	connectPort                        string
 )
 
 var connectCmd = &cobra.Command{
@@ -40,150 +41,115 @@ Example:
   jend connect CODE
   jend send --qr file.txt`,
 	Args: cobra.MaximumNArgs(1),
-	Run: func(cmd *cobra.Command, args []string) {
+	RunE: func(cmd *cobra.Command, args []string) error {
 		code := ""
 		if len(args) > 0 {
 			code = args[0]
 		}
 
+		if cmd.Flags().Changed("qr-mode") && !connectUseQR {
+			return fmt.Errorf("--qr-mode requires --qr")
+		}
+		if connectUseQR && code != "" {
+			return fmt.Errorf("--qr cannot be used with a connect code")
+		}
 		// QR mode handling
 		if connectUseQR {
-			// Show interactive QR prompt if no explicit mode was set and not headless
-			if !cmd.Flags().Changed("qr-mode") && !headless {
-				opts, err := ui.RunQRPrompt()
-				if err != nil || opts.Cancelled {
-					fmt.Println("Cancelled.")
-					return
-				}
-				connectQRMode = opts.Mode
-			}
-
-			if connectQRMode == "cloud" {
-				startCloudQRConnect()
-			} else {
-				startQRConnect()
-			}
-			return
-		}
-
-		// Handle Relay Config (similar to send/receive)
-		cfg, _ := config.Load()
-		if cfg != nil && connectRelayURL == "" && cfg.RelayURL != "" {
-			connectRelayURL = cfg.RelayURL
-			// Not fully copying user/pass for brevity in this MVP, but should match send.go if needed
-		}
-
-		var turnCfg *transport.CustomTurnConfig
-		if connectRelayURL != "" {
-			turnCfg = &transport.CustomTurnConfig{
-				URL: connectRelayURL,
+			switch connectQRMode {
+			case "cloud":
+				return startCloudQRConnect()
+			case "local":
+				return fmt.Errorf("local QR chat is unavailable. Run jend chat, or use --qr-mode cloud with a private QR server")
+			default:
+				return fmt.Errorf("--qr-mode must be local or cloud")
 			}
 		}
 
+		cfg, err := config.Load()
+		if err != nil {
+			return fmt.Errorf("load relay configuration: %w", err)
+		}
+		turnCfg := sendRelay(cfg, connectRelayURL, connectRelayUser, connectRelayPass)
 		if connectPort == "" {
 			connectPort = "9000"
 		}
 
 		if timeout <= 0 {
-			fmt.Println("Choose a positive timeout.")
-			return
+			return fmt.Errorf("choose a positive timeout")
 		}
 
-		startConnect(code, headless, connectPort, timeout, turnCfg)
+		return startConnect(code, headless, connectPort, timeout, turnCfg)
 	},
 }
 
 func init() {
 	rootCmd.AddCommand(connectCmd)
 
-	connectCmd.Flags().BoolVar(&connectUseQR, "qr", false, "Start a QR connect server to chat/share files with a phone")
-	connectCmd.Flags().StringVar(&connectQRMode, "qr-mode", "local", "QR transfer mode: local or cloud")
+	connectCmd.Flags().BoolVar(&connectUseQR, "qr", false, "Private QR chat server (requires --qr-mode cloud). For hosted chat, use jend chat")
+	connectCmd.Flags().StringVar(&connectQRMode, "qr-mode", "local", "Private QR chat requires cloud mode")
 	connectCmd.Flags().StringVar(&connectRelayURL, "relay-url", "", "Custom TURN Relay URL")
+	connectCmd.Flags().StringVar(&connectRelayUser, "relay-user", "", "TURN relay username")
+	connectCmd.Flags().StringVar(&connectRelayPass, "relay-pass", "", "TURN relay password")
 	connectCmd.Flags().StringVar(&connectPort, "port", "9000", "Port to connect to (default 9000)")
 }
 
-func startConnect(code string, headless bool, port string, timeout time.Duration, turnCfg *transport.CustomTurnConfig) {
+func startConnect(code string, headless bool, port string, timeout time.Duration, turnCfg *transport.CustomTurnConfig) error {
 	isHost := false
 	if code == "" {
 		isHost = true
 		code = core.NewConnectCode()
 	}
 
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := signal.NotifyContext(context.Background(), osutils.ShutdownSignals...)
 	defer cancel()
-
-	sigChan := make(chan os.Signal, 1)
-	signal.Notify(sigChan, osutils.ShutdownSignals...)
-	go func() {
-		<-sigChan
-		cancel()
-	}()
-
+	if !rootCmd.PersistentFlags().Changed("timeout") {
+		var stopIdle context.CancelFunc
+		ctx, stopIdle = core.WithNativeIdleTimeout(ctx, timeout)
+		defer stopIdle()
+	}
 	if headless {
 		if isHost {
 			fmt.Printf("Connect Code (Host): %s\n", code)
-			fmt.Fprintln(os.Stderr, "Keep this code private. Use JEND 2.11+ on both devices.")
+			fmt.Fprintln(os.Stderr, "Keep this code private. Use the latest CLI on both devices for cross-network transfers.")
 		} else {
 			fmt.Println("Connecting to the host…")
 		}
-		core.RunConnectCLI(ctx, nil, isHost, code, port, timeout, turnCfg)
+		return core.RunConnectCLI(ctx, nil, isHost, code, port, timeout, turnCfg)
 	} else {
 		// Init UI
 		model := ui.NewConnectModel(isHost, code)
 		p := tea.NewProgram(model, tea.WithAltScreen())
 
-		go func() {
-			core.RunConnectCLI(ctx, p, isHost, code, port, timeout, turnCfg)
-		}()
-
-		if _, err := p.Run(); err != nil {
-			fmt.Printf("Error: %v\n", err)
-			os.Exit(1)
-		}
-		cancel()
+		return runInteractive(p, cancel, func() error { return core.RunConnectCLI(ctx, p, isHost, code, port, timeout, turnCfg) })
 	}
 }
 
-func startQRConnect() {
-	fmt.Println("Local QR chat is unavailable. Open /connect in the JEND web app on both devices for chat, or use jend send --qr FILE for a local transfer.")
-}
-
-func startCloudQRConnect() {
+func startCloudQRConnect() error {
+	origin, err := legacyQROrigin()
+	if err != nil {
+		return err
+	}
+	if origin == "" {
+		return fmt.Errorf("legacy cloud QR chat is unavailable. Run jend chat or open https://www.jend.app/connect")
+	}
 	token := petname.Generate(3, "-")
-
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := signal.NotifyContext(context.Background(), osutils.ShutdownSignals...)
 	defer cancel()
-
-	sigChan := make(chan os.Signal, 1)
-	signal.Notify(sigChan, osutils.ShutdownSignals...)
-	go func() {
-		<-sigChan
-		cancel()
-	}()
-
 	sigClient, err := signaling.NewIoTClient(ctx, "host-connect-"+token)
 	if err != nil {
-		fmt.Printf("Error: signaling client failed: %v\n", err)
-		os.Exit(1)
+		return fmt.Errorf("cloud QR chat signaling: %w", err)
 	}
+	defer sigClient.Disconnect()
 
 	server := transport.NewWebRTCConnectServer(sigClient, token)
 
-	// Display QR
-	url := fmt.Sprintf("https://jend.app/c/%s", token)
-	if !headless {
-		fmt.Println(ui.RenderQR(url))
-	} else {
-		fmt.Printf("Connect via Browser: %s\n", url)
-	}
-
+	url := origin + "/c/" + token
 	if headless {
-		fmt.Println("Running in headless mode. Waiting for connections...")
-		if err := server.Run(ctx); err != nil && ctx.Err() == nil {
-			fmt.Fprintln(os.Stderr, "Connect failed:", err)
-			os.Exit(1)
-		}
-		return
+		server.OnMessage = func(content string) { fmt.Println(terminalText(content)) }
+		return server.Run(ctx, func() {
+			fmt.Printf("Connect via Browser: %s\n", url)
+			fmt.Println("Listening for text. Use interactive mode to accept files.")
+		})
 	}
 
 	model := ui.NewConnectModel(true, token)
@@ -191,8 +157,7 @@ func startCloudQRConnect() {
 		if isFile {
 			return server.SendFile(content)
 		}
-		server.SendMessage(content)
-		return nil
+		return server.SendMessage(content)
 	}
 
 	p := tea.NewProgram(model, tea.WithAltScreen())
@@ -220,15 +185,20 @@ func startCloudQRConnect() {
 		p.Send(ui.StatusMsg(fmt.Sprintf("Received file %q (%d bytes)", dst.Name(), size)))
 	}
 
+	result := make(chan error, 1)
 	go func() {
-		if err := server.Run(ctx); err != nil {
-			p.Send(ui.DetailedErrorMsg{Err: err, Level: ui.LevelFatal})
+		err := server.Run(ctx, func() {
+			p.Send(ui.StatusMsg("Scan to connect privately\n" + ui.RenderQR(url) + "\n" + url))
+		})
+		result <- err
+		if err != nil {
+			p.Quit()
 		}
 	}()
-
-	if _, err := p.Run(); err != nil {
-		fmt.Printf("Error: %v\n", err)
-	}
+	_, uiErr := p.Run()
 	cancel()
-	sigClient.Disconnect()
+	if err := <-result; err != nil {
+		return err
+	}
+	return uiErr
 }

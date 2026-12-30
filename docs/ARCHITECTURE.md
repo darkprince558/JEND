@@ -26,9 +26,15 @@ Direct P2P connectivity over the internet is blocked by Network Address Translat
 
 ### Local Discovery (mDNS)
 
-JEND advertises a hash using multicast DNS. A direct LAN route can carry the payload while the sender also registers its public lookup ID with cloud services. See the [CLI reference](CLI_REFERENCE.md) for direct-only operation.
+JEND advertises a hash using multicast DNS. A direct LAN route can carry the payload while the sender waits independently for an online match.
 
-### Cloud Registry & Signaling
+### Hosted signaling
+
+Current private transfer and connect codes use a pair room over WSS. Clients derive separate room and encryption values from the high-entropy code. They protect ICE credentials and candidates with AES-GCM using a fresh random nonce and bind the role to each message. The service handles matching, not file data. The selected path carries the existing authenticated QUIC session. Hosted senders wait for verified receipts before reporting a successful transfer.
+
+### Legacy cloud registry and MQTT
+
+The following describes the older optional AWS stack. The original public pool and registry are unavailable. Current private native transfers skip the registry.
 
 The registry Lambda stores a lookup ID, IP, port and optional metadata in DynamoDB. The API calls the lookup ID a code. For legacy discovery it can be the original transfer code. S3 v1 bypasses registry publication and discovery. Its private code derives the object address, the encryption key and a separate receipt key. Treat codes as sensitive since lookup and deletion require only the code.
 
@@ -49,8 +55,7 @@ To connect across the internet:
 
 Some enterprise networks feature **Symmetric NATs** or aggressive firewalls that block all raw UDP hole-punching attempts. If STUN fails, JEND falls back to a **TURN Server** (Traversal Using Relays around NAT).
 
-- The EC2 coturn service and the credential issuer use the same Elastic IPv4 address. The issuer advertises UDP and TCP TURN on the default port 3478. Networks restricted to HTTPS may still block both transports.
-- The relay uses a one-hour shared-secret credential and forwards UDP relay traffic on ports 49152–65535.
+- The hosted credential issuer serves temporary TURN credentials after a match. An explicitly configured custom relay takes precedence. If credentials are unavailable, ordinary ICE can still try direct routes. Relay-only mode fails closed.
 - TURN forwards encrypted traffic and can observe addresses, timing and traffic volume.
 
 ## 3. Native transport

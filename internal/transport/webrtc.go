@@ -95,7 +95,7 @@ type fileMetaMessage struct {
 
 // Run starts listening for browser connections and streaming files.
 // It blocks until ctx is cancelled.
-func (s *WebRTCSender) Run(ctx context.Context) error {
+func (s *WebRTCSender) Run(ctx context.Context, onReady func()) error {
 	topic := fmt.Sprintf("jend/signal/qr-%s", s.token)
 
 	initial, err := mqttWebRTCConfiguration(ctx)
@@ -136,6 +136,10 @@ func (s *WebRTCSender) Run(ctx context.Context) error {
 		return fmt.Errorf("failed to subscribe to signaling topic: %w", err)
 	}
 
+	// Publish the invite only after TURN setup and the MQTT subscription.
+	if ctx.Err() == nil && onReady != nil {
+		onReady()
+	}
 	<-ctx.Done()
 
 	// Close all active PeerConnections

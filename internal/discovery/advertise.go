@@ -12,8 +12,17 @@ func StartAdvertising(port int, code string) (func(), error) {
 	return StartAdvertisingContext(context.Background(), port, code)
 }
 
-// StartAdvertisingContext binds synchronous registry registration to the sender deadline.
+// StartAdvertisingContext retains registry registration for legacy callers.
 func StartAdvertisingContext(ctx context.Context, port int, code string) (func(), error) {
+	return advertise(ctx, port, code, true)
+}
+
+// AdvertiseLAN never sends the discovery ID to the retired AWS registry.
+func AdvertiseLAN(port int, code string) (func(), error) {
+	return advertise(context.Background(), port, code, false)
+}
+
+func advertise(ctx context.Context, port int, code string, register bool) (func(), error) {
 	// Instance name: "JendSender-<Hash[:8]>"
 	codeHash := ComputeHash(code)
 	instanceName := fmt.Sprintf("JendSender-%s", codeHash[:8])
@@ -39,10 +48,12 @@ func StartAdvertisingContext(ctx context.Context, port int, code string) (func()
 	}
 
 	// Registration failure still permits local discovery.
-	if err := NewRegistryClient().RegisterContext(ctx, code, "", port, nil); err != nil {
-		fmt.Printf("Warning: Cloud registration failed: %v\n", err)
-	}
+	if register && RegistryEnabled() {
+		if err := NewRegistryClient().RegisterContext(ctx, code, "", port, nil); err != nil {
+			fmt.Printf("Warning: Cloud registration failed: %v\n", err)
+		}
 
+	}
 	shutdown := func() {
 		if shutdownMdns != nil {
 			shutdownMdns()

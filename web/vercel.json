@@ -1,6 +1,7 @@
 {
   "buildCommand": "npm run build:site && cp src/media/jend-demo.mp4 dist/",
   "functions": { "api/ws.js": { "maxDuration": 300 } },
+  "redirects": [{ "source": "/qr", "destination": "/qr/upload.html", "permanent": false }],
   "rewrites": [
     { "source": "/phone", "destination": "/share/phone.html" },
     { "source": "/install", "destination": "/share/install.html" },

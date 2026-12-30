@@ -18,22 +18,14 @@ Replace `CODE` with the new private `n1-` code. Keep raw terminal logs private a
 
 ## 2. Common Issues & Components
 
-### Signaling (MQTT)
+### Signaling and discovery
 
-**Role**: Exchanges connection info (ICE candidates, public IPs) between peers.
-**Debug**:
+If v2.11.0 reports a missing Cognito pool, the default cloud route is unavailable. Use `jend send --web FILE` with [Receive](https://www.jend.app/receive). For two terminals, use the current source at both ends. See [native connectivity](NATIVE_CONNECTIVITY.md).
 
-- Logs will show `[MQTT] Connected` or `[MQTT] Error`.
-- If signaling fails, peers can't find each other via P2P.
-- **Code**: `internal/signaling/mqtt.go`
-
-### Discovery (mDNS & Cloud)
-
-**Role**: Finds peers on the same WiFi (mDNS) or via Registry (Cloud).
-**Debug**:
-
-- Watch for `Found locally via mDNS` vs `Found via Registry`.
-- **Code**: `internal/discovery/`
+- Current private codes use the hosted WebSocket service. Confirm the sender reports online readiness. Use the same signaler on both devices. Check for unintended legacy identity-pool or broker overrides.
+- If discovery fails on the LAN, try a known permitted `--host` address. To diagnose the hosted route separately, use `JEND_RELAY_ONLY=true` on both ends without explicit hosts.
+- Check for a selected ICE route, authentication, file verification and sender confirmation. Opening an invite alone proves none of these. Keep codes, private URLs and credentials out of tickets and logs.
+- Relevant files include `internal/transport/native_signal.go`, `internal/transport/ice.go` and `internal/discovery/`.
 
 ### Transport (QUIC)
 

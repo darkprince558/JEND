@@ -8,11 +8,16 @@ import (
 	"github.com/quic-go/quic-go"
 )
 
+type accepted struct {
+	conn   *quic.Conn
+	hosted bool
+}
+
 // MultiListener aggregates multiple QUICListeners into a single Accept loop.
 // This allows the server to accept connections from both Direct UDP and P2P/ICE simultaneously.
 type MultiListener struct {
 	listeners []QUICListener
-	conns     chan *quic.Conn
+	conns     chan accepted
 	errors    chan error
 	done      chan struct{}
 	mu        sync.Mutex
@@ -20,16 +25,26 @@ type MultiListener struct {
 
 func NewMultiListener() *MultiListener {
 	return &MultiListener{
-		conns:  make(chan *quic.Conn),
-		errors: make(chan error),
+		conns:  make(chan accepted),
+		errors: make(chan error, 1),
 		done:   make(chan struct{}),
 	}
 }
 
 // Add registers a new listener and starts an accept loop for it.
-func (m *MultiListener) Add(l QUICListener) {
+func (m *MultiListener) Add(l QUICListener) { m.AddRoute(l, false) }
+
+// AddRoute associates receipt requirements with the socket that actually
+// accepted the connection, even when a LAN and an ICE dial race.
+func (m *MultiListener) AddRoute(l QUICListener, hosted bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	select {
+	case <-m.done:
+		_ = l.Close()
+		return
+	default:
+	}
 	m.listeners = append(m.listeners, l)
 
 	go func() {
@@ -39,7 +54,7 @@ func (m *MultiListener) Add(l QUICListener) {
 				return
 			}
 			select {
-			case m.conns <- conn:
+			case m.conns <- accepted{conn, hosted}:
 			case <-m.done:
 				return
 			}
@@ -47,15 +62,31 @@ func (m *MultiListener) Add(l QUICListener) {
 	}()
 }
 
+// Fail reports setup failure when there is no permitted direct listener.
+func (m *MultiListener) Fail(err error) {
+	select {
+	case m.errors <- err:
+	default:
+	}
+}
+
 // Accept waits for and returns the next connection from any registered listener.
 func (m *MultiListener) Accept(ctx context.Context) (*quic.Conn, error) {
+	conn, _, err := m.AcceptRoute(ctx)
+	return conn, err
+}
+
+// AcceptRoute also identifies a connection established via hosted ICE.
+func (m *MultiListener) AcceptRoute(ctx context.Context) (*quic.Conn, bool, error) {
 	select {
+	case err := <-m.errors:
+		return nil, false, err
 	case conn := <-m.conns:
-		return conn, nil
+		return conn.conn, conn.hosted, nil
 	case <-ctx.Done():
-		return nil, ctx.Err()
+		return nil, false, ctx.Err()
 	case <-m.done:
-		return nil, net.ErrClosed
+		return nil, false, net.ErrClosed
 	}
 }
 

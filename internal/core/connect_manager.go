@@ -17,7 +17,6 @@ import (
 	"github.com/darkprince558/jend/internal/config"
 	"github.com/darkprince558/jend/internal/discovery"
 	"github.com/darkprince558/jend/internal/osutils"
-	"github.com/darkprince558/jend/internal/signaling"
 	"github.com/darkprince558/jend/internal/transport"
 	"github.com/darkprince558/jend/internal/ui"
 	"github.com/darkprince558/jend/pkg/protocol"
@@ -25,7 +24,7 @@ import (
 )
 
 // RunConnectCLI handles the main connection logic for `jend connect`
-func RunConnectCLI(ctx context.Context, p *tea.Program, isHost bool, code string, portStr string, timeout time.Duration, turnCfg *transport.CustomTurnConfig) {
+func RunConnectCLI(ctx context.Context, p *tea.Program, isHost bool, code string, portStr string, timeout time.Duration, turnCfg *transport.CustomTurnConfig) error {
 	sendMsg := func(msg tea.Msg) {
 		if p != nil {
 			p.Send(msg)
@@ -46,17 +45,24 @@ func RunConnectCLI(ctx context.Context, p *tea.Program, isHost bool, code string
 
 	lookup, legacy, err := nativeLookup(code, connectPrefix, !isHost)
 	if err != nil {
-		sendMsg(ui.DetailedErrorMsg{Err: err, Level: ui.LevelFatal})
-		return
+		return err
 	}
 	if legacy {
-		sendMsg(ui.StatusMsg("Legacy discovery shares the code with infrastructure. Prefer an updated host and a fresh c1- code."))
+		sendMsg(ui.StatusMsg("Legacy services may see the code. Prefer an updated host and a fresh c1- code."))
 	}
 
 	tr := transport.NewQUICTransport()
 	port, _ := strconv.Atoi(portStr)
 
 	var conn *quic.Conn
+	relayOnly := os.Getenv("JEND_RELAY_ONLY") == "true"
+	status := func(msg string) { sendMsg(ui.StatusMsg(msg)) }
+	var hosted bool
+	if ctx.Value(activityKey{}) == nil {
+		var stop context.CancelFunc
+		ctx, stop = context.WithTimeout(ctx, timeout)
+		defer stop()
+	}
 
 	if isHost {
 		// Host setup: Advertise, Start Signaling, Listen
@@ -65,83 +71,83 @@ func RunConnectCLI(ctx context.Context, p *tea.Program, isHost bool, code string
 		multiListener := transport.NewMultiListener()
 		defer multiListener.Close()
 
-		directListener, err := tr.Listen(portStr)
-		if err != nil {
-			sendMsg(ui.DetailedErrorMsg{Err: err, Level: ui.LevelFatal})
-			return
-		}
-		multiListener.Add(directListener)
-
-		stopAdvertising, err := discovery.StartAdvertising(port, lookup)
-		if err == nil {
-			defer stopAdvertising()
-		}
-
-		go func() {
-			sigClient, err := signaling.NewIoTClient(ctx, "host-"+lookup)
+		if !relayOnly {
+			directListener, err := tr.Listen(portStr)
 			if err != nil {
-				return
+				return err
 			}
-			defer sigClient.Disconnect()
-			p2p := transport.NewP2PManager(sigClient, lookup, turnCfg)
-			if pc, err := p2p.EstablishConnection(ctx, false); err == nil {
-				if iceListener, err := tr.ListenPacket(pc); err == nil {
-					multiListener.Add(iceListener)
+			multiListener.Add(directListener)
+			stopAdvertising, err := discovery.AdvertiseLAN(port, lookup)
+			if err == nil {
+				defer stopAdvertising()
+			}
+		}
+		sendMsg(ui.StatusMsg("Waiting for peer to connect..."))
+		go func() {
+			pc, err := transport.NativeICE(ctx, code, lookup, "host", false, false, turnCfg, status)
+			if err == nil {
+				context.AfterFunc(ctx, func() { _ = pc.Close() })
+				var listener transport.QUICListener
+				listener, err = tr.ListenPacket(pc)
+				if err == nil {
+					multiListener.AddRoute(listener, transport.HostedICE(false))
+					return
+				}
+				_ = pc.Close()
+			}
+			if ctx.Err() == nil {
+				if relayOnly {
+					multiListener.Fail(err)
+				} else {
+					sendMsg(ui.StatusMsg(fmt.Sprintf("Online unavailable (%v). Still listening locally.", err)))
 				}
 			}
 		}()
 
-		sendMsg(ui.StatusMsg("Waiting for peer to connect..."))
-		c, err := multiListener.Accept(ctx)
+		c, viaHost, err := multiListener.AcceptRoute(ctx)
 		if err != nil {
-			sendMsg(ui.DetailedErrorMsg{Err: err, Level: ui.LevelFatal})
-			return
+			return err
 		}
 		conn = c
+		hosted = viaHost
 	} else {
-		// Client setup: Discover, Start Signaling, Dial
-		sendMsg(ui.StatusMsg("Searching for Host..."))
-
-		var dialAddr string
-		if candidates, err := discovery.FindSenders(ctx, lookup, portStr, 2*time.Second); err == nil && len(candidates) > 0 {
-			dialAddr = candidates[0]
-		} else if item, err := discovery.LookupCloud(lookup); err == nil {
-			dialAddr, _ = item.DirectAddress()
+		routes := receiverRoutes{dial: tr.DialContext, status: status,
+			ice: func(setup context.Context) (*quic.Conn, error) {
+				pc, err := transport.NativeICE(setup, code, lookup, "client", true, legacy, turnCfg, status)
+				if err != nil {
+					return nil, err
+				}
+				c, err := tr.DialPacketContext(setup, pc, nil)
+				if err != nil {
+					_ = pc.Close()
+					return nil, err
+				}
+				context.AfterFunc(c.Context(), func() { _ = pc.Close() })
+				hosted = transport.HostedICE(legacy)
+				return c, nil
+			},
 		}
-
-		if dialAddr != "" {
-			sendMsg(ui.StatusMsg("Found host! Connecting..."))
-			c, err := tr.DialContext(ctx, dialAddr)
+		if !relayOnly {
+			routes.local = func(search context.Context) ([]string, error) {
+				return discovery.FindSenders(search, lookup, portStr, 2*time.Second)
+			}
+			if legacy && discovery.RegistryEnabled() {
+				routes.registry = func(search context.Context) (*discovery.RegistryItem, error) {
+					return discovery.NewRegistryClient().LookupContext(search, lookup)
+				}
+			}
+		}
+		conn, _, err = routes.connect(ctx, "", portStr)
+		if err != nil || conn == nil {
 			if err == nil {
-				conn = c
+				err = fmt.Errorf("invalid chat invitation")
 			}
-		}
-
-		if conn == nil {
-			sendMsg(ui.StatusMsg("Initiating P2P Signaling..."))
-			sigClient, err := signaling.NewIoTClient(ctx, "client-"+lookup)
-			if err != nil {
-				sendMsg(ui.DetailedErrorMsg{Err: err, Level: ui.LevelFatal})
-				return
-			}
-			defer sigClient.Disconnect()
-
-			p2p := transport.NewP2PManager(sigClient, lookup, turnCfg)
-			pc, err := p2p.EstablishConnection(ctx, true)
-			if err != nil {
-				sendMsg(ui.DetailedErrorMsg{Err: err, Level: ui.LevelFatal})
-				return
-			}
-			sendMsg(ui.StatusMsg(p2p.SelectedRoute()))
-			c, err := tr.DialPacketContext(ctx, pc, nil)
-			if err != nil {
-				sendMsg(ui.DetailedErrorMsg{Err: err, Level: ui.LevelFatal})
-				return
-			}
-			conn = c
+			return err
 		}
 	}
-
+	stopConn := context.AfterFunc(ctx, func() { _ = conn.CloseWithError(0, "session ended") })
+	defer stopConn()
+	defer func() { _ = conn.CloseWithError(0, "session ended") }()
 	sendMsg(ui.StatusMsg("Connected! Performing Authentication..."))
 
 	// Reserve a dedicated stream for the native authentication challenge.
@@ -149,15 +155,13 @@ func RunConnectCLI(ctx context.Context, p *tea.Program, isHost bool, code string
 	if isHost {
 		s, err := conn.AcceptStream(ctx)
 		if err != nil {
-			sendMsg(ui.DetailedErrorMsg{Err: err, Level: ui.LevelFatal})
-			return
+			return err
 		}
 		authStream = s
 	} else {
 		s, err := conn.OpenStreamSync(ctx)
 		if err != nil {
-			sendMsg(ui.DetailedErrorMsg{Err: err, Level: ui.LevelFatal})
-			return
+			return err
 		}
 		authStream = s
 	}
@@ -169,10 +173,10 @@ func RunConnectCLI(ctx context.Context, p *tea.Program, isHost bool, code string
 
 	key, err := authenticateNative(authStream, code, roleID)
 	if err != nil {
-		sendMsg(ui.DetailedErrorMsg{Err: fmt.Errorf("authentication failed: %v", err), Level: ui.LevelFatal})
+
 		// Fast-fail connection
 		_ = conn.CloseWithError(1, "auth failed")
-		return
+		return fmt.Errorf("authentication failed: %w", err)
 	}
 
 	// The `key` is now shared between Host and Client, securely.
@@ -181,13 +185,15 @@ func RunConnectCLI(ctx context.Context, p *tea.Program, isHost bool, code string
 	// and allow sending via new streams.
 	sendMsg(ui.StatusMsg("Authenticated! Connection Ready."))
 
+	markActive(ctx)
 	manager := &ConnectSession{
-		conn:    conn,
-		key:     key,
-		ctx:     ctx,
-		sendMsg: sendMsg,
-		p:       p,
-		approve: func(name string, size int64) bool { return ui.ConfirmConnectFile(ctx, p, name, size) },
+		requireReceipt: hosted,
+		conn:           conn,
+		key:            key,
+		ctx:            ctx,
+		sendMsg:        sendMsg,
+		p:              p,
+		approve:        func(name string, size int64) bool { return ui.ConfirmConnectFile(ctx, p, name, size) },
 	}
 
 	if p != nil {
@@ -197,20 +203,28 @@ func RunConnectCLI(ctx context.Context, p *tea.Program, isHost bool, code string
 	// Start accepting incoming streams
 	go manager.acceptLoop()
 
-	// Wait until context done
-	<-ctx.Done()
-	_ = conn.CloseWithError(0, "disconnected")
+	// An idle terminal must observe a disconnected peer too.
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-conn.Context().Done():
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return fmt.Errorf("peer disconnected. Start a new session to reconnect")
+	}
 }
 
 // ConnectSession manages the bidirectional multiplexed transfer streams.
 type ConnectSession struct {
-	conn      *quic.Conn
-	key       []byte
-	ctx       context.Context
-	sendMsg   func(tea.Msg)
-	p         *tea.Program
-	approve   func(string, int64) bool
-	outputDir string
+	requireReceipt bool
+	conn           *quic.Conn
+	key            []byte
+	ctx            context.Context
+	sendMsg        func(tea.Msg)
+	p              *tea.Program
+	approve        func(string, int64) bool
+	outputDir      string
 }
 
 func (s *ConnectSession) acceptLoop() {
@@ -236,7 +250,7 @@ func (s *ConnectSession) handleIncomingStream(rawStream io.ReadWriter) {
 		_ = protocol.EncodeHeader(stream, protocol.TypeCancel, 0)
 		return
 	}
-	progress := func(int64) {}
+	progress := func(int64) { markActive(s.ctx) }
 	if meta.Type == "text" {
 		if meta.Size > config.MaxTextSize {
 			_ = protocol.EncodeHeader(stream, protocol.TypeCancel, 0)
@@ -256,6 +270,9 @@ func (s *ConnectSession) handleIncomingStream(rawStream io.ReadWriter) {
 			return r
 		}, text.String())
 		s.sendMsg(ui.TextReceivedMsg{Content: content})
+		if meta.Receipt {
+			_ = sendOffset(stream, meta.Size)
+		}
 		return
 	}
 	dir := s.outputDir
@@ -273,6 +290,9 @@ func (s *ConnectSession) handleIncomingStream(rawStream io.ReadWriter) {
 	defer file.Abort()
 	if sendOffset(stream, 0) != nil || receiveRange(stream, file, meta.Size, progress) != nil || s.ctx.Err() != nil || file.Finish() != nil {
 		return
+	}
+	if meta.Receipt {
+		_ = sendOffset(stream, meta.Size)
 	}
 	s.sendMsg(ui.StatusMsg(fmt.Sprintf("Received file: %q", file.Name())))
 }
@@ -305,7 +325,7 @@ func (s *ConnectSession) SendMessage(content string, isFile bool) error {
 			return fmt.Errorf("choose a regular file")
 		}
 		h := sha256.New()
-		if _, err := io.Copy(h, file); err != nil {
+		if _, err := copyForHash(h, file, func() error { markActive(s.ctx); return s.ctx.Err() }); err != nil {
 			return err
 		}
 		if _, err := file.Seek(0, io.SeekStart); err != nil {
@@ -320,6 +340,7 @@ func (s *ConnectSession) SendMessage(content string, isFile bool) error {
 		meta = FileMeta{Type: "text", Name: "text", Size: int64(len(content)), Hash: fmt.Sprintf("%x", sha256.Sum256([]byte(content)))}
 		src = strings.NewReader(content)
 	}
+	meta.Receipt = s.requireReceipt
 	encoded, err := json.Marshal(meta)
 	if err != nil {
 		return err
@@ -357,6 +378,10 @@ func (s *ConnectSession) SendMessage(content string, isFile bool) error {
 			return err
 		}
 		remaining -= int64(n)
+		markActive(s.ctx)
+	}
+	if meta.Receipt {
+		return readDeliveryReceipt(stream, meta.Size)
 	}
 	return nil
 }

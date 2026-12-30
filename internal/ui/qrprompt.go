@@ -146,6 +146,9 @@ func (m QRPromptModel) View() string {
 	// Mode
 	modes := []string{"Local", "Cloud"}
 	modeDescs := []string{"HTTPS or explicit HTTP consent", "WebRTC with online signaling"}
+	if m.upload {
+		modeDescs[1] = "Requires a private QR server. For phone pairing, open jend.app/receive"
+	}
 	ptr := " "
 	if m.activeField == fieldMode {
 		ptr = pointerStyle.Render("›")
@@ -170,7 +173,7 @@ func (m QRPromptModel) View() string {
 		ptr = pointerStyle.Render("›")
 	}
 	if m.modeIdx == 1 && !m.upload {
-		s += fmt.Sprintf("  %s %s %s", ptr, labelStyle.Render("Downloads:"), dimStyle.Render("Cloud downloads have no count limit"))
+		s += fmt.Sprintf("  %s %s %s", ptr, labelStyle.Render("Downloads:"), dimStyle.Render("One receiver on jend.app"))
 	} else {
 		s += fmt.Sprintf("  %s %s ", ptr, labelStyle.Render("Item limit:"))
 		for i, ch := range downloadChoices {

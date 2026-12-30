@@ -26,6 +26,7 @@ type FileMeta struct {
 	Code           string `json:"code,omitempty"` // Accepted only for old senders.
 	Hash           string `json:"hash"`
 	Type           string `json:"type"`
+	Receipt        bool   `json:"receipt,omitempty"`
 	VerifyProgress bool   `json:"verify_progress,omitempty"`
 }
 

@@ -230,46 +230,63 @@ func (s *QRServer) handleDownload(w http.ResponseWriter, r *http.Request) {
 	}
 	defer f.Close()
 
-	if info, err := f.Stat(); err != nil || info.Size() != s.config.FileSize {
-		http.Error(w, "File changed. Ask the sender to start again.", http.StatusConflict)
+	var sent int64
+	sourceChanged := func() {
+		// Once streaming, leave the response shorter than Content-Length.
+		// Appending an error could turn a failed download into a complete one.
+		if sent == 0 {
+			http.Error(w, "File changed. Ask the sender to start again.", http.StatusConflict)
+		}
+	}
+	if info, err := f.Stat(); err != nil || !info.Mode().IsRegular() || info.Size() != s.config.FileSize {
+		sourceChanged()
 		return
 	}
-	// Detect content type
-	contentType := mime.TypeByExtension(filepath.Ext(s.config.FileName))
-	if contentType == "" {
-		contentType = "application/octet-stream"
-	}
 
-	w.Header().Set("Content-Type", contentType)
-	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": s.config.FileName}))
-	w.Header().Set("Content-Length", fmt.Sprintf("%d", s.config.FileSize))
-
-	// Stream with progress tracking
+	// Hash the exact bytes served and hold back the last chunk until the
+	// advertised digest and EOF both match, even for exact chunk multiples.
+	digest := sha256.New()
 	buf := make([]byte, 64*1024)
-	var sent int64
 	for {
-		n, err := f.Read(buf)
-		if n > 0 {
-			written, writeErr := w.Write(buf[:n])
-			if writeErr != nil || written != n {
+		remaining := s.config.FileSize - sent
+		chunk := buf[:min(remaining, int64(len(buf)))]
+		if _, err := io.ReadFull(f, chunk); err != nil {
+			sourceChanged()
+			return
+		}
+		_, _ = digest.Write(chunk)
+		final := int64(len(chunk)) == remaining
+		if final {
+			var extra [1]byte
+			n, err := f.Read(extra[:])
+			if n != 0 || err != io.EOF || (s.config.FileHash != "" && !strings.EqualFold(hex.EncodeToString(digest.Sum(nil)), s.config.FileHash)) {
+				sourceChanged()
 				return
 			}
-			sent += int64(n)
+		}
+		if sent == 0 {
+			contentType := mime.TypeByExtension(filepath.Ext(s.config.FileName))
+			if contentType == "" {
+				contentType = "application/octet-stream"
+			}
+			w.Header().Set("Content-Type", contentType)
+			w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": s.config.FileName}))
+			w.Header().Set("Content-Length", fmt.Sprintf("%d", s.config.FileSize))
+		}
+		if len(chunk) > 0 {
+			if written, err := w.Write(chunk); err != nil || written != len(chunk) {
+				return
+			}
+			sent += int64(len(chunk))
 			if s.config.OnProgress != nil {
 				s.config.OnProgress(sent, s.config.FileSize)
 			}
 		}
-		if err == io.EOF {
+		if final {
 			break
-		}
-		if err != nil {
-			return
 		}
 	}
 
-	if sent != s.config.FileSize {
-		return
-	}
 	s.mu.Lock()
 	s.downloadCount++
 	count := s.downloadCount

@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 const help = `Type to message everyone, or select a recipient first.
@@ -79,6 +80,12 @@ func (r *room) command(line string) bool {
 				r.log("Could not deliver the decision. Check the room and try again.")
 			} else {
 				delete(r.requests, name)
+				if verb == "/approve" {
+					if r.awaitingOffer == nil {
+						r.awaitingOffer = make(map[string]time.Time)
+					}
+					r.awaitingOffer[id] = time.Now().Add(35 * time.Second)
+				}
 				r.log("Decision sent for %s.", name)
 			}
 			return true

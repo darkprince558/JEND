@@ -44,14 +44,22 @@ type objects struct {
 }
 
 func Client(ctx context.Context) (*objects, error) {
-	c, err := config.LoadDefaultConfig(ctx, config.WithRegion(cfg.DefaultRegion))
+	// The former public mailbox has been retired. Never mix a private
+	// identity pool with a fallback bucket (or vice versa).
+	pool := strings.TrimSpace(os.Getenv("JEND_IDENTITY_POOL_ID"))
+	bucket := strings.TrimSpace(os.Getenv("JEND_S3_BUCKET"))
+	if pool == "" || bucket == "" {
+		return nil, errors.New("S3 requires JEND_IDENTITY_POOL_ID and JEND_S3_BUCKET for your deployment. For a browser transfer, use jend send --web")
+	}
+	c, err := config.LoadDefaultConfig(ctx, config.WithDefaultRegion(cfg.DefaultRegion))
 	if err != nil {
 		return nil, err
 	}
-	c.Credentials = aws.NewCredentialsCache(auth.NewCognitoProvider(c, cfg.IdentityPoolID()))
-	bucket := os.Getenv("JEND_S3_BUCKET")
-	if bucket == "" {
-		bucket = cfg.DefaultS3Bucket
+	c.Credentials = aws.NewCredentialsCache(auth.NewCognitoProvider(c, pool))
+	// Surface pool problems before reading a file or masking them as
+	// generic S3 object access failures.
+	if _, err := c.Credentials.Retrieve(ctx); err != nil {
+		return nil, fmt.Errorf("S3 authentication failed: %w", err)
 	}
 	return &objects{s3.NewFromConfig(c), bucket}, nil
 }
@@ -61,6 +69,21 @@ func (o *objects) put(ctx context.Context, key string, data []byte) error {
 }
 
 var errMissing = errors.New("object unavailable")
+
+// Expose configuration errors without including AWS request URLs, object
+// names, or the backend response in command output.
+func storageError(err error, fallback string) error {
+	var api smithy.APIError
+	if errors.As(err, &api) {
+		switch api.ErrorCode() {
+		case "NoSuchBucket":
+			return errors.New("S3 bucket not found. Check JEND_S3_BUCKET")
+		case "PermanentRedirect", "AuthorizationHeaderMalformed", "IncorrectEndpoint":
+			return errors.New("S3 endpoint or signing region mismatch. Check AWS_REGION for JEND_S3_BUCKET")
+		}
+	}
+	return errors.New(fallback)
+}
 
 func (o *objects) get(ctx context.Context, key string, max int64) ([]byte, error) {
 	out, err := o.client.GetObject(ctx, &s3.GetObjectInput{Bucket: aws.String(o.bucket), Key: &key})
@@ -131,7 +154,8 @@ func Send(ctx context.Context, s store, code, path string, interval time.Duratio
 		return errors.New("S3 requires one regular file up to 200 MiB with a portable name")
 	}
 	plain := make([]byte, 10+len(name)+int(st.Size()), 10+len(name)+int(st.Size())+m.aead.Overhead())
-	binary.BigEndian.PutUint64(plain, uint64(time.Now().Add(10*time.Minute).Unix()))
+	expires := time.Now().Add(10 * time.Minute).Truncate(time.Second)
+	binary.BigEndian.PutUint64(plain, uint64(expires.Unix()))
 	binary.BigEndian.PutUint16(plain[8:], uint16(len(name)))
 	copy(plain[10:], name)
 	if _, err = io.ReadFull(f, plain[10+len(name):]); err != nil {
@@ -142,8 +166,15 @@ func Send(ctx context.Context, s store, code, path string, interval time.Duratio
 	}
 	proof := m.proof(plain)
 	sealed := m.aead.Seal(plain[:0], nil, plain, []byte(m.key))
+	// Never issue a code for an expired upload or poll long after expiry
+	// when the caller selected a longer timeout. Allow one last receipt check.
+	ctx, cancel := context.WithDeadline(ctx, expires.Add(interval))
+	defer cancel()
 	if err = s.put(ctx, m.key, sealed); err != nil {
-		return errors.New("S3 upload failed. Check bucket access and network connectivity")
+		return storageError(err, "S3 upload failed. Check bucket access and network connectivity")
+	}
+	if ctx.Err() != nil || !time.Now().Before(expires) {
+		return errors.New("S3 pickup window closed during upload. Send again for a new code")
 	}
 	ready()
 	tick := time.NewTicker(interval)
@@ -175,7 +206,7 @@ func Receive(ctx context.Context, s store, code, dir string, approve func(string
 	}
 	data, err := s.get(ctx, m.key, maxObject)
 	if err != nil {
-		return "", errors.New("S3 item unavailable. Check the code, connection and sender status")
+		return "", storageError(err, "S3 item unavailable. Check the code, connection and sender status")
 	}
 	plain, err := m.aead.Open(data[:0], nil, data, []byte(m.key))
 	if err != nil || len(plain) < 10 {

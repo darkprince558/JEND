@@ -36,7 +36,7 @@ for (const redis of [false, true])
           return m
         }
         c.closed = once(c, 'close').then(([code]) => code)
-        c.write = (msg) => c.send(JSON.stringify({ room, ...msg }))
+        c.write = (msg) => c.send(JSON.stringify({ room: props.room ?? room, ...msg }))
         await once(c, 'open')
         c.write({
           type: 'join',
@@ -91,5 +91,28 @@ for (const redis of [false, true])
       const restored = await connect({ hostToken: renewed.hostToken })
       assert.ok((await restored.read('members')).hostToken)
       assert.equal((await c.read('invites')).open, true)
+
+      for (const legacyHost of [true, false]) {
+        const room = randomBytes(10).toString('hex')
+        const legacy = { renewable: undefined }
+        const current = { seconds: 900, limit: 2 }
+        const owner = await connect({ room, intent: 'create', ...(legacyHost ? legacy : current) })
+        const created = await owner.read('members')
+        assert.equal(created.limit, legacyHost ? 8 : 2)
+        assert.equal(created.expiresInMs, legacyHost ? 270000 : 900000)
+        const guest = await connect({ room, ...(legacyHost ? {} : legacy) })
+        const waiting = await guest.read('pending')
+        assert.equal(waiting.peers, undefined)
+        assert.ok(waiting.expiresInMs > 0 && waiting.expiresInMs <= 270000)
+        assert.equal((legacyHost ? created : waiting).ticket, undefined)
+        assert.ok((legacyHost ? waiting : created).ticket)
+        assert.equal((await owner.read('request')).id, waiting.id)
+        owner.write({ type: 'approve', to: waiting.id })
+        await owner.read('withdraw')
+        const joined = await guest.read('members')
+        assert.deepEqual(joined.peers, [created.id])
+        assert.equal(joined.id, waiting.id)
+        assert.ok(joined.expiresInMs <= waiting.expiresInMs)
+      }
     },
   )

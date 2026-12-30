@@ -86,8 +86,12 @@ export function QuickStart() {
             <ChevronDown />
           </summary>
           <p>
-            Transfer codes work once and expire after four minutes. Check capitalization or ask for
-            a fresh link. Use <a href="/connect">Chat</a> for chat invites.
+            Transfer codes work once and expire within four minutes. High security codes are
+            case sensitive. Ask for a fresh link. For chat invites, use <a href="/connect">Chat</a>.
+          </p>
+          <p>
+            On restricted Wi-Fi, select a file or text in <a href="/">Transfer</a> and choose{' '}
+            <b>Use HTTPS</b>. One person can open the private link within five minutes, up to 8 MiB.
           </p>
         </details>
         <details>
@@ -107,10 +111,15 @@ export function QuickStart() {
             <ChevronDown />
           </summary>
           <p>
-            On the same trusted Wi-Fi, run this on the computer. Scan the QR with your phone, send
-            files and check the computer for approval.
+            For local QR, use trusted Wi-Fi and a certificate your phone trusts. Replace the
+            example certificate, key and hostname with your own. Scan the QR and approve the
+            transfer on the computer.
           </p>
-          <Command value="jend receive --qr --qr-mode local" />
+          <Command value="jend receive --qr --qr-cert fullchain.pem --qr-key key.pem --qr-host laptop.example.com" />
+          <p>
+            No certificate? Open <a href="/receive">Receive</a> on your computer and scan the
+            QR with your phone.
+          </p>
         </details>
         <details>
           <summary>
@@ -118,10 +127,10 @@ export function QuickStart() {
             <ChevronDown />
           </summary>
           <p>
-            On the computer, replace report.pdf with your file path. Use the same trusted Wi-Fi and
-            scan the QR with your phone.
+            Replace report.pdf with your file path. Open <a href="/receive">Receive</a> on your
+            phone and enter the code from your terminal.
           </p>
-          <Command value="jend send --qr --qr-mode local report.pdf" />
+          <Command value="jend send --web report.pdf" />
         </details>
         <details>
           <summary>
@@ -129,10 +138,10 @@ export function QuickStart() {
             <ChevronDown />
           </summary>
           <p>
-            Keep the terminal open and try the address it printed. Guest Wi-Fi can block
-            connections. On different networks, use <a href="/">browser transfer</a>.
+            Local QR links need the computer’s original address. Keep the terminal open and
+            scan again on the same trusted network. Older cloud QR links have expired. Start
+            a new <a href="/">browser transfer</a> or <a href="/connect">chat</a>.
           </p>
-          <a href="/qr/upload.html">Legacy cloud upload code</a>
         </details>
       </section>
     </Shell>
