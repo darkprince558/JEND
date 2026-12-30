@@ -81,6 +81,7 @@ func TestConcurrentWrites(t *testing.T) {
 	temporaryHistory(t)
 	const numGoroutines = 10
 	const entriesPerGoroutine = 50
+	first := time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)
 
 	errCh := make(chan error, numGoroutines)
 
@@ -88,8 +89,7 @@ func TestConcurrentWrites(t *testing.T) {
 		go func(id int) {
 			for j := 0; j < entriesPerGoroutine; j++ {
 				entry := LogEntry{
-					ID:        fmt.Sprintf("worker-%d-%d", id, j),
-					Timestamp: time.Now(),
+					Timestamp: first.AddDate(0, 0, id*entriesPerGoroutine+j),
 					Role:      "sender",
 					Status:    "success",
 				}
@@ -104,11 +104,11 @@ func TestConcurrentWrites(t *testing.T) {
 
 	for i := 0; i < numGoroutines; i++ {
 		if err := <-errCh; err != nil {
-			t.Fatal(err)
+			t.Error(err)
 		}
 	}
 
-	// Verify count
+	// All writers must exit before the fixture can be released.
 	entries, err := LoadHistory()
 	if err != nil {
 		t.Fatalf("LoadHistory failed: %v", err)
@@ -116,6 +116,13 @@ func TestConcurrentWrites(t *testing.T) {
 
 	expected := numGoroutines * entriesPerGoroutine
 	if len(entries) != expected {
-		t.Errorf("Expected %d entries, got %d", expected, len(entries))
+		t.Fatalf("Expected %d entries, got %d", expected, len(entries))
+	}
+	ids := make(map[string]bool, expected)
+	for i, entry := range entries {
+		if ids[entry.ID] || !recordID.MatchString(entry.ID) || !entry.Timestamp.Equal(first.AddDate(0, 0, expected-1-i)) {
+			t.Fatalf("duplicate or missing receipt at position %d", i)
+		}
+		ids[entry.ID] = true
 	}
 }

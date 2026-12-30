@@ -86,6 +86,11 @@ func GetLogPath() (string, error) {
 	return filepath.Join(dir, "history.jsonl"), nil
 }
 
+// Queue local operations before polling the cross-process file lock. A
+// writer that immediately starts its next entry must not repeatedly jump
+// ahead of every other writer sleeping in flock's retry interval.
+var historyGate = make(chan struct{}, 1)
+
 func withLock(read bool, action func(string) error) error {
 	path, err := GetLogPath()
 	if err != nil {
@@ -98,6 +103,12 @@ func withLock(read bool, action func(string) error) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
+	select {
+	case historyGate <- struct{}{}:
+		defer func() { <-historyGate }()
+	case <-ctx.Done():
+		return fmt.Errorf("history queue: %w", ctx.Err())
+	}
 	ok, err := try(ctx, 100*time.Millisecond)
 	if err != nil {
 		return fmt.Errorf("history lock: %w", err)

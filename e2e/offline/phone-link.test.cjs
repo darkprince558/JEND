@@ -10,7 +10,6 @@ test(
   async (t) => {
     const browser = await chromium.launch({
       executablePath: process.env.CHROMIUM_PATH || undefined,
-      args: ['--use-fake-device-for-media-stream'],
     })
     t.after(() => browser.close())
     const desktop = await browser.newContext({
@@ -22,17 +21,33 @@ test(
       viewport: { width: 390, height: 844 },
       isMobile: true,
       hasTouch: true,
-      permissions: ['camera'],
     })
     const errors = []
     for (const page of [laptop, phone]) {
       page.setDefaultTimeout(18000)
       await page.addInitScript(() => {
-        const original = MediaDevices.prototype.getUserMedia
+        // A known two-tone scene lets us detect blank or mirrored captures
+        // through the actual video, JPEG, WebRTC and clipboard pipeline.
         window.cameraCount = 0
-        MediaDevices.prototype.getUserMedia = function (...args) {
+        MediaDevices.prototype.getUserMedia = async function ({ video, audio }) {
           window.cameraCount++
-          return original.apply(this, args)
+          if (!video || audio) throw Error('Expected a camera-only request')
+          const canvas = document.createElement('canvas')
+          canvas.width = 640
+          canvas.height = 480
+          const ctx = canvas.getContext('2d')
+          const stream = canvas.captureStream(15)
+          const [track] = stream.getVideoTracks()
+          function draw() {
+            if (track.readyState === 'ended') return
+            ctx.fillStyle = 'red'
+            ctx.fillRect(0, 0, 320, 480)
+            ctx.fillStyle = 'blue'
+            ctx.fillRect(320, 0, 320, 480)
+            requestAnimationFrame(draw)
+          }
+          draw()
+          return stream
         }
       })
       page.on('pageerror', (e) => errors.push(e.message))
@@ -101,6 +116,8 @@ test(
     await Promise.all([phone.reload(), laptop.reload()])
     await ready()
     await laptop.getByText('Phone connected', { exact: true }).waitFor()
+    await phone.bringToFront()
+    assert.equal(await phone.evaluate(() => window.cameraCount), 0)
     await click(phone, 'Camera')
     await click(phone, 'Take photo')
     const photoSize = async (page) =>
@@ -109,7 +126,8 @@ test(
         return [img.naturalWidth, img.naturalHeight]
       })
     const captured = await photoSize(phone)
-    assert.ok(captured.every((n) => n > 0))
+    assert.deepEqual(captured, [640, 480])
+    assert.equal(await phone.evaluate(() => window.cameraCount), 1)
     await click(phone, 'Send')
     await phone.getByText('Sent', { exact: true }).waitFor()
     await laptop.bringToFront()
@@ -137,6 +155,14 @@ test(
       return [img.naturalWidth, img.naturalHeight]
     })
     assert.deepEqual(pasted, captured)
+    const colors = await composer.locator('img').evaluate((img) => {
+      const canvas = document.createElement('canvas')
+      const ctx = canvas.getContext('2d')
+      ctx.drawImage(img, 0, 0, 80, 60)
+      return [20, 60].map((x) => [...ctx.getImageData(x, 30, 1, 1).data])
+    })
+    assert.ok(colors[0][0] > 200 && colors[0][2] < 40, 'missing red half after paste')
+    assert.ok(colors[1][2] > 200 && colors[1][0] < 40, 'missing blue half after paste')
     await composer.close()
 
     await phone.bringToFront()
