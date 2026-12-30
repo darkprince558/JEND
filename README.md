@@ -13,9 +13,9 @@
 </p>
 
 <p align="center">
-  <a href="https://www.jend.app/"><strong>Open JEND ↗</strong></a> &nbsp; · &nbsp;
-  <a href="https://www.jend.app/console">Retro console</a> &nbsp; · &nbsp;
-  <a href="#installation">Install the CLI</a> &nbsp; · &nbsp;
+  <a href="https://www.jend.app/"><strong>Open&nbsp;JEND</strong></a> ·
+  <a href="https://www.jend.app/console">Console</a> ·
+  <a href="#installation">Get&nbsp;CLI</a> ·
   <a href="#nearby">Nearby</a>
 </p>
 
