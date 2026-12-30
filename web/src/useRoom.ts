@@ -110,6 +110,13 @@ export function useRoom(invite: Invite | undefined, chat: boolean) {
     let admitted = false
     let self = ''
     const links = new Map<string, Link>()
+    // A blocked guest may never produce an offer. Until one arrives there
+    // is no peer connection on the host to report a failure.
+    const approvals = new Map<string, ReturnType<typeof setTimeout>>()
+    function clearApprovals() {
+      for (const timer of approvals.values()) clearTimeout(timer)
+      approvals.clear()
+    }
     const saved = new Set<Pipe>()
     const currentRoom = generation.current
     const active = pipes.current
@@ -155,10 +162,29 @@ export function useRoom(invite: Invite | undefined, chat: boolean) {
       decisions.current = (to, allow) => {
         if (!live || !admitted || !create || ws.readyState !== WebSocket.OPEN) return
         ws.send(JSON.stringify({ type: allow ? 'approve' : 'deny', to, room: code }))
+        if (allow) {
+          clearTimeout(approvals.get(to))
+          setError('')
+          setStatus('Connecting to Guest-' + to.slice(0, 6) + '…')
+          // Two 7 s relay attempts plus retry backoff and signaling time.
+          approvals.set(
+            to,
+            setTimeout(() => {
+              approvals.delete(to)
+              if (live && !links.has(to))
+                fail(
+                  'Guest-' +
+                    to.slice(0, 6) +
+                    ' could not connect. Ask them to check relay access and rejoin.',
+                )
+            }, 18000),
+          )
+        }
         setRequests((list) => list.filter((id) => id !== to))
       }
       ws.onclose = (e) => {
         clearTimeout(deadline)
+        clearApprovals()
         if (!live) return
         setOpen(false)
         setRequests([])
@@ -331,8 +357,11 @@ export function useRoom(invite: Invite | undefined, chat: boolean) {
             for (const id of m.peers) void pair(id)
           } else if (admitted && (m.type === 'offer' || m.type === 'answer')) {
             if (!/ typ relay\b/.test(m.sdp) || / typ (host|srflx|prflx)\b/.test(m.sdp)) return
-            if (m.type === 'offer') void pair(m.from, m.sdp)
-            else {
+            if (m.type === 'offer') {
+              clearTimeout(approvals.get(m.from))
+              approvals.delete(m.from)
+              void pair(m.from, m.sdp)
+            } else {
               const pc = links.get(m.from)?.pc
               if (pc?.signalingState === 'have-local-offer')
                 void pc.setRemoteDescription({ type: 'answer', sdp: m.sdp }).catch(() => pc.close())
@@ -354,6 +383,7 @@ export function useRoom(invite: Invite | undefined, chat: boolean) {
       decisions.current = undefined
       hostToken.current = undefined
       currentRoom.number++
+      clearApprovals()
       controller.abort()
       socket?.close()
       for (const link of links.values()) {
