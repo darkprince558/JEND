@@ -40,18 +40,19 @@ test(
       canvas.height = 640
       return canvas.toDataURL().split(',')[1]
     })
-    await a
-      .locator('input[type=file]:not([accept])')
-      .setInputFiles({
-        name: 'test.png',
-        mimeType: 'image/png',
-        buffer: Buffer.from(bytes, 'base64'),
-      })
+    await a.locator('input[type=file]:not([accept])').setInputFiles({
+      name: 'test.png',
+      mimeType: 'image/png',
+      buffer: Buffer.from(bytes, 'base64'),
+    })
     await options(a)
-    await select(a, 'Share limit', '2')
-    await select(a, 'Code style', 'words')
-    await select(a, 'Code expires', '60')
-    if (process.env.JEND_TEST_OPTIONS_RELAY) await select(a, 'Connection', 'relay')
+    await click(a, 'More recipients')
+    await click(a, '3 words')
+    await click(a, '1 min')
+    if (process.env.JEND_TEST_OPTIONS_RELAY) {
+      await click(a, 'Connection')
+      await click(a, 'Relay only')
+    }
     await click(a, 'File options')
     await a.getByLabel('File name', { exact: true }).fill('demo.png')
     await select(a, 'Convert photo', 'jpeg')
@@ -60,11 +61,16 @@ test(
     await click(a, 'Get code')
     const first = await code()
     assert.match(first, /^[a-z]+-[a-z]+-[a-z]+$/)
-    await b.getByLabel('Transfer code').fill(first)
+    await b
+      .getByLabel('Transfer code')
+      .fill(new URL(base).origin + '/receive#code=' + first.toUpperCase())
     await options(b)
-    await select(b, 'Accept', 'files')
+    await click(b, 'Files only')
     await b.getByLabel('Show photo previews').uncheck()
-    if (process.env.JEND_TEST_OPTIONS_RELAY) await select(b, 'Connection', 'relay')
+    if (process.env.JEND_TEST_OPTIONS_RELAY) {
+      await click(b, 'Connection')
+      await click(b, 'Relay only')
+    }
     await click(b, 'Apply')
     assert.equal(await b.getByLabel('Transfer code').inputValue(), first)
     await click(b, 'Join transfer')
@@ -88,7 +94,19 @@ test(
     await click(a, 'Next code')
     const second = await code()
     assert.notEqual(first, second)
+    await options(b)
+    await b.getByLabel('Show photo previews').check()
+    await click(b, 'Apply')
     await join(second)
+    await click(b, 'Enlarge image')
+    const viewer = b.getByRole('dialog', { name: 'Image viewer' })
+    await click(b, 'Actual size')
+    assert.equal(await viewer.locator('output').innerText(), '100%')
+    await click(b, 'Zoom in')
+    assert.equal(await viewer.locator('output').innerText(), '140%')
+    await click(b, 'Fit image')
+    await b.keyboard.press('Escape')
+    await viewer.waitFor({ state: 'hidden' })
     assert.deepEqual(await download('demo.jpg'), firstFile)
     await a.getByText('2 of 2 shares used').waitFor()
     assert.equal(await a.getByRole('button', { name: 'Next code' }).count(), 0)
@@ -105,7 +123,7 @@ test(
     await click(a, 'Reset')
     await click(a, 'Apply')
     await click(a, 'Get code')
-    await join(await code())
+    await join((await code()).toLowerCase())
     assert.match(await b.getByRole('alert').innerText(), /files only/)
     assert.equal(await b.getByText('Save file').count(), 0)
     assert.deepEqual(errors, [])

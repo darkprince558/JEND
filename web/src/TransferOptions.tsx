@@ -1,5 +1,22 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import { Check, ChevronRight, RotateCcw, SlidersHorizontal, X } from 'lucide-react'
+import {
+  Check,
+  ChevronRight,
+  RotateCcw,
+  SlidersHorizontal,
+  X,
+  Plus,
+  Minus,
+  Clock3,
+  Users,
+  KeyRound,
+  HardDrive,
+  Network,
+  ShieldCheck,
+  Timer,
+  Eye,
+  Files,
+} from 'lucide-react'
 import { archiveName, MAX_BATCH, renameSelection, type BundleOptions } from './lib/bundle'
 import { byteLimit, defaults, type Policy } from './lib/transferOptions'
 import { original, photoName, type PhotoSettings } from './lib/convertPhoto'
@@ -30,6 +47,44 @@ function Row({ title, children }: { title: string; children: ReactNode }) {
       <span>{title}</span>
       {children}
     </label>
+  )
+}
+
+function Choices({
+  title,
+  icon,
+  selected,
+  values,
+  change,
+  locked,
+}: {
+  title: string
+  icon: ReactNode
+  selected: string
+  values: Record<string, string>
+  change: (value: string) => void
+  locked?: boolean
+}) {
+  return (
+    <div className="opt-choice" role="group" aria-label={title}>
+      <div className="opt-caption">
+        {icon}
+        {title}
+      </div>
+      <div className="opt-pills">
+        {Object.entries(values).map(([key, label]) => (
+          <button
+            key={key}
+            type="button"
+            aria-pressed={key === selected}
+            disabled={locked && key !== selected}
+            onClick={() => change(key)}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+    </div>
   )
 }
 
@@ -91,7 +146,8 @@ function Settings({
   const [image, setImage] = useState(photo)
   const [error, setError] = useState('')
   const saving = mode === 'save'
-  const [fileTab, showFiles] = useState(saving)
+  const [section, show] = useState(saving ? 'files' : 'main')
+  const fileTab = section === 'files'
   const batch = files.length > 1 || !!files[0]?.webkitRelativePath
   const single = files.length === 1 && !batch
   const canConvert = single && isPhoto(files[0])
@@ -103,29 +159,32 @@ function Settings({
   useLayoutEffect(() => {
     const el = dialog.current!
     el.showModal()
+    el.focus()
     return () => el.close()
   }, [])
   function submit() {
     try {
-      try {
-        byteLimit(p.limit)
-      } catch (e) {
-        showFiles(false)
-        throw e
-      }
+      byteLimit(p.limit)
+    } catch {
+      show('main')
+      setError('Enter a positive size in MiB or leave the limit blank.')
+      return
+    }
+    try {
       const next =
         single && name !== files[0].name ? renameSelection(files, files[0].name, name) : files
       if (zipped) archiveName(next, zip)
       apply(p, next, zip, image)
       close()
     } catch (e) {
-      if (files.length && e instanceof Error && !e.message.includes('MiB')) showFiles(true)
+      if (files.length) show('files')
       setError(e instanceof Error ? e.message : 'Check the options.')
     }
   }
   return (
     <dialog
       ref={dialog}
+      tabIndex={-1}
       className="opt-dialog"
       aria-label={title}
       onCancel={close}
@@ -142,128 +201,154 @@ function Settings({
         onChange={() => setError('')}
       >
         <header>
-          <SlidersHorizontal />
+          <span className="opt-icon">
+            <SlidersHorizontal />
+          </span>
           <h2>{title}</h2>
           <button type="button" aria-label="Close options" onClick={close}>
             <X />
           </button>
         </header>
-        {mode === 'send' && !!files.length && (
+        {!saving && (
           <div className="opt-tabs">
-            <button type="button" aria-pressed={!fileTab} onClick={() => showFiles(false)}>
-              Sharing
+            <button type="button" aria-pressed={section === 'main'} onClick={() => show('main')}>
+              {mode === 'send' ? 'Sharing' : 'Receiving'}
             </button>
-            <button type="button" aria-pressed={fileTab} onClick={() => showFiles(true)}>
-              File options
+            {mode === 'send' && !!files.length && (
+              <button
+                type="button"
+                aria-label="File options"
+                aria-pressed={fileTab}
+                onClick={() => show('files')}
+              >
+                Files
+              </button>
+            )}
+            <button
+              type="button"
+              aria-pressed={section === 'network'}
+              onClick={() => show('network')}
+            >
+              Connection
             </button>
           </div>
         )}
-        <div className="opt-body" key={String(fileTab)}>
-          {!fileTab ? (
+        <div className="opt-body" key={section}>
+          {section === 'network' ? (
+            <>
+              <Choices
+                title="Connection"
+                icon={<Network />}
+                selected={route}
+                locked={forcedRelay}
+                values={routes}
+                change={(v) => set({ ...p, route: v as Policy['route'] })}
+              />
+              <div className="opt-callout">
+                <ShieldCheck />
+                {descriptions[route]}
+              </div>
+              <Choices
+                title="Connect timeout"
+                icon={<Timer />}
+                selected={String(p.timeout)}
+                values={{ 10: '10s', 15: '15s', 30: '30s', 60: '60s' }}
+                change={(v) => set({ ...p, timeout: +v })}
+              />
+            </>
+          ) : !fileTab ? (
             <>
               {mode === 'send' ? (
                 <>
-                  <Row title="Share limit">
-                    <select
-                      value={p.shares}
-                      onChange={(e) => set({ ...p, shares: +e.target.value })}
-                    >
-                      {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) => (
-                        <option key={n} value={n}>
-                          {n} {n === 1 ? 'recipient' : 'recipients'}
-                        </option>
-                      ))}
-                    </select>
-                  </Row>
-                  <small>One new code per person. You choose when to share again.</small>
-                  <Row title="Code expires">
-                    <select
-                      value={p.expires}
-                      onChange={(e) => set({ ...p, expires: +e.target.value })}
-                    >
-                      <option value="30">30 seconds</option>
-                      <option value="60">1 minute</option>
-                      <option value="120">2 minutes</option>
-                      <option value="240">4 minutes</option>
-                    </select>
-                  </Row>
-                  <Row title="Code style">
-                    <select
-                      value={p.words ? 'words' : 'short'}
-                      onChange={(e) => set({ ...p, words: e.target.value === 'words' })}
-                    >
-                      <option value="short">6 characters</option>
-                      <option value="words">3 words</option>
-                    </select>
-                  </Row>
+                  <div className="opt-inline">
+                    <div>
+                      <div className="opt-caption">
+                        <Users />
+                        Recipients
+                      </div>
+                      <small>One code per person</small>
+                    </div>
+                    <div className="opt-counter">
+                      <button
+                        type="button"
+                        disabled={p.shares === 1}
+                        aria-label="Fewer recipients"
+                        onClick={() => set({ ...p, shares: p.shares - 1 })}
+                      >
+                        <Minus />
+                      </button>
+                      <output aria-label="Share limit">{p.shares}</output>
+                      <button
+                        type="button"
+                        disabled={p.shares === 10}
+                        aria-label="More recipients"
+                        onClick={() => set({ ...p, shares: p.shares + 1 })}
+                      >
+                        <Plus />
+                      </button>
+                    </div>
+                  </div>
+                  <Choices
+                    title="Code expires"
+                    icon={<Clock3 />}
+                    selected={String(p.expires)}
+                    values={{ 30: '30 sec', 60: '1 min', 120: '2 min', 240: '4 min' }}
+                    change={(v) => set({ ...p, expires: +v })}
+                  />
+                  <Choices
+                    title="Code style"
+                    icon={<KeyRound />}
+                    selected={p.words ? 'words' : 'short'}
+                    values={{ short: '6 characters', words: '3 words' }}
+                    change={(v) => set({ ...p, words: v === 'words' })}
+                  />
                 </>
               ) : (
                 <>
-                  <Row title="Accept">
-                    <select
-                      value={p.accept}
-                      onChange={(e) => set({ ...p, accept: e.target.value as Policy['accept'] })}
-                    >
-                      <option value="all">Files &amp; text</option>
-                      <option value="files">Files only</option>
-                      <option value="text">Text only</option>
-                    </select>
-                  </Row>
+                  <Choices
+                    title="Accept"
+                    icon={<Files />}
+                    selected={p.accept}
+                    values={{ all: 'Both', files: 'Files only', text: 'Text only' }}
+                    change={(v) => set({ ...p, accept: v as Policy['accept'] })}
+                  />
                   {p.accept !== 'text' && (
-                    <Row title="Show photo previews">
+                    <label className="opt-row">
+                      <span className="opt-caption">
+                        <Eye />
+                        Show photo previews
+                      </span>
                       <input
                         type="checkbox"
                         checked={p.preview}
                         onChange={(e) => set({ ...p, preview: e.target.checked })}
                       />
-                    </Row>
+                    </label>
                   )}
-                  <small>These settings apply to transfer codes. Phone pairing is separate.</small>
                 </>
               )}
-              <Row title="Size limit">
+              <label className="opt-inline">
+                <span>
+                  <span className="opt-caption">
+                    <HardDrive />
+                    Size limit
+                  </span>
+                  <small>{mode === 'send' ? 'After compression' : 'Per transfer'}</small>
+                </span>
                 <span className="opt-size">
                   <input
                     type="number"
+                    aria-label="Size limit"
                     inputMode="decimal"
                     step="any"
                     min="0"
-                    placeholder="No cap"
+                    placeholder="No limit"
                     value={p.limit}
                     onChange={(e) => set({ ...p, limit: e.target.value })}
                   />{' '}
                   MiB
                 </span>
-              </Row>
-              <small>
-                {mode === 'send'
-                  ? 'Checked after conversion and compression.'
-                  : 'Larger items are declined before saving.'}{' '}
-                Browser limits still apply.
-              </small>
-              <Row title="Connection">
-                <select
-                  value={route}
-                  disabled={forcedRelay}
-                  onChange={(e) => set({ ...p, route: e.target.value as Policy['route'] })}
-                >
-                  {Object.entries(routes).map(([v, t]) => (
-                    <option value={v} key={v}>
-                      {t}
-                    </option>
-                  ))}
-                </select>
-              </Row>
-              <small>{descriptions[route]}</small>
-              <Row title="Connect timeout">
-                <select value={p.timeout} onChange={(e) => set({ ...p, timeout: +e.target.value })}>
-                  {[10, 15, 30, 60].map((n) => (
-                    <option key={n} value={n}>
-                      {n} seconds
-                    </option>
-                  ))}
-                </select>
-              </Row>
+              </label>
             </>
           ) : (
             <>
@@ -390,15 +475,17 @@ function Settings({
                 setImage(original)
                 setZip({})
                 rename(single ? files[0].name : '')
-              } else set(defaults)
+              } else if (section === 'network')
+                set({ ...p, route: defaults.route, timeout: defaults.timeout })
+              else set({ ...defaults, route: p.route, timeout: p.timeout })
             }}
           >
             <RotateCcw />
             Reset
           </button>
-          <button className="primary">
+          <button className="primary" aria-label={saving ? 'Prepare copy' : 'Apply'}>
             <Check />
-            {saving ? 'Prepare copy' : 'Apply'}
+            {saving ? 'Prepare copy' : 'Apply settings'}
           </button>
         </footer>
       </form>
