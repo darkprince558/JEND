@@ -3,6 +3,7 @@ package transport
 import (
 	"context"
 	"encoding/json"
+	"net"
 	"testing"
 	"time"
 
@@ -11,7 +12,7 @@ import (
 	"github.com/pion/ice/v2"
 )
 
-// MockSignaler implements Signaler interface
+// MockSignaler captures MQTT traffic without a network broker.
 type MockSignaler struct {
 	SubscribeChan chan string
 	PublishChan   chan []byte
@@ -36,14 +37,6 @@ func (m *MockSignaler) Publish(topic string, payload []byte) error {
 	return nil
 }
 
-// MockICEAgent creates a bare agent for testing
-func MockNewAgent(ctx context.Context, isControlling bool, customTurn *CustomTurnConfig) (*ice.Agent, error) {
-	return ice.NewAgent(&ice.AgentConfig{
-		Lite:           true,
-		CandidateTypes: []ice.CandidateType{ice.CandidateTypeHost},
-	})
-}
-
 func TestP2PManager_SignalFlow(t *testing.T) {
 	// 1. Setup
 	mockSig := NewMockSignaler()
@@ -53,10 +46,26 @@ func TestP2PManager_SignalFlow(t *testing.T) {
 	// Override Agent creation
 	originalFunc := NewAgentFunc
 	defer func() { NewAgentFunc = originalFunc }()
-	NewAgentFunc = MockNewAgent
+	checking := make(chan struct{}, 1)
+	NewAgentFunc = func(context.Context, bool, *CustomTurnConfig) (*ice.Agent, error) {
+		agent, err := ice.NewAgent(&ice.AgentConfig{
+			MulticastDNSMode: ice.MulticastDNSModeDisabled,
+			CandidateTypes:   []ice.CandidateType{ice.CandidateTypeHost},
+			IPFilter:         func(net.IP) bool { return false },
+		})
+		if err != nil {
+			return nil, err
+		}
+		err = agent.OnConnectionStateChange(func(state ice.ConnectionState) {
+			if state == ice.ConnectionStateChecking {
+				checking <- struct{}{}
+			}
+		})
+		return agent, err
+	}
 
 	// 2. Start (Establish Connection context)
-	ctx, cancel := context.WithTimeout(context.Background(), 1*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 	defer cancel()
 
 	// Run in goroutine
@@ -75,7 +84,7 @@ func TestP2PManager_SignalFlow(t *testing.T) {
 		}
 	case err := <-done:
 		t.Fatalf("EstablishConnection returned early: %v", err)
-	case <-time.After(500 * time.Millisecond):
+	case <-ctx.Done():
 		t.Fatal("Timed out waiting for Subscribe")
 	}
 
@@ -86,10 +95,10 @@ func TestP2PManager_SignalFlow(t *testing.T) {
 		if err := json.Unmarshal(payload, &msg); err != nil {
 			t.Errorf("Failed to unmarshal published message: %v", err)
 		}
-		if msg.Type != signaling.TypeOffer {
+		if msg.Type != signaling.TypeOffer || msg.Ufrag == "" || msg.Pwd == "" {
 			t.Errorf("Expected Offer message, got %s", msg.Type)
 		}
-	case <-time.After(500 * time.Millisecond):
+	case <-ctx.Done():
 		t.Fatal("Timed out waiting for Offer Publish")
 	}
 
@@ -102,13 +111,28 @@ func TestP2PManager_SignalFlow(t *testing.T) {
 	payload, _ := json.Marshal(answerMsg)
 	mockMsg := &mockMessage{payload: payload}
 
-	// Call the handler to simulate receiving MQTT message
-	if mockSig.Handler != nil {
-		mockSig.Handler(nil, mockMsg)
+	// Delivery to the callback alone cannot prove the answer was used.
+	// Observe ICE checking the remote credentials before cancellation.
+	if mockSig.Handler == nil {
+		t.Fatal("missing signal handler")
 	}
-
-	// Note: We don't check for ICE connection success because MockNewAgent doesn't connect.
-	// But we verified the Signaling Flow (Subscribe -> Offer -> Receive Answer).
+	mockSig.Handler(nil, mockMsg)
+	select {
+	case <-checking:
+	case err := <-done:
+		t.Fatalf("ICE ended before checking the answer: %v", err)
+	case <-ctx.Done():
+		t.Fatal("answer never reached ICE")
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("connected without any candidates")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("ICE did not stop on cancellation")
+	}
 }
 
 // Helper for MQTT mock

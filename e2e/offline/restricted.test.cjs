@@ -43,7 +43,6 @@ test(
         page.getByRole('alert').first().innerText({ timeout: 21000 }),
       ),
     )
-    console.log('Paired without a route', errors)
     for (const error of errors) assert.match(error, /network/i)
     assert.equal(await sender.getByText('Received on the other device').count(), 0)
     assert.equal(await receiver.getByRole('button', { name: 'Save file' }).count(), 0)

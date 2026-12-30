@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -73,11 +74,20 @@ func TestLookupHidesExpiredRecords(t *testing.T) {
 			if err := json.NewDecoder(r.Body).Decode(&get); err != nil || !get.ConsistentRead {
 				t.Fatal("expected a strongly consistent lookup")
 			}
-			_, _ = fmt.Fprintf(w, `{"Item":{"code":{"S":"Ab1234"},"public_key":{"S":"YWJj"},"expires_at":{"N":"%d"}}}`, test.expiry)
+			_, _ = fmt.Fprintf(w, `{"Item":{"code":{"S":"Ab1234"},"ip":{"S":"192.0.2.10"},"port":{"N":"9000"},"public_key":{"S":"YWJj"},"expires_at":{"N":"%d"}}}`, test.expiry)
 		})
 		body := invoke(t, "GET", "Ab1234", "", test.status)
-		if strings.Contains(body, "YWJj") != (test.status == 200) {
-			t.Fatal("unexpected visibility of registry metadata")
+		if test.status != http.StatusOK {
+			if strings.Contains(body, "YWJj") || strings.Contains(body, "192.0.2.10") {
+				t.Fatal("expired record leaked")
+			}
+			continue
+		}
+		// Verify the wire contract returned to clients without depending on JSON key order.
+		var got map[string]any
+		want := map[string]any{"code": "Ab1234", "ip": "192.0.2.10", "port": float64(9000), "public_key": "YWJj", "expires_at": float64(test.expiry)}
+		if err := json.Unmarshal([]byte(body), &got); err != nil || !maps.Equal(got, want) {
+			t.Fatalf("lookup returned %s (%v)", body, err)
 		}
 	}
 }

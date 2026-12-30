@@ -3,10 +3,11 @@
 package e2e
 
 import (
+	"bytes"
 	"context"
 	"io"
 	"net"
-	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -14,200 +15,111 @@ import (
 	"github.com/darkprince558/jend/internal/transport"
 )
 
-// TestPacketLoss verifies basic data integrity over a lossy link.
-// We are simulating "QUIC over UDP" manually here since we can't easily hook into
-// the internal `RunSender` logic without heavy DI.
-// Instead, we test the Transport/Protocol layer resiliency directly.
-func TestPacketLoss(t *testing.T) {
-	// 1. Setup Lossy Connection Pair
-	// Using localhost UDP but wrapped
-	pc1, err := net.ListenPacket("udp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer pc1.Close() //nolint:errcheck
-
-	pc2, err := net.ListenPacket("udp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer pc2.Close() //nolint:errcheck
-
-	// Wrap PC1 (Sender) with 20% loss
-	lossyPC1 := simulation.NewLossyPacketConn(pc1, 0.20, 10*time.Millisecond)
-
-	// 2. Setup QUIC Listeners
-	tr := transport.NewQUICTransport()
-
-	// Receiver listens on PC2
-	ln, err := tr.ListenPacket(pc2)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer ln.Close() //nolint:errcheck
-
-	// 3. Sender Dials Receiver using Lossy PC1
-	// Context
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-
-	var wg sync.WaitGroup
-	wg.Add(1)
-
-	// Receiver Logic
-	go func() {
-		defer wg.Done()
-		conn, err := ln.Accept(ctx)
-		if err != nil {
-			t.Logf("Accept error: %v", err)
-			return
-		}
-		stream, err := conn.AcceptStream(ctx)
-		if err != nil {
-			t.Error(err)
-			return
-		}
-
-		// Echo Loop
-		buf := make([]byte, 1024)
-		for {
-			n, err := stream.Read(buf)
-			if err != nil {
-				break
-			}
-			stream.Write(buf[:n]) //nolint:errcheck
-		}
-	}()
-
-	// Dial
-	conn, err := tr.DialPacket(lossyPC1, pc2.LocalAddr())
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	stream, err := conn.OpenStreamSync(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	// 4. Send Data and Verify
-	msg := []byte("Hello Resilience World!")
-	for i := 0; i < 100; i++ { // Send enough packets to guarantee some are dropped
-		_, err := stream.Write(msg)
-		if err != nil {
-			t.Fatal(err)
-		}
-
-		reply := make([]byte, len(msg))
-		_, err = stream.Read(reply)
-		if err != nil {
-			t.Fatal(err)
-		}
-
-		if string(reply) != string(msg) {
-			t.Fatalf("Mismatch at iteration %d", i)
-		}
-	}
-
-	stream.Close() //nolint:errcheck
-	wg.Wait()
-	t.Log("Successfully sent 100 messages with 20% packet loss!")
+// Drop every fifth outgoing datagram after the handshake. Random losses at
+// handshake time could otherwise fail the test before exercising data recovery.
+type dropEveryFifth struct {
+	net.PacketConn
+	active   atomic.Bool
+	attempts atomic.Uint64
 }
 
+func (c *dropEveryFifth) WriteTo(b []byte, dst net.Addr) (int, error) {
+	if c.active.Load() && c.attempts.Add(1)%5 == 0 {
+		return len(b), nil
+	}
+	return c.PacketConn.WriteTo(b, dst)
+}
+
+func TestPacketLoss(t *testing.T) {
+	var lossy dropEveryFifth
+	echoQUIC(t, func(pc net.PacketConn) net.PacketConn { lossy.PacketConn = pc; return &lossy }, func() { lossy.active.Store(true) }, 64<<10)
+	if lossy.attempts.Load() < 5 {
+		t.Fatal("no packet was dropped")
+	}
+}
 func TestHighLatency(t *testing.T) {
-	// 1. Setup Latency Connection Pair (500ms RTT = 250ms one way)
-	pc1, err := net.ListenPacket("udp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
+	const delay = 250 * time.Millisecond
+	elapsed := echoQUIC(t, func(pc net.PacketConn) net.PacketConn { return simulation.NewLossyPacketConn(pc, 0, delay) }, func() {}, 4)
+	if elapsed < delay {
+		t.Fatalf("echo arrived in %v, before outbound delay of %v", elapsed, delay)
 	}
-	defer pc1.Close() //nolint:errcheck
+}
 
-	pc2, err := net.ListenPacket("udp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
+// Require exact data and a clean end of stream on both sides.
+func echoQUIC(t *testing.T, wrap func(net.PacketConn) net.PacketConn, ready func(), size int) time.Duration {
+	t.Helper()
+	socket := func() net.PacketConn {
+		pc, err := net.ListenPacket("udp4", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = pc.Close() })
+		return pc
 	}
-	defer pc2.Close() //nolint:errcheck
-
-	// Wrap PC1 (Sender) with 250ms latency (500ms RTT)
-	// No loss, just delay
-	simPC1 := simulation.NewLossyPacketConn(pc1, 0.0, 250*time.Millisecond)
-
-	// 2. Setup QUIC Listeners
+	tx, rx := wrap(socket()), socket()
 	tr := transport.NewQUICTransport()
-
-	ln, err := tr.ListenPacket(pc2)
+	ln, err := tr.ListenPacket(rx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer ln.Close() //nolint:errcheck
-
-	// 3. Sender Dials Receiver using Simulated PC
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second) // Increased timeout for latency
+	defer ln.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
-
-	var wg sync.WaitGroup
-	wg.Add(1)
-
+	deadline, _ := ctx.Deadline()
+	echoed := make(chan error, 1)
 	go func() {
-		defer wg.Done()
 		conn, err := ln.Accept(ctx)
 		if err != nil {
-			t.Logf("Accept error: %v", err)
+			echoed <- err
 			return
 		}
 		stream, err := conn.AcceptStream(ctx)
 		if err != nil {
-			t.Error(err)
+			echoed <- err
 			return
 		}
-		// Echo
-		io.Copy(stream, stream) //nolint:errcheck
+		if err = stream.SetDeadline(deadline); err == nil {
+			_, err = io.Copy(stream, stream)
+		}
+		if err == nil {
+			err = stream.Close()
+		}
+		echoed <- err
 	}()
-
-	conn, err := tr.DialPacket(simPC1, pc2.LocalAddr())
+	conn, err := tr.DialPacketContext(ctx, tx, rx.LocalAddr())
 	if err != nil {
 		t.Fatal(err)
 	}
-
+	defer conn.CloseWithError(0, "done")
 	stream, err := conn.OpenStreamSync(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-
-	start := time.Now()
-	msg := []byte("Ping")
-	_, err = stream.Write(msg)
-	if err != nil {
+	if err = stream.SetDeadline(deadline); err != nil {
 		t.Fatal(err)
 	}
-
-	reply := make([]byte, len(msg))
-	_, err = stream.Read(reply)
+	payload := make([]byte, size)
+	for i := range payload {
+		payload[i] = byte(i % 251)
+	}
+	ready()
+	start := time.Now()
+	if _, err = stream.Write(payload); err != nil {
+		t.Fatal(err)
+	}
+	if err = stream.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reply, err := io.ReadAll(io.LimitReader(stream, int64(size)+1))
 	if err != nil {
 		t.Fatal(err)
 	}
 	elapsed := time.Since(start)
-
-	if string(reply) != string(msg) {
-		t.Fatal("Message corrupted")
+	if !bytes.Equal(reply, payload) {
+		t.Fatal("echoed bytes differ")
 	}
-
-	// Verify Latency
-	// QUIC handshake (1-RTT) + Data (1-RTT) = ~500ms minimum if delay applied correctly?
-	// Actually, simulated latency is on WriteTo.
-	// Handshake: Client Hello (delayed 250ms) -> Server Hello (immediate) -> Client ...
-	// Since we wrap PC1, only OUTBOUND packets from PC1 are delayed.
-	// PC2 is normal.
-	// C->S (250ms)
-	// S->C (0ms)
-	// RTT seen by QUIC is 250ms.
-	// We expect at least 250ms elapsed.
-	if elapsed < 250*time.Millisecond {
-		t.Fatalf("Operation too fast (%v), latency simulation failed", elapsed)
+	if err = <-echoed; err != nil {
+		t.Fatal(err)
 	}
-
-	t.Logf("High Latency Test Passed! Round Trip: %v", elapsed)
-
-	stream.Close() //nolint:errcheck
-	wg.Wait()
+	return elapsed
 }

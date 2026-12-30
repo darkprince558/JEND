@@ -1,31 +1,21 @@
 # Checking a JEND build
 
-Run the following from the repository root with Go, Node 24, Playwright and Chromium available. Use a disposable output directory for test files.
+Run from the repository root with Go, Python 3, Node 24, Bash and jq. See [offline setup](../e2e/offline/README.md) for the browser dependencies.
 
-```sh
-go vet ./...
-go test -race -count=1 ./...
-go test -tags=e2e -count=1 -timeout=3m ./e2e
-go test -tags=e2e -count=1 -run TestLocalMulticast ./internal/discovery
-(cd web && npm ci && npm run lint && npm run build && diff -qr dist ../internal/web/dist)
-node --test web/test/*.mjs web/tests/*.mjs e2e/offline/ice.test.mjs e2e/offline/qr.test.cjs
-```
+| Command | Evidence |
+| --- | --- |
+| `make test` | Go race and tagged end-to-end tests, loss and interruption, extracted ZIP and folder contents, installer rollback, TURN setup and synthesized AWS resources |
+| `make test-browser` | Both CLI processes, Chromium, private signaling, TURN and Redis on loopback. Missing prerequisites and skipped tests fail the run. |
+| `make test-live` | One real transfer through the public signaler and TURN. Uses two clients on one machine and about 64 KiB of synthetic content. |
+| `bash scripts/run_tests.sh --browser --docker --live` | Combines those checks with lint, site generation, previews and isolated Docker networks. Requires Docker Compose with netem support. |
 
-## Local browser pair
+## Detect a hosted outage
 
-Run each long-lived command in its own terminal. The loopback fixture provides the transfer signaler and relay credentials for the exact browser origin below. Start the separate Tunnel and Chat signaler on port 8789 as well. Private Chat requires a working relay even when Transfer and Tunnel can connect directly. Set CHROMIUM_PATH to use a system browser.
+The **Hosted native transfer** job checks main on push, daily and on manual dispatch. The tag workflow also requires this test before packaging. The sender starts with clean settings and no AWS or signaling overrides. The receiver must use TURN. Both must authenticate and select a relay, the sender must receive confirmation and the saved file must match. A local-only fallback, missing invitation, stale service, lost receipt or wrong bytes fails the job. Diagnostics exclude invitations and raw server responses.
 
-```sh
-go run e2e/offline/turn-loopback.go
-node web/server/dev-tunnel.js
-(cd web && VITE_SIGNAL_URL=ws://127.0.0.1:18747/ws VITE_TURN_AUTH_URL=http://127.0.0.1:18747/turn-auth npm run dev -- --host 127.0.0.1 --port 18745 --strictPort)
-JEND_TEST_URL=http://127.0.0.1:18745 node --test e2e/offline/browser.test.cjs e2e/offline/console.test.cjs e2e/offline/navigation.test.cjs e2e/offline/drop.test.cjs
-JEND_SIGNAL_URL=ws://127.0.0.1:18747/ws go run ./cmd/jend send --web --text 'Sample'
-```
+To check an installed executable run `python3 scripts/test_connectivity.py live "$(command -v jend)"`. A red check on v2.11.0 is expected while its default AWS pool is unavailable. Use `jend send --web report.pdf` and [Receive](https://www.jend.app/receive) on that release. For an outage, compare the failing stage against [native connectivity](NATIVE_CONNECTIVITY.md) and repeat from a second network. Never publish a release to work around a failed gate.
 
-Open Receive and enter the printed code. Save the result separately. Verify timeout by starting a second transfer with `--timeout 2s` and leaving it unclaimed. It must exit unsuccessfully.
-
-Set VITE_SIGNAL_URL at web build time to use a different signaler. For a relay test set VITE_TURN_AUTH_URL to the short-lived credential endpoint, VITE_RELAY_ONLY=true on the web process and JEND_EXPECT_RELAY=1 on the test. Check the selected ICE candidates. Only a successful run against the deployed service from independent networks qualifies the public relay. The older MQTT cloud QR paths require separate validation.
+Check multicast separately on a trusted LAN with `go test -tags=e2e -count=1 -run TestLocalMulticast ./internal/discovery`. Verify embedded assets with `(cd web && npm ci && npm run build && diff -qr dist ../internal/web/dist)`. The production site build also generates link previews.
 
 ## Restricted network tests
 
@@ -53,7 +43,7 @@ To advertise TURN over TLS, configure the credential service with `TURN_TLS_URI=
 
 Tag the tested main commit with an annotated stable version. The release workflow checks the installer copies, runs tests, builds the packages, verifies twelve SHA-256 entries, attests the packages, publishes the GitHub release and updates Homebrew and Scoop in one tap commit. The tap credential is scoped to that final step. Winget and AUR submissions are outside this workflow.
 
-Download the published release into an empty directory and run `python3 scripts/verify_release.py DIRECTORY v2.9.0` from the repository. Verify the build provenance of each package with `gh attestation verify FILE --repo darkprince558/JEND`. After both package manifests are public, run `gh workflow run verify-release.yml -f tag=v2.9.0` for isolated Windows, Linux and macOS checks. Use the actual release tag in all commands. The fixture starts from v2.8.1 and tests the new built-in updater separately using an older version label.
+Download the published release into an empty directory and run `python3 scripts/verify_release.py DIRECTORY v2.9.0` from the repository. Verify the build provenance of each package with `gh attestation verify FILE --repo darkprince558/JEND`. The release calls the lifecycle workflow after updating the manifests. It checks real local transfers on supported versions and the new Linux archive against the live service. To repeat the package checks manually, run `gh workflow run verify-release.yml -f tag=v2.9.0` for isolated Windows, Linux and macOS checks. Use the actual release tag in all commands. The fixture starts from v2.8.1 and tests the new built-in updater separately using an older version label.
 
 ## One-time HTTPS links
 

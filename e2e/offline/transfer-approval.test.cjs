@@ -6,7 +6,7 @@ const fs = require('node:fs/promises')
 const os = require('node:os')
 const path = require('node:path')
 const base = process.env.JEND_TEST_URL,
-  cli = process.env.JEND_TEST_CLI
+  cli = process.env.JEND_TEST_CLI || process.env.JEND_TEST_BIN
 const click = (p, name) => p.getByRole('button', { name, exact: true }).click()
 async function setup(t) {
   const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined })
@@ -50,15 +50,24 @@ test(
     const signals = []
     a.on('websocket', (s) => s.on('framesent', (f) => signals.push(JSON.parse(f.payload).type)))
     const token = await send(a, true)
-    await join(b, token.toLowerCase())
-    await b.getByRole('alert').first().waitFor()
+    // Toggle a letter instead of relying on random codes to contain uppercase.
+    const wrongCase = token.replace(/[A-Za-z]/, (c) =>
+      c === c.toLowerCase() ? c.toUpperCase() : c.toLowerCase(),
+    )
+    if (wrongCase !== token) {
+      await join(b, wrongCase)
+      await b.getByRole('alert').filter({ hasText: /no active transfer/i }).waitFor()
+    }
     await join(b, token)
     const label = await a.locator('.approval-label').innerText()
     assert.equal(await b.locator('.approval-label').innerText(), label)
+    assert(signals.includes('approval-pending'))
     assert(!signals.includes('offer'))
     await click(a, 'Decline')
-    await b.getByRole('alert').first().waitFor()
+    await b.getByRole('alert').filter({ hasText: /declined/i }).waitFor()
+    assert(signals.includes('approval-declined'))
     assert(!signals.includes('offer'))
+    signals.length = 0
     await a.reload()
     await b.reload()
     const standard = await send(a, false)
@@ -66,8 +75,10 @@ test(
     await a.locator('.approval-label').waitFor()
     if (process.env.JEND_PREVIEW_DIR)
       await a.screenshot({ path: path.join(process.env.JEND_PREVIEW_DIR, 'approve.png') })
+    assert(!signals.includes('offer'))
     await click(a, 'Approve')
     await b.getByText('sample-note', { exact: true }).waitFor()
+    assert(signals.includes('offer'))
   },
 )
 test(

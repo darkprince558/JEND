@@ -28,7 +28,14 @@ build-all: build
 # Run tests
 .PHONY: test
 test:
-	go test ./... -v
+	bash scripts/run_tests.sh
+
+.PHONY: test-browser test-live
+test-browser:
+	bash scripts/test_browser.sh
+
+test-live: build
+	python3 scripts/test_connectivity.py live "$(BUILD_DIR)/$(BINARY_NAME)"
 
 # Run lint
 .PHONY: lint

@@ -1,21 +1,16 @@
 package audit
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"os"
-	"path/filepath"
 	"testing"
 	"time"
 )
 
 func TestAuditLogLifecycle(t *testing.T) {
-	// Setup temporary directory for testing
-	tmpDir := t.TempDir()
-	logFile := filepath.Join(tmpDir, "test_history.jsonl")
-	SetLogPathOverride(logFile)
-	defer SetLogPathOverride("") // Cleanup
-
+	logFile := temporaryHistory(t)
 	// 1. Test Write
 	entry1 := LogEntry{ID: "1", Role: "sender", Status: "success"}
 	if err := WriteEntry(entry1); err != nil {
@@ -34,30 +29,34 @@ func TestAuditLogLifecycle(t *testing.T) {
 		t.Errorf("Expected an independent local ID, got %s", entries[0].ID)
 	}
 
-	// Append enough entries to exercise retention.
-	for i := 0; i < 1100; i++ {
-		// We set timestamp to be monotonic so sorting is stable
-		e := LogEntry{
-			ID:        fmt.Sprintf("p-%d", i),
-			Timestamp: time.Now().Add(time.Duration(i) * 24 * time.Hour),
-		}
-		if err := WriteEntry(e); err != nil {
-			t.Fatalf("WriteEntry loop failed at %d: %v", i, err)
+	// Seed the boundary in one write rather than re-reading a growing log
+	// on every iteration. The final public write must prune exactly one row.
+	var seed bytes.Buffer
+	enc := json.NewEncoder(&seed)
+	first := time.Date(2022, 1, 1, 0, 0, 0, 0, time.UTC)
+	for i := 0; i < maxRecords; i++ {
+		if err := enc.Encode(LogEntry{ID: fmt.Sprintf("h-%016x", i), Timestamp: first.AddDate(0, 0, i), Role: "sender", Status: "success"}); err != nil {
+			t.Fatal(err)
 		}
 	}
-
-	// 4. Verify Pruning
+	if err := os.WriteFile(logFile, seed.Bytes(), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := WriteEntry(LogEntry{Role: "receiver", Status: "failed", Timestamp: first.AddDate(0, 0, maxRecords)}); err != nil {
+		t.Fatal(err)
+	}
 	entries, err = LoadHistory()
-	if err != nil {
-		t.Fatalf("LoadHistory after prune failed: %v", err)
+	if err != nil || len(entries) != maxRecords {
+		t.Fatalf("retained %d entries (%v)", len(entries), err)
 	}
-	if len(entries) > 1000 {
-		t.Errorf("Pruning failed. Expected <= 1000 entries, got %d", len(entries))
+	for i, entry := range entries {
+		if entry.Legacy || !entry.Timestamp.Equal(first.AddDate(0, 0, maxRecords-i)) {
+			t.Fatalf("incorrect receipt at index %d: %+v", i, entry)
+		}
 	}
-	if len(entries) != maxRecords || !entries[0].Timestamp.After(entries[1].Timestamp) {
-		t.Error("pruning did not preserve newest receipts")
+	if entries[0].Role != "receiver" || entries[0].Status != "failed" {
+		t.Fatal("latest receipt did not survive pruning")
 	}
-
 	// 5. Test Clear
 	if err := ClearHistory(); err != nil {
 		t.Fatalf("ClearHistory failed: %v", err)
@@ -66,7 +65,7 @@ func TestAuditLogLifecycle(t *testing.T) {
 	// Verify Cleared
 	entries, err = LoadHistory()
 	if err != nil {
-		t.Logf("LoadHistory after clear error: %v", err)
+		t.Fatalf("LoadHistory after clear error: %v", err)
 	}
 	if len(entries) != 0 {
 		t.Errorf("History not cleared. Got %d entries", len(entries))
@@ -78,36 +77,8 @@ func TestAuditLogLifecycle(t *testing.T) {
 	}
 }
 
-func TestEntryMarshaling(t *testing.T) {
-	entry := LogEntry{
-		ID:        "test-id",
-		Timestamp: time.Now(),
-		Role:      "sender",
-		Status:    "success",
-	}
-
-	data, err := json.Marshal(entry)
-	if err != nil {
-		t.Fatalf("Failed to marshal: %v", err)
-	}
-
-	var decoded LogEntry
-	if err := json.Unmarshal(data, &decoded); err != nil {
-		t.Fatalf("Failed to unmarshal: %v", err)
-	}
-
-	if decoded.ID != entry.ID {
-		t.Errorf("Expected ID %s, got %s", entry.ID, decoded.ID)
-	}
-}
-
 func TestConcurrentWrites(t *testing.T) {
-	// Setup temporary directory for testing
-	tmpDir := t.TempDir()
-	logFile := filepath.Join(tmpDir, "pru_history.jsonl")
-	SetLogPathOverride(logFile)
-	defer SetLogPathOverride("")
-
+	temporaryHistory(t)
 	const numGoroutines = 10
 	const entriesPerGoroutine = 50
 

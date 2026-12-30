@@ -1,15 +1,6 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {JendWebRTC} from '../src/lib/webrtc.ts'
-import {makeWordRoom, receiveArgument} from '../src/lib/transferCode.ts'
-
-test('word rooms are accepted by the terminal parser', () => {
-  for (let i=0;i<100;i++) {
-    const room=makeWordRoom()
-    assert.match(room,/^[a-z]{4}-[a-z]{4}-[a-z]{4}$/)
-    assert.equal(receiveArgument(room),room)
-  }
-})
 
 test('combined legacy frames and early candidates wait for the offer', async t => {
   const events=[]

@@ -1,21 +1,18 @@
 # Offline transfer checks
 
-Run from the repository root. The manual **Offline transfer fixtures** workflow
-covers the first two commands on Linux, macOS and Windows. CI may fetch build
-dependencies. The tests themselves need no peers, credentials or firewall changes.
+On a push or pull request to main, **Browser and CLI interoperability** runs the complete browser suite on Linux, plus platform fixtures on macOS and Windows. The test harness stops on missing prerequisites, occupied ports, skipped tests and incomplete results. Use Node 24, Go, Python 3, Bash and a local Redis or Valkey executable. From the repository root, install the web dependencies and Playwright, then run the suite.
 
 ```sh
-node --test e2e/offline/ice.test.mjs
-go test -mod=readonly -timeout=30s -count=1 -run '^TestOffline' ./internal/transport ./internal/ui
-node --test e2e/offline/qr.test.cjs
+(cd web && npm ci)
+tools=$(mktemp -d)
+npm install --prefix "$tools" --no-save --ignore-scripts playwright@1.66.1
+"$tools/node_modules/.bin/playwright" install chromium
+NODE_PATH="$tools/node_modules" make test-browser
 ```
 
-Use Node 24 and the Go version in go.mod. The QR command additionally needs the
-Playwright Node library and Chromium available on the runner. Set CHROMIUM_PATH
-for a system browser. The test serves internal/web/dist/index.html and its
-assets through Playwright interception in an offline browser context. Set
-JEND_WEB_DIST to an existing build directory to check a different bundle.
-Editing web/src alone does not update the embedded UI.
+Set `REDIS_SERVER` to a Valkey or Redis executable if `redis-server` is unavailable. Use `CHROMIUM_PATH` for a system browser. The runner reserves loopback TCP ports 16847 and 18745–18749. It starts fresh services, injects the CLI path, verifies signaling and relay outages, then runs the browser cases. QR tests also exercise the embedded bundle. Rebuilding web/src alone leaves that bundle unchanged.
+
+The separate [hosted transfer](../../docs/RELEASE_CHECKS.md) check contacts production with synthetic bytes. It verifies public service availability independently of the local fixtures.
 
 ## What the fixtures establish
 

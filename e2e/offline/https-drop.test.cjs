@@ -107,8 +107,8 @@ async function download(p, bytes) {
 
 async function unavailable(p, link) {
   await receive(p, link)
-  await p.getByRole('alert').first().waitFor()
-  assert(!p.operations().includes('get'))
+  await p.getByRole('alert').filter({ hasText: /ask for a new link/i }).waitFor()
+  assert.deepEqual(p.operations(), ['claim'], 'consumed links must stop at claim')
   assert.equal(await button(p, 'Save file').count(), 0)
   assert.equal(await p.getByText(note).count(), 0)
 }
@@ -179,9 +179,9 @@ test(
       r.fulfill({ status: 403, contentType: 'text/html', body: 'Blocked by policy' }),
     )
     await prepare(sender)
-    await sender.getByRole('alert').first().waitFor()
-    assert(sender.operations().includes('create'))
-    assert(!sender.operations().includes('put'))
+    await sender.getByRole('alert').filter({ hasText: /access denied/i }).waitFor()
+    assert.deepEqual(sender.operations().filter((op) => op !== 'cancel'), ['create'],
+      'policy denial allows cleanup only')
     assert.equal(await button(sender, 'Copy link').count(), 0)
     assert.equal(await sender.getByText(delivered).count(), 0)
   },

@@ -51,7 +51,15 @@ def version(exe, tag):
 
 def check(exe):
     version(exe, current)
-    run(exe, 'nearby', '--help', env=env)
+    if 'nearby' not in run(exe, 'nearby', '--help', env=env).lower():
+        raise ValueError('Installed CLI does not expose Nearby')
+
+
+def transfer(exe, mode='loopback'):
+    if mode == 'loopback' and tuple(map(int, current[1:].split('.'))) < (2, 11, 0):
+        return
+    subprocess.run([sys.executable, 'scripts/test_connectivity.py', mode, exe],
+                   check=True, env=env, timeout=150)
 
 
 current = sys.argv[1]
@@ -70,6 +78,10 @@ with tempfile.TemporaryDirectory(prefix='JEND Trip 照片 ') as work:
     marker.write_text('preserved')
     fresh = install(current, home / 'fresh')
     check(fresh)
+    transfer(fresh)
+    if os.environ.get('JEND_VERIFY_LIVE') == '1':
+        # Called once, on Linux, after publication and the package-manager update.
+        transfer(fresh, 'live')
     reference = fresh.read_bytes()
     status = run(fresh, 'update', '--check', env=env)
     if 'Already up to date' not in status or fresh.read_bytes() != reference:
@@ -78,6 +90,8 @@ with tempfile.TemporaryDirectory(prefix='JEND Trip 照片 ') as work:
     # Follow the documented standalone upgrade path for older unverified updaters.
     shutil.copy2(fresh, old)
     check(old)
+    if old.read_bytes() != reference:
+        raise ValueError('Manual upgrade differs from verified release')
     for exe in (fresh, old):
         exe.unlink()
         if exe.exists():
@@ -93,6 +107,7 @@ with tempfile.TemporaryDirectory(prefix='JEND Trip 照片 ') as work:
     version(test, current)
     if test.read_bytes() != reference:
         raise ValueError('Updated binary differs from verified release')
+    transfer(test)
     test.unlink()
     if not windows:
         installer = Path('scripts/install.sh').read_text()
@@ -103,6 +118,8 @@ with tempfile.TemporaryDirectory(prefix='JEND Trip 照片 ') as work:
         version(exe, previous)
         run('sh', 'scripts/install.sh', env=env)
         version(exe, current)
+        if exe.read_bytes() != reference:
+            raise ValueError('User installer differs from verified release')
         run('sh', 'scripts/install.sh', '--uninstall', env=env)
         if exe.exists() or (exe.parent / '.jend.install-sha256').exists():
             raise ValueError('User installer failed to remove its files')

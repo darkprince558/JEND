@@ -33,27 +33,9 @@ jobs:
         go-version-file: 'go.mod'
 
     - name: Build JEND
-      run: go build -o jend${{ matrix.os == 'windows-latest' && '.exe' || '' }} ./cmd/jend
+      run: go build -o jend ./cmd/jend
 
     - name: Transfer and compare test payload
-      shell: bash
-      timeout-minutes: 3
-      run: |
-        mkdir -p e2e_output
-        echo "Hello from JEND E2E Loopback on $RUNNER_OS!" > test_payload.txt
-        ./jend send test_payload.txt --loopback --headless --no-history --no-clipboard > sender.log 2>&1 &
-        sender=$!
-        trap 'kill "$sender" 2>/dev/null || true' EXIT
-
-        # Allow the sender to start listening. Keep the code out of step logs and GITHUB_ENV.
-        sleep 5
-        code=$(awk '/^Code: [[:alnum:]-]+$/ {print $2; exit}' sender.log)
-        if [ -z "$code" ]; then
-          echo "No transfer code found in sender output." >&2
-          exit 1
-        fi
-        echo "::add-mask::$code"
-        ./jend receive "$code" --host 127.0.0.1 --dir ./e2e_output --headless --no-history --no-clipboard
-        wait "$sender"
-        trap - EXIT
-        cmp test_payload.txt e2e_output/test_payload.txt
+      run: python3 scripts/test_connectivity.py loopback ./jend
+    - name: Round-trip a nested folder and ZIP with extraction
+      run: python3 scripts/test_connectivity.py archives ./jend

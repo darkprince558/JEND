@@ -14,6 +14,7 @@ test(
   async (t) => {
     const root = await fs.mkdtemp(path.join(os.tmpdir(), 'jend-near-'))
     const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined })
+    const errors = []
     const services = []
     t.after(async () => {
       await browser.close()
@@ -44,7 +45,21 @@ test(
         viewport: name === 'Birch' ? { width: 390, height: 844 } : { width: 1260, height: 840 },
       })
       p.setDefaultTimeout(10000)
-      p.on('pageerror', (e) => console.error(e.message))
+      p.on('pageerror', (e) => errors.push(e.message))
+      await p.addInitScript(() => {
+        window.clipboardCalls = []
+        Object.defineProperty(navigator, 'clipboard', {
+          value: {
+            async readText() {
+              window.clipboardCalls.push('read')
+              return 'Permission first'
+            },
+            async writeText(text) {
+              window.clipboardCalls.push(['write', text])
+            },
+          },
+        })
+      })
       await p.goto(url)
       await p.getByText('This device', { exact: true }).waitFor()
       assert.equal(await p.evaluate(() => location.hash), '')
@@ -99,10 +114,17 @@ test(
     await a.p.getByText(/Birch received.*Clover received/).waitFor()
     const zip = await fs.readFile(path.join(b.dir, 'JEND-files.zip'))
     assert.deepEqual(zip, await fs.readFile(path.join(c.dir, 'JEND-files.zip')))
-    assert.ok(zip.includes(Buffer.from('東京.txt')) && zip.includes(Buffer.from('proof')))
+    const { unzipSync } = require('../../web/node_modules/fflate')
+    const entries = unzipSync(zip)
+    assert.deepEqual(Object.keys(entries).sort(), batch.map(({ name }) => name).sort())
+    for (const file of batch) assert.deepEqual(Buffer.from(entries[file.name]), file.buffer)
     await ac.locator('.pick').click()
     await btn(a.p, 'Text').click()
-    await a.p.locator('textarea').fill('Permission first')
+    const clipboard = (peer) => peer.p.evaluate(() => window.clipboardCalls)
+    assert.deepEqual(await clipboard(a), [])
+    await btn(a.p, 'Paste').click()
+    assert.deepEqual(await clipboard(a), ['read'])
+    assert.equal(await a.p.locator('textarea').inputValue(), 'Permission first')
     await btn(a.p, 'Send to 1 device').click()
     await btn(b.p, 'Decline').click()
     await a.p.getByText(/declined or expired/).waitFor()
@@ -121,7 +143,10 @@ test(
     await btn(b.p, 'Accept').click()
     await btn(b.p, 'Accept').waitFor({ state: 'hidden' })
     await b.p.locator('pre').getByText('Hello, 世界').waitFor()
+    assert.deepEqual(await clipboard(b), [])
     await btn(b.p, 'Dismiss').click()
     await b.p.locator('pre').waitFor({ state: 'hidden' })
+    assert.deepEqual(await clipboard(b), [])
+    assert.deepEqual(errors, [])
   },
 )

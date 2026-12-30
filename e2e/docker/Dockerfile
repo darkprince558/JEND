@@ -1,20 +1,13 @@
-
-FROM golang:alpine
-
-# Install test dependencies
-RUN apk add --no-cache curl jq unzip bash
-
-WORKDIR /app
-
-# Copy dependency files first for caching
+FROM golang:alpine AS build
+WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
+COPY cmd/ cmd/
+COPY internal/ internal/
+COPY pkg/ pkg/
+RUN go build -mod=readonly -o /jend ./cmd/jend
 
-# Copy source
-COPY . .
-
-# Build binary
-RUN go build -o /usr/local/bin/jend ./cmd/jend
-
-# Default command (can be overridden)
-CMD ["jend", "--help"]
+FROM alpine:3.22
+RUN apk add --no-cache iproute2 iproute2-tc
+COPY --from=build /jend /usr/local/bin/jend
+CMD ["tail", "-f", "/dev/null"]

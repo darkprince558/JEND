@@ -9,16 +9,22 @@ TURN_SECRET_ARN=fixture
 TURN_PUBLIC_IP=192.0.2.4
 
 aws() {
-    [[ "$1 $2" == "secretsmanager get-secret-value" && "$4" == fixture ]] || return 1
+    [[ "$*" == "secretsmanager get-secret-value --secret-id fixture --query SecretString --output text" ]] || return 1
     printf '%s\n' "$fixture"
     return "$aws_status"
 }
 systemctl() { printf '%s\n' "$*" >> "$work/service"; }
-chown() { [[ "$1" == root:turnserver && "$2" == "$work/"* ]]; }
+chown() {
+    [[ "$1" == root:turnserver && "$2" == "$TURN_CONFIG."* && -s "$2" ]] || return 1
+    echo called > "$work/ownership"
+    return "$ownership_status"
+}
 
+ownership_status=0
 aws_status=0
 fixture='{"secret":"fakeTestValue123"}'
 ( source ./turn-setup.sh ) > "$work/log" 2>&1
+[[ -s "$work/ownership" ]]
 grep -Fxq "external-ip=$TURN_PUBLIC_IP" "$TURN_CONFIG"
 grep -Fxq "static-auth-secret=fakeTestValue123" "$TURN_CONFIG"
 grep -Fxq "use-auth-secret" "$TURN_CONFIG"
@@ -41,6 +47,7 @@ check_failure() {
     set -e
     [[ $result != 0 && $(cat "$TURN_CONFIG") == original ]]
     [[ $(cat "$work/service") == 'disable --now coturn' ]]
+    if compgen -G "$TURN_CONFIG.*" >/dev/null || grep -q 'fakeTestValue123' "$work/log"; then exit 1; fi
 }
 for fixture in '{}' '{"secret":""}' '{"secret":"bad\ninput"}' '{"secret":false}'; do
     check_failure
@@ -48,4 +55,10 @@ done
 aws_status=1
 fixture='{"secret":"fakeTestValue123"}'
 check_failure
+# Failure after writing a secret must leave no staged plaintext or partial config.
+aws_status=0
+ownership_status=1
+: > "$work/ownership"
+check_failure
+[[ -s "$work/ownership" ]]
 echo 'TURN startup fixture checks passed'

@@ -1,30 +1,38 @@
+# Private networks. No ports, host-mounted directories or public signaling.
+x-client: &client
+  build:
+    context: ../..
+    dockerfile: e2e/docker/Dockerfile
+  environment:
+    JEND_NATIVE_SIGNAL_URL: ws://127.0.0.1:1/ws
+    AWS_EC2_METADATA_DISABLED: "true"
 
 services:
   sender:
-    build:
-      context: ../..
-      dockerfile: e2e/docker/Dockerfile
-    container_name: jend-sender
-    command: sh -c "echo 'Starting Sender...' && jend send /app/e2e/test_data/payload.txt --headless --no-history > /app/sender_output.log 2>&1"
-    volumes:
-      - ../..:/app
-    networks:
-      - jend-net
-
-  receiver:
-    build:
-      context: ../..
-      dockerfile: e2e/docker/Dockerfile
-    container_name: jend-receiver
-    # Receiver waits for a code file supplied by the runner script
-    command: sh -c "while [ ! -f /app/transfer_code.txt ]; do sleep 1; done; CODE=\$(cat /app/transfer_code.txt); echo \"Receiving with code \$CODE\"; jend receive \$CODE --dir /app/output --headless --no-history"
-    volumes:
-      - ../..:/app
-    depends_on:
-      - sender
-    networks:
-      - jend-net
-
+    <<: *client
+    cap_add: [NET_ADMIN]
+    networks: [home]
+  local:
+    <<: *client
+    networks: [home]
+  remote:
+    <<: *client
+    networks: [school]
+  broker:
+    image: eclipse-mosquitto:2
+    command: ["sh", "-ec", "printf 'listener 1883\\nallow_anonymous true\\n' > /tmp/test.conf && exec mosquitto -c /tmp/test.conf"]
+    healthcheck:
+      test: ["CMD", "mosquitto_pub", "-h", "127.0.0.1", "-t", "ready", "-m", "ready"]
+      interval: 1s
+      timeout: 3s
+      retries: 20
+    networks: [home, school]
+  relay:
+    image: coturn/coturn:latest
+    command: ["-n", "--log-file=stdout", "--listening-port=3478", "--fingerprint", "--lt-cred-mech", "--realm=jend.test", "--user=fixture:test-only", "--no-tls", "--no-dtls", "--no-cli"]
+    networks: [home, school]
 networks:
-  jend-net:
-    driver: bridge
+  home:
+    internal: true
+  school:
+    internal: true

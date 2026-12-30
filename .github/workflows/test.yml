@@ -31,7 +31,12 @@ jobs:
       run: go mod verify
 
     - name: Run Tests
-      run: go test -v ./...
+      run: |
+          go vet ./...
+          go test -mod=readonly -race -count=1 ./...
+          go test -mod=readonly -count=1 -tags=e2e -timeout=4m ./e2e
+          bash infra/test-turn-setup.sh
+          (cd infra && go test -count=1 -mod=readonly .)
 
   lint:
     name: Lint
@@ -81,3 +86,6 @@ jobs:
           if ($LASTEXITCODE -ne 0 -or ($helpText -join " ") -notmatch "--qr-ip") {
             throw "Missing receive help"
           }
+      - name: Transfer actual bytes using the renamed Windows executable
+        shell: pwsh
+        run: python scripts/test_connectivity.py loopback "Trip 照片/jend.exe"

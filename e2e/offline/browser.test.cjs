@@ -59,7 +59,6 @@ test('browser transfer over the actual signaler', { skip: !base, timeout: 115000
       assert.equal(await b.locator('pre').innerText(), buffer.toString())
     }
     const button = b.getByRole('button', { name: 'Save file' })
-    await button.waitFor()
     await a.getByText('Received on the other device').waitFor()
     const [download] = await Promise.all([b.waitForEvent('download'), button.click()])
     assert.equal(download.suggestedFilename(), name)
@@ -71,20 +70,18 @@ test('browser transfer over the actual signaler', { skip: !base, timeout: 115000
     if (text) {
       await b.getByRole('button', { name: 'Done' }).click()
       await b.getByLabel('Transfer code').fill(base + '/receive#code=' + code)
-      const start = Date.now()
       await b.getByRole('button', { name: 'Join transfer' }).click()
       await b
         .getByRole('alert')
         .filter({ hasText: 'No active transfer' })
         .waitFor({ timeout: 3000 })
-      console.log('Spent transfer code diagnosed in', Date.now() - start, 'ms')
     }
   }
   await b.goto(base)
   await b.getByRole('button', { name: 'Receive', exact: true }).click()
   await b.getByRole('textbox').fill('123')
   await b.getByRole('button', { name: 'Join transfer' }).click()
-  await b.getByRole('alert').waitFor()
+  await b.getByRole('alert').filter({ hasText: /full transfer code/i }).waitFor()
   assert.deepEqual(errors, [])
 })
 
@@ -158,15 +155,13 @@ test(
     t.after(() => browser.close())
     const a = await browser.newPage({ viewport: { width: 360, height: 740 } })
     const b = await browser.newPage()
-    for (const p of [a, b]) {
-      p.setDefaultTimeout(9000)
-      await p.goto(base)
-    }
+    for (const p of [a, b]) p.setDefaultTimeout(9000)
+    await a.goto(base)
     const file = (name) => ({ name, mimeType: 'text/plain', buffer: Buffer.from(name) })
     const picker = a.locator('input[type=file]:not([accept])')
     await picker.setInputFiles([file('alpha.txt'), file('beta.txt')])
     await picker.setInputFiles(file('alpha.txt'))
-    await a.getByRole('alert').waitFor()
+    await a.getByRole('alert').filter({ hasText: /alpha\.txt.*already exists/ }).waitFor()
     assert.equal(await a.locator('.queue li').count(), 2)
     await picker.setInputFiles(file('gamma.txt'))
     await a.getByLabel('Remove beta.txt').click()

@@ -6,7 +6,7 @@ import { WebSocket } from 'ws'
 
 for (const shared of [false, true]) {
   test(
-    'only opted-in browser transfers accept either case ' +
+    'only standard eight-character and opted-in legacy transfers accept either case ' +
       (shared ? 'across servers' : 'in memory'),
     { timeout: 15000, skip: shared && !process.env.JEND_TEST_REDIS_URL },
     async (t) => {
@@ -43,13 +43,18 @@ for (const shared of [false, true]) {
             flexibleCase,
           }),
         )
-      for (const prefix of ['AB', 'CD', 'eF']) {
-        const room = prefix + randomBytes(2).toString('hex').toUpperCase()
+      for (const [prefix, length, optIn, flexible] of [
+        ['AB', 6, true, true],
+        ['CD', 6, false, false],
+        ['eF', 6, true, false],
+        ['GH', 8, false, true],
+        ['iJ', 24, true, false],
+      ]) {
+        const room = prefix + randomBytes((length - 2) / 2).toString('hex').toUpperCase()
         const host = await open(0)
         const ready = once(host, 'message')
-        join(host, room, 'create', prefix !== 'CD')
+        join(host, room, 'create', optIn)
         assert.equal(JSON.parse((await ready)[0]).type, 'room-ready')
-        const flexible = prefix === 'AB'
         if (!flexible) {
           const invalid = await open(1)
           const rejected = once(invalid, 'close')
@@ -57,7 +62,7 @@ for (const shared of [false, true]) {
           assert.equal((await rejected)[0], 4004)
         }
         const guest = await open(1)
-        const entered = flexible ? 'aB' + room.slice(2).toLowerCase() : room
+        const entered = flexible ? room[0].toLowerCase() + room.slice(1) : room
         const paired = Promise.all([once(host, 'message'), once(guest, 'message')])
         join(guest, entered)
         for (const [msg] of await paired) assert.equal(JSON.parse(msg).type, 'peer-joined')

@@ -32,17 +32,19 @@ class InstallerTest(unittest.TestCase):
                 (self.tools / name).symlink_to(path)
         self.stub("uname", 'case "$1" in -s) echo "$OS" ;; -m) echo "$ARCH" ;; esac')
         self.stub("curl", """
+            echo called > download-called
             [ "$1 $2 $3 $4 $5 $6" = "-q --proto =https --proto-redir =https -fsSL" ]
             shift 6
             while [ "$1" != -o ]; do shift; done
             [ "$3" = "https://github.com/darkprince558/JEND/releases/latest/download/${3##*/}" ]
             cp "./${3##*/}" "$2"
         """)
+        (self.tools / "real-install").symlink_to(shutil.which("install"))
         self.stub("install", """
             echo called > install-called
             [ "$1 $2" = "-m 0755" ]
             [ "$4" = "${3%/*}/executable" ]
-            cp "$3" "$4"
+            exec real-install "$@"
         """)
 
     def stub(self, name, body):
@@ -65,12 +67,19 @@ class InstallerTest(unittest.TestCase):
         self.assertEqual(marker.exists(), staged or (success and not args))
         self.assertEqual(list(self.tmp.iterdir()), [])
         target = self.root / ".local/bin" if default else self.dest
+        if success and not args:
+            binary = "jend.exe" if os.startswith(("MINGW", "MSYS", "CYGWIN")) else "jend"
+            executable = target / binary
+            self.assertEqual(executable.stat().st_mode & 0o777, 0o755)
+            digest = hashlib.sha256(executable.read_bytes()).hexdigest()
+            self.assertEqual((target / f".{binary}.install-sha256").read_text(), digest + "\n")
         self.assertFalse(any(f.is_dir() for f in target.glob(".jend.*")))
         return result.stdout
 
     def test_web_copy_matches(self):
-        self.assertEqual(INSTALLER.read_bytes(),
-                         (INSTALLER.parents[1] / "web/public/install.sh").read_bytes())
+        for relative in ("web/public/install.sh", "internal/web/dist/install.sh"):
+            with self.subTest(relative=relative):
+                self.assertEqual(INSTALLER.read_bytes(), (INSTALLER.parents[1] / relative).read_bytes())
 
     def release(self, name="jend_Linux_x86_64.tar.gz", data=PAYLOAD):
         path = self.root / name
@@ -143,19 +152,39 @@ class InstallerTest(unittest.TestCase):
             self.assertTrue(target.is_symlink())
 
     def test_invalid_actions_do_nothing(self):
+        self.release()
+        # Supply valid bytes so broken validation cannot pass on a missing download.
         self.run_installer(args=("--uninstall", "other"))
         self.run_installer(arch="i386")
+        self.assertFalse((self.root / "download-called").exists())
         self.assertEqual(list(self.dest.iterdir()), [])
 
-    def test_invalid_manifests_leave_previous_binary_in_place(self):
-        line = self.release()
+    def test_receipt_symlink_does_not_expose_user_file(self):
+        self.release()
         self.run_installer(success=True)
+        receipt = self.dest / ".jend.install-sha256"
+        other = self.root / "unrelated"
+        receipt.rename(other)
+        original = other.read_bytes()
+        receipt.symlink_to(other)
+        self.release(data=b"changed")
+        for args in [(), ("--uninstall",)]:
+            self.run_installer(args=args)
+            self.assertTrue(receipt.is_symlink())
+            self.assertEqual(other.read_bytes(), original)
+            self.assertEqual((self.dest / "jend").read_bytes(), PAYLOAD)
+
+    def test_invalid_manifests_leave_previous_binary_in_place(self):
+        self.release()
+        self.run_installer(success=True)
+        before = {p.name: p.read_bytes() for p in self.dest.iterdir()}
+        line = self.release(data=b"unverified replacement")
         for manifest in ("", line * 2, line.replace(".tar.gz", ".tarXgz"),
                          "invalid" + line[64:], "0" * 64 + line[64:]):
             with self.subTest(manifest=manifest):
                 (self.root / "checksums.txt").write_text(manifest)
                 self.run_installer()
-                self.assertEqual((self.dest / "jend").read_bytes(), PAYLOAD)
+                self.assertEqual({p.name: p.read_bytes() for p in self.dest.iterdir()}, before)
 
     def fail_receipt_move(self):
         (self.tools / "mv").rename(self.tools / "real-mv")
@@ -187,14 +216,22 @@ class InstallerTest(unittest.TestCase):
         self.run_installer()
         self.assertEqual(list(self.dest.iterdir()), [])
 
-    def test_missing_download(self):
+    def test_unusable_release_preserves_previous_install(self):
         self.release()
-        (self.root / "jend_Linux_x86_64.tar.gz").unlink()
-        self.run_installer()
-
-    def test_empty_binary(self):
-        self.release(data=b"")
-        self.run_installer()
+        self.run_installer(success=True)
+        before = {p.name: p.read_bytes() for p in self.dest.iterdir()}
+        for fault in ("missing manifest", "missing archive", "empty binary", "tampered archive"):
+            with self.subTest(fault=fault):
+                self.release(data=b"" if fault == "empty binary" else b"candidate")
+                archive = self.root / "jend_Linux_x86_64.tar.gz"
+                if fault == "missing manifest":
+                    (self.root / "checksums.txt").unlink()
+                elif fault == "missing archive":
+                    archive.unlink()
+                elif fault == "tampered archive":
+                    archive.write_bytes(archive.read_bytes() + b"extra data")
+                self.run_installer()
+                self.assertEqual({p.name: p.read_bytes() for p in self.dest.iterdir()}, before)
 
     @unittest.skipUnless(shutil.which("shasum"), "shasum unavailable")
     def test_shasum_fallback(self):

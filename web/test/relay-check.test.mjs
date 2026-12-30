@@ -40,8 +40,7 @@ test('Tunnel does not wait seven seconds for blocked ports once a relay is ready
   t.mock.timers.tick(290)
   pc.add(relay.replace('12345', '45678'))
   t.mock.timers.tick(110)
-  assert.equal(await answer, pc.localDescription.sdp)
-  assert.match(pc.localDescription.sdp, /45678/)
+  assert.equal(await answer, 'a=ice-options:trickle\r\n' + relay + relay.replace('12345', '45678'))
 })
 
 test('Cancellation discards pending SDP and a completed gather returns immediately', async () => {
@@ -56,6 +55,16 @@ test('Cancellation discards pending SDP and a completed gather returns immediate
 })
 
 test('Relay test never creates a peer if credentials are denied', async (t) => {
-  t.mock.method(globalThis, 'fetch', async () => new Response('', { status: 403 }))
+  const request = t.mock.method(globalThis, 'fetch', async () => new Response('', { status: 403 }))
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'RTCPeerConnection')
+  const peer = t.mock.fn()
+  Object.defineProperty(globalThis, 'RTCPeerConnection', { value: peer, configurable: true })
+  t.after(() => {
+    if (original) Object.defineProperty(globalThis, 'RTCPeerConnection', original)
+    else delete globalThis.RTCPeerConnection
+  })
   assert.equal(await probeRelay('/api/turn', new AbortController()), 'unavailable')
+  assert.equal(request.mock.callCount(), 1)
+  assert.equal(request.mock.calls[0].arguments[0], '/api/turn')
+  assert.equal(peer.mock.callCount(), 0)
 })

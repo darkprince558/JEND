@@ -163,7 +163,6 @@ func TestFileTransfer(t *testing.T)       { roundtrip(t, "東京 é 👋.txt", 4
 func TestEmptyFile(t *testing.T)          { roundtrip(t, "empty.txt", 0) }
 func TestLargeFileTransfer(t *testing.T)  { roundtrip(t, "parallel.bin", 150<<20) }
 func TestBinaryFileTransfer(t *testing.T) { roundtrip(t, "binary.bin", 204801) }
-func TestMP4Transfer(t *testing.T)        { roundtrip(t, "sample.mp4", 1<<20) }
 func TestAuditLog(t *testing.T) {
 	s := roundtrip(t, "audit.txt", 8192)
 	b, err := os.ReadFile(filepath.Join(s.dir, ".jend", "history.jsonl"))
@@ -182,17 +181,13 @@ func TestNoHistory(t *testing.T) {
 		t.Fatal("unexpected history")
 	}
 }
-func TestTextTransfer(t *testing.T) {
+func TestTextTransferWithoutClipboard(t *testing.T) {
 	s := newSession(t)
-	s.send(t, false, "--text", "note 🧭")
-	if !strings.Contains(s.finish(t), "Received Text:\nnote 🧭") {
+	s.send(t, false, "--text", "note 🧭", "--no-clipboard")
+	out := s.finish(t)
+	if !strings.Contains(out, "Received Text:\nnote 🧭") {
 		t.Fatal("text mismatch")
 	}
-}
-func TestNoClipboard(t *testing.T) {
-	s := newSession(t)
-	s.send(t, false, "--text", "local text", "--no-clipboard")
-	out := s.finish(t)
 	if !strings.Contains(out, "Clipboard copy skipped") || strings.Contains(out, "Text copied to clipboard!") {
 		t.Fatal("clipboard policy")
 	}
@@ -216,7 +211,7 @@ func interrupted(t *testing.T, cancelSender bool) {
 	for {
 		paths, _ := filepath.Glob(filepath.Join(s.out, ".jend-*", "data.partial"))
 		if len(paths) == 1 {
-			if st, e := os.Stat(paths[0]); e == nil && st.Size() > 0 {
+			if st, e := os.Stat(paths[0]); e == nil && st.Size() > 0 && st.Size() < 50<<20 {
 				break
 			}
 		}
@@ -241,8 +236,15 @@ func interrupted(t *testing.T, cancelSender bool) {
 		if e := r.Process.Kill(); e != nil {
 			t.Fatal(e)
 		}
-		r.Wait()
-		s.finish(t)
+		if r.Wait() == nil {
+			t.Fatal("interrupted receiver reported success")
+		}
+		if _, err := os.Stat(filepath.Join(s.out, name)); !os.IsNotExist(err) {
+			t.Fatal("interrupted file published")
+		}
+		if !strings.Contains(s.finish(t), "Resuming from ") {
+			t.Fatal("receiver restarted from zero instead of resuming")
+		}
 		s.compare(t, name)
 	}
 }

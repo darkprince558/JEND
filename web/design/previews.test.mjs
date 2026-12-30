@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { cards } from './cards.mjs'
@@ -47,7 +48,9 @@ for (const [key, { path, title }] of Object.entries(cards)) {
     const png = readFileSync(new URL(url.pathname.slice(1), dist))
     assert.ok(png.length < 400 * 1024)
     assert.deepEqual([png.readUInt32BE(16), png.readUInt32BE(20)], [1200, 630])
-    assert.ok(!assets.has(url.pathname))
-    assets.add(url.pathname)
+    const digest = createHash('sha256').update(png).digest('hex')
+    assert.equal(url.pathname, '/share/' + key + '-' + digest.slice(0, 12) + '.png')
+    assert.ok(!assets.has(digest), 'Different routes must not reuse the same preview image')
+    assets.add(digest)
   })
 }

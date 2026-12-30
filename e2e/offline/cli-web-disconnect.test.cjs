@@ -46,9 +46,9 @@ for (const lost of ['signaling', 'data']) {
               channel.addEventListener(
                 'message',
                 () => {
-                  window.closedAfterMetadata = true
                   socket.close()
                   if (lost === 'data') channel.close()
+                  window.closedAfterMetadata = { socket, channel }
                 },
                 { once: true },
               )
@@ -90,9 +90,17 @@ for (const lost of ['signaling', 'data']) {
       assert.ok(code)
       await page.goto(base + '/receive#code=' + code)
       await page.getByRole('button', { name: 'Join transfer' }).click()
-      await page.waitForFunction(() => window.closedAfterMetadata)
+      await page.waitForFunction(
+        (lost) => {
+          const state = window.closedAfterMetadata
+          return state?.socket.readyState === WebSocket.CLOSED &&
+            (lost !== 'data' || state.channel.readyState === 'closed')
+        },
+        lost,
+      )
       if (lost === 'data') {
-        assert.notEqual(await exit, 0)
+        assert.equal(await exit, 1)
+        assert.match(out, /closed before receipt|data channel.*closed/i)
         assert.doesNotMatch(out, /confirmed receipt|deadline exceeded/)
         return
       }

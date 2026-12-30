@@ -1,5 +1,5 @@
 #Requires -Version 7
-param([ValidatePattern('^\d+\.\d+\.\d+$')][string]$Version = '2.9.0')
+param([Parameter(Mandatory)][ValidatePattern('^\d+\.\d+\.\d+$')][string]$Version)
 
 $ErrorActionPreference = 'Stop'
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or
@@ -63,6 +63,10 @@ try {
     Invoke-TestGit -C $bucket checkout --quiet --detach $latest
     Invoke-TestScoop update jend
     Assert-JendVersion $Version
+    if ([version]$Version -ge [version]'2.11.0') {
+        & python "$PSScriptRoot/test_connectivity.py" loopback $shim
+        if ($LASTEXITCODE -ne 0) { throw 'Scoop shim failed to transfer a file.' }
+    }
     Invoke-TestScoop uninstall jend
     foreach ($path in @($shim, "$env:SCOOP\shims\jend.shim", "$env:SCOOP\apps\jend")) {
         if (Test-Path -LiteralPath $path) { throw "Scoop left behind $path" }

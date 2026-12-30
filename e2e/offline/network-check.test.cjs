@@ -20,6 +20,7 @@ test(
     await p.addInitScript(() => {
       const Socket = window.WebSocket
       window.checks = []
+      window.probeSends = 0
       window.WebSocket = class extends Socket {
         constructor(url, ...args) {
           const path = new URL(url).pathname
@@ -29,14 +30,18 @@ test(
           if (signal) window.checks.push(this)
         }
         send(data) {
-          if (window.checks.includes(this)) throw new Error('The check must not send a message')
+          if (window.checks.includes(this)) {
+            window.probeSends++
+            throw new Error('The check must not send a message')
+          }
           super.send(data)
         }
       }
     })
     p.on('pageerror', (error) => calls.push(error.message))
     p.on('request', (request) => {
-      if (new URL(request.url()).pathname === '/api/turn') calls.push('Requested TURN credentials')
+      if (['/api/turn', '/turn-auth'].includes(new URL(request.url()).pathname))
+        calls.push('Requested TURN credentials')
     })
     await p.goto(base)
     const more = p.getByLabel('More options')
@@ -72,6 +77,7 @@ test(
     assert.equal(await p.evaluate(() => window.checks.length), 2)
     await button('Close').click()
     await dialog.waitFor({ state: 'hidden' })
+    assert.equal(await p.evaluate(() => window.probeSends), 0)
     assert.deepEqual(calls, [])
   },
 )

@@ -26,7 +26,7 @@ Have an idea for a new feature? We'd love to hear it. Please open an issue outli
 1. Fork the repo and create your branch from `main`.
 2. If you've added code that should be tested, add unit, or e2e tests.
 3. If you've changed APIs or commands, update the documentation.
-4. Ensure the test suite passes (`make test`).
+4. Run `make test` and [the browser suite](e2e/offline/README.md). For connectivity changes, see [the live check and release gates](docs/RELEASE_CHECKS.md).
 5. Ensure your code passes the linter (`make lint`).
 6. Issue that pull request!
 

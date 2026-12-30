@@ -1,0 +1,27 @@
+name: Hosted native transfer
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '17 13 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  transfer:
+    if: github.repository == 'darkprince558/JEND' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+        with:
+          go-version-file: go.mod
+      - name: Require hosted pairing, TURN, authentication, receipt and exact bytes
+        run: |
+          go build -mod=readonly -o "$RUNNER_TEMP/jend" ./cmd/jend
+          python3 scripts/test_connectivity.py live "$RUNNER_TEMP/jend"

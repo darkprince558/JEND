@@ -11,98 +11,83 @@ import (
 )
 
 func TestCompressPath(t *testing.T) {
-	// Setup Test Directory
-	testDir := t.TempDir()
-
-	// Create some files
-	err := os.Mkdir(filepath.Join(testDir, "subdir"), 0755)
-	if err != nil {
+	dir := filepath.Join(t.TempDir(), "photos")
+	if err := os.MkdirAll(filepath.Join(dir, "subdir"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	err = os.WriteFile(filepath.Join(testDir, "file1.txt"), []byte("hello"), 0644)
-	if err != nil {
-		t.Fatal(err)
-	}
-	err = os.WriteFile(filepath.Join(testDir, "subdir", "file2.txt"), []byte("world"), 0644)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	// Test Tar.gz Compression
-	tarPath, err := CompressPath(testDir, "tar.gz")
-	if err != nil {
-		t.Fatalf("CompressPath(tar.gz) failed: %v", err)
-	}
-	defer os.Remove(tarPath) //nolint:errcheck
-
-	// Verify Tar integrity
-	f, err := os.Open(tarPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer f.Close() //nolint:errcheck
-	gzr, err := gzip.NewReader(f)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer gzr.Close() //nolint:errcheck
-	tr := tar.NewReader(gzr)
-
-	foundFile1 := false
-	foundFile2 := false
-
-	for {
-		header, err := tr.Next()
-		if err == io.EOF {
-			break
-		}
-		if err != nil {
+	for path, data := range map[string]string{"image.jpg": "original", "subdir/image.jpg": "edited"} {
+		if err := os.WriteFile(filepath.Join(dir, path), []byte(data), 0600); err != nil {
 			t.Fatal(err)
 		}
-		// Expect names like "subdir/file2.txt" inside because CompressPath uses relative path
-		// Verify expected path structure (should be relative to base dir)
-
-		t.Logf("Tar Entry: %s", header.Name)
-		if filepath.Base(header.Name) == "file1.txt" {
-			foundFile1 = true
-		}
-		if filepath.Base(header.Name) == "file2.txt" {
-			foundFile2 = true
-		}
 	}
-
-	if !foundFile1 || !foundFile2 {
-		t.Errorf("Tar missing files. Found1: %v, Found2: %v", foundFile1, foundFile2)
-	}
-
-	// Test Zip Compression
-	zipPath, err := CompressPath(testDir, "zip")
-	if err != nil {
-		t.Fatalf("CompressPath(zip) failed: %v", err)
-	}
-	defer func() { _ = os.Remove(zipPath) }()
-
-	// Verify Zip Integrity
-	zr, err := zip.OpenReader(zipPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer zr.Close() //nolint:errcheck
-
-	foundFile1 = false
-	foundFile2 = false
-
-	for _, f := range zr.File {
-		t.Logf("Zip Entry: %s", f.Name)
-		if filepath.Base(f.Name) == "file1.txt" {
-			foundFile1 = true
-		}
-		if filepath.Base(f.Name) == "file2.txt" {
-			foundFile2 = true
-		}
-	}
-
-	if !foundFile1 || !foundFile2 {
-		t.Errorf("Zip missing files. Found1: %v, Found2: %v", foundFile1, foundFile2)
+	for _, format := range []string{"zip", "tar.gz"} {
+		t.Run(format, func(t *testing.T) {
+			path, err := CompressPath(dir, format)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = os.Remove(path) }()
+			// A basename count misses flattened folders, duplicates and corrupt payloads.
+			want := map[string]string{"photos/image.jpg": "original", "photos/subdir/image.jpg": "edited"}
+			check := func(name string, r io.Reader) {
+				t.Helper()
+				data, err := io.ReadAll(r)
+				expected, ok := want[name]
+				if err != nil || !ok || string(data) != expected {
+					t.Fatalf("unexpected archive member %q = %q (%v)", name, data, err)
+				}
+				delete(want, name)
+			}
+			if format == "zip" {
+				zr, err := zip.OpenReader(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer zr.Close()
+				for _, member := range zr.File {
+					if member.FileInfo().IsDir() {
+						continue
+					}
+					r, err := member.Open()
+					if err != nil {
+						t.Fatal(err)
+					}
+					check(member.Name, r)
+					if err := r.Close(); err != nil {
+						t.Fatal(err)
+					}
+				}
+			} else {
+				file, err := os.Open(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer file.Close()
+				gz, err := gzip.NewReader(file)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer gz.Close()
+				tr := tar.NewReader(gz)
+				for {
+					member, err := tr.Next()
+					if err == io.EOF {
+						break
+					}
+					if err != nil {
+						t.Fatal(err)
+					}
+					if !member.FileInfo().IsDir() {
+						check(member.Name, tr)
+					}
+				}
+				if _, err := io.Copy(io.Discard, gz); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if len(want) != 0 {
+				t.Fatalf("missing archive members %v", want)
+			}
+		})
 	}
 }

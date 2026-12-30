@@ -1,5 +1,11 @@
 name: Published CLI lifecycle
 on:
+  workflow_call:
+    inputs:
+      tag:
+        description: Stable tag published by the release workflow
+        required: true
+        type: string
   workflow_dispatch:
     inputs:
       tag:
@@ -26,17 +32,27 @@ jobs:
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
         with:
           go-version: stable
-      - name: Install, upgrade, compare and uninstall release binaries
+      - name: Validate stable release identifier
+        id: tag
         shell: bash
+        run: |
+          [[ "$TAG" =~ ^v([0-9]+)\.([0-9]+)\.[0-9]+$ ]] || exit 1
+          if (( 10#${BASH_REMATCH[1]} > 2 || (10#${BASH_REMATCH[1]} == 2 && 10#${BASH_REMATCH[2]} >= 11) )); then
+            echo 'HAS_LOOPBACK=true' >> "$GITHUB_ENV"
+          fi
+      - name: Install, transfer, upgrade, compare and uninstall release binaries
+        shell: bash
+        env:
+          JEND_VERIFY_LIVE: ${{ github.event_name == 'push' && runner.os == 'Linux' && '1' || '0' }}
         run: python3 scripts/test_release.py "$TAG"
       - name: Test Scoop lifecycle
-        if: runner.os == 'Windows' && !cancelled()
+        if: runner.os == 'Windows' && !cancelled() && steps.tag.outcome == 'success'
         shell: pwsh
         env:
           RUNNER_ENVIRONMENT: ${{ runner.environment }}
         run: ./scripts/test_scoop.ps1 -Version ($env:TAG.TrimStart('v'))
       - name: Test Homebrew lifecycle
-        if: runner.os == 'macOS' && !cancelled()
+        if: runner.os == 'macOS' && !cancelled() && steps.tag.outcome == 'success'
         env:
           HOMEBREW_NO_AUTO_UPDATE: '1'
           HOMEBREW_NO_INSTALL_CLEANUP: '1'
@@ -47,17 +63,19 @@ jobs:
           previous=8011960397707142eacc4fcf84e23b965be017a3
           git -C "$repo" fetch origin "$previous"
           git -C "$repo" checkout --detach "$previous"
+          if brew help trust >/dev/null 2>&1; then brew trust --formula darkprince558/tap/jend; fi
           brew install darkprince558/tap/jend
           jend version | grep -Fx 'JEND v2.8.1'
           git -C "$repo" checkout --detach "$latest"
           brew upgrade darkprince558/tap/jend
           jend version | grep -Fx "JEND $TAG"
+          if [[ "$HAS_LOOPBACK" == true ]]; then python3 scripts/test_connectivity.py loopback "$(command -v jend)"; fi
           # The isolated runner intentionally kept both kegs to exercise upgrades.
           brew uninstall --force jend
           test ! -d "$(brew --cellar)/jend"
           if command -v jend; then exit 1; fi
       - name: Test Debian package lifecycle
-        if: runner.os == 'Linux' && !cancelled()
+        if: runner.os == 'Linux' && !cancelled() && steps.tag.outcome == 'success'
         run: |
           for version in 2.8.1 "${TAG#v}"; do
             pkg="jend_${version}_linux_amd64.deb"
@@ -67,5 +85,6 @@ jobs:
             sudo dpkg -i "$pkg"
             jend version | grep -Fx "JEND v$version"
           done
+          if [[ "$HAS_LOOPBACK" == true ]]; then python3 scripts/test_connectivity.py loopback /usr/bin/jend; fi
           sudo dpkg -r jend
           test ! -e /usr/bin/jend
