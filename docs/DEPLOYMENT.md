@@ -99,3 +99,11 @@ Set the production-only secrets `JEND_TURN_KEY_ID` and `JEND_TURN_SECRET` to the
 The endpoint allows up to 60 credential requests per client IP per minute, 300 per minute overall and 2,000 per day. These limits use shared Redis counters when configured and per-process counters in local development. Redis errors with a configured URL stop new grants. The counters limit credentials, not bytes. Monitor account-wide Realtime traffic separately. Disable issuance by removing the key from the provider and the deployment, then redeploy.
 
 WebRTC CLI tests can set `JEND_RELAY_ONLY=true` and override the issuer with `JEND_TURN_AUTH_URL` on HTTPS or loopback. Direct QUIC and S3 transfers have separate infrastructure. The relay transports encrypted packets and cannot make a connection through a network that denies all supported transports.
+
+## One-time HTTPS links
+
+Deploy the same-origin `POST /api/drop` function with the web client. Set the server-only `JEND_REDIS_URL` to a shared TLS Redis endpoint supporting Lua and binary hash fields. No local memory fallback is used. Disable request-body logging. A JSON POST of `{"op":"check"}` tests reachability without a transfer. It cannot establish that larger requests or uploads will succeed.
+
+Clients generate a random link key and encrypt metadata and 256 KiB chunks with AES-256-GCM. The URL fragment carries the key. The endpoint receives ciphertext, transfer size, an opaque ID and action-specific capabilities. Clients verify the plaintext SHA-256 and the sender checks a keyed receipt. The active payload expires after five minutes or is removed upon acknowledgement or cancellation. Service providers may keep operational logs or backups. The web flow relies on trusted site code and private link sharing.
+
+To bound usage, the endpoint reserves bytes when a transfer starts, with a 64 KiB minimum. Cancellations still count. Limits per 24-hour counter window are 24 MiB and 96 starts per IP, 64 MiB and 512 starts across the service, and 96 MiB of encrypted reads including retries. Minute limits are 360 requests per IP and 1,800 overall. Shared school or office addresses can reach these limits together. Monitor provider quotas separately. The limits do not cap all requests, infrastructure costs or other Redis consumers.

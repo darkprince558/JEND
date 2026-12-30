@@ -16,6 +16,8 @@ const pages = new Map([
 export function jendLink(input: string) {
   const href = input.trim()
   if (href.length > 128) return
+  if (/^https:\/\/(?:www\.)?jend\.app\/receive#drop=[\w-]{22}\.[\w-]{43}$/.test(href))
+    return { title: 'Private transfer', href, path: '/receive' }
   const match = /^https:\/\/(?:www\.)?jend\.app(\/[a-z-]*)?(?:([?#])code=([a-zA-Z0-9-]+))?$/.exec(
     href,
   )

@@ -54,3 +54,16 @@ To advertise TURN over TLS, configure the credential service with `TURN_TLS_URI=
 Tag the tested main commit with an annotated stable version. The release workflow checks the installer copies, runs tests, builds the packages, verifies twelve SHA-256 entries, attests the packages, publishes the GitHub release and updates Homebrew and Scoop in one tap commit. The tap credential is scoped to that final step. Winget and AUR submissions are outside this workflow.
 
 Download the published release into an empty directory and run `python3 scripts/verify_release.py DIRECTORY v2.9.0` from the repository. Verify the build provenance of each package with `gh attestation verify FILE --repo darkprince558/JEND`. After both package manifests are public, run `gh workflow run verify-release.yml -f tag=v2.9.0` for isolated Windows, Linux and macOS checks. Use the actual release tag in all commands. The fixture starts from v2.8.1 and tests the new built-in updater separately using an older version label.
+
+## One-time HTTPS links
+
+Use an isolated disposable Redis or Valkey instance on loopback port 16847. Install web dependencies and Playwright with Chromium, then run these commands from the repository root in separate terminals.
+
+```sh
+JEND_REDIS_URL=redis://127.0.0.1:16847 node --input-type=module -e "import http from 'node:http';import drop from './web/api/drop.js';http.createServer(drop).listen(18749,'127.0.0.1')"
+(cd web && DISABLE_HMR=true JEND_TEST_DROP=1 npm run dev -- --host 127.0.0.1 --port 18745 --strictPort)
+go build -o ./bin/jend-dev ./cmd/jend
+JEND_TEST_DROP=1 JEND_TEST_REDIS_URL=redis://127.0.0.1:16847 JEND_TEST_BIN="$PWD/bin/jend-dev" JEND_TEST_URL=http://127.0.0.1:18745 node --test web/test/drop-api.test.mjs web/test/https-drop.test.mjs e2e/offline/https-drop.test.cjs
+```
+
+Repeat with `JEND_DROP_BROWSER=webkit` and `JEND_DROP_BROWSER=firefox` after installing those engines. The browser tests remove WebRTC and WebSockets, check file bytes and text, exercise both CLI directions and verify that consent, cancellation, link reuse and an HTTPS denial behave correctly. Real managed network policies still require separate testing.

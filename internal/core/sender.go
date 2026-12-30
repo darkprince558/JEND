@@ -32,6 +32,16 @@ import (
 )
 
 type loopbackKey struct{}
+type approveKey struct{}
+type approvedPeerKey struct{}
+
+var errSenderDeclined = errors.New("sender declined transfer")
+
+// WithSenderApproval requests one decision for each authenticated QUIC
+// connection. Parallel streams on the same connection share that decision.
+func WithSenderApproval(ctx context.Context, ask func(context.Context) bool) context.Context {
+	return context.WithValue(ctx, approveKey{}, ask)
+}
 
 // Loopback restricts a native sender to this computer and disables advertising.
 func Loopback(ctx context.Context) context.Context {
@@ -392,6 +402,27 @@ func RunSender(ctx context.Context, p *tea.Program, role ui.Role, filePath, text
 		var transferDone bool
 		acceptCtx, cancelAccept := context.WithCancel(ctx)
 		var firstErr error
+		peerCtx := ctx
+		if ask, ok := ctx.Value(approveKey{}).(func(context.Context) bool); ok {
+			decision := sync.OnceValue(func() bool {
+				wait, cancel := context.WithTimeout(ctx, time.Minute)
+				defer cancel()
+				stop := context.AfterFunc(conn.Context(), cancel)
+				defer stop()
+				if p == nil {
+					return ask != nil && ask(wait) && wait.Err() == nil
+				}
+				response := make(chan bool, 1)
+				p.Send(ui.RequestApprovalMsg{Name: filepath.Base(fileName), Size: fileSize, Resp: response})
+				select {
+				case yes := <-response:
+					return yes && wait.Err() == nil
+				case <-wait.Done():
+					return false
+				}
+			})
+			peerCtx = context.WithValue(ctx, approvedPeerKey{}, decision)
+		}
 		stopConn := context.AfterFunc(ctx, func() { _ = conn.CloseWithError(1, "transfer cancelled") })
 
 		for {
@@ -414,10 +445,10 @@ func RunSender(ctx context.Context, p *tea.Program, role ui.Role, filePath, text
 					}
 				}()
 
-				done, sendErr := handleConnection(ctx, s, file, isText, fileName, code, fileHash, currentOffset, fileSize, startTime, startModTime, sendMsg, false, pair != nil && first)
+				done, sendErr := handleConnection(peerCtx, s, file, isText, fileName, code, fileHash, currentOffset, fileSize, startTime, startModTime, sendMsg, false, pair != nil && first)
 				// A range stream completes only its own slice. The original
 				// stream signals completion after the receiver verifies the file.
-				if first && sendErr != nil && (pair != nil || errors.Is(sendErr, errPeerDeclined)) {
+				if first && sendErr != nil && (pair != nil || errors.Is(sendErr, errPeerDeclined) || errors.Is(sendErr, errSenderDeclined)) {
 					firstErr = sendErr
 					cancelAccept()
 					_ = conn.CloseWithError(1, "transfer failed")
@@ -485,6 +516,18 @@ func handleConnection(
 		sendMsg(ui.StatusMsg("Authenticated! Connection Encrypted."))
 	}
 
+	if allow, ok := ctx.Value(approvedPeerKey{}).(func() bool); ok && !allow() {
+		// An unannounced close looks like a network outage and starts retries.
+		// Give the peer time to read our authenticated refusal before QUIC teardown.
+		if secure, ok := stream.(*SecureStream); ok {
+			if control, ok := secure.rw.(interface{ SetDeadline(time.Time) error }); ok && control.SetDeadline(time.Now().Add(750*time.Millisecond)) == nil {
+				if protocol.EncodeHeader(stream, protocol.TypeCancel, 0) == nil {
+					_, _ = secure.rw.Read(make([]byte, 1))
+				}
+			}
+		}
+		return false, errSenderDeclined
+	}
 	// File hash is pre-computed in RunSender before accepting connections
 	// to avoid QUIC idle timeout during hashing of large files
 

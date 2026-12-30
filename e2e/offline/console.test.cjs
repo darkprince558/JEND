@@ -140,7 +140,7 @@ test('console keeps a file and a live invitation across navigation', {
   assert.equal(download.suggestedFilename(), name)
   assert.deepEqual(await readFile(await download.path()), buffer)
   await openTab(device, 'Send')
-  await pane(device).getByText('Received in the other browser').waitFor()
+  await pane(device).getByText('Received on the other device').waitFor()
 })
 
 test('leaving Send releases the camera until the user resumes', {
@@ -197,7 +197,7 @@ test('phone console reaches every tab, isolates drafts and receives a web note',
   await pane(device).getByLabel('Transfer code').fill(base + '/receive#code=' + code)
   await button(pane(device), 'Join transfer').tap()
   await button(pane(device), 'Copy text').waitFor()
-  await peer.getByText('Received in the other browser').waitFor()
+  await peer.getByText('Received on the other device').waitFor()
   assert.equal(await pane(device).locator('pre').innerText(), note)
   assert.equal(await copy(device, 'Copy text'), note)
   await button(pane(device), 'Done').tap()

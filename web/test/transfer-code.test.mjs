@@ -18,8 +18,18 @@ test('case-sensitive CLI rooms survive browser links and the web terminal', () =
   assert.equal(webCodeFromLink('/receive', '?code=Abc39Z&code=BAD123'), '')
   assert.equal(webCodeFromLink('/u/token', '?code=Abc39Z'), '')
 })
-test('generated web room codes have exactly six accepted characters', () => {
-  for (let n = 0; n < 100; n++) assert.equal(isWebCode(makeWebCode()), true)
+test('new transfers default to eight characters and high security uses exact mixed case', () => {
+  for (let n = 0; n < 100; n++) {
+    const standard = makeWebCode()
+    assert.match(standard, /^[A-Z2-9]{8}$/)
+    assert.ok(isWebCode(standard.toLowerCase()))
+    const secure = makeWebCode(true)
+    assert.match(secure, /^[A-Za-z2-9]{24}$/)
+    assert.match(secure, /[a-z]/)
+    assert.match(secure, /[A-Z]/)
+    assert.equal(receiveArgument(secure), secure)
+    assert.ok(!isWebCode(secure.slice(1)))
+  }
 })
 
 import { roomInput } from '../src/lib/transferCode.ts'

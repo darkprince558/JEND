@@ -70,6 +70,7 @@ var configShowCmd = &cobra.Command{
 			os.Exit(1)
 		}
 		fmt.Println("Current Configuration:")
+		showTransferSettings(cfg)
 		fmt.Println("----------------------")
 		if cfg.RelayURL == "" {
 			fmt.Println("Relay: Default (AWS/Internal)")
@@ -231,6 +232,7 @@ var configClearColorsCmd = &cobra.Command{
 
 func init() {
 	rootCmd.AddCommand(configCmd)
+	configCmd.AddCommand(transferSettings())
 	configCmd.AddCommand(configSetRelayCmd)
 	configCmd.AddCommand(configClearCmd)
 	configCmd.AddCommand(configShowCmd)

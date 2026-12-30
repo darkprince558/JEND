@@ -62,6 +62,8 @@ test(
     await more.click()
     await button('Check connection').click()
     await dialog.getByText('Unreachable').waitFor()
+    if (process.env.JEND_TEST_DROP === '1')
+      await dialog.getByText('Accessible', { exact: true }).waitFor()
     await p.evaluate(() => {
       window.blockSignal = false
     })

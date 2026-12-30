@@ -38,6 +38,17 @@
 
 Share the code privately. Unused codes expire in four minutes. If someone has already joined, start a new transfer for the next person.
 
+### On restricted Wi-Fi
+
+If a code won’t connect, use an encrypted HTTPS link where file sharing is permitted. You can also start here without trying a code first.
+
+1. Choose a file, photo, scan or text in [Transfer](https://www.jend.app/). Select **Use HTTPS → Create private link**.
+2. Scan the QR code or send the link privately. On the other device, choose **Receive securely**, then save or copy the result.
+
+The first person with the link can claim it. The key travels in the link. JEND temporarily holds encrypted data for up to five minutes and removes the payload on receipt or cancellation. Keep the sending tab open to see confirmation. The receiver still needs to save the file.
+
+**One recipient · up to 8 MiB · no WebRTC, TURN or WebSockets required.** Use the default transfer settings. Approval, custom expiry and forced routes stay with code transfers. Chat, Tunnel and live phone pairing still need their usual connections. HTTPS access and [service limits](docs/DEPLOYMENT.md#one-time-https-links) apply.
+
 ### Retro console
 
 The [retro console](https://www.jend.app/console) accepts the same code. Press <kbd>B</kbd> to receive, or type `receive` followed by the code and press <kbd>Enter</kbd>. Here’s the other end of the transfer above.
@@ -73,7 +84,7 @@ Scan once and keep sending. To start on your phone without pairing, open [Send](
 - Imported PDFs become image-only documents. Text selection, working links, interactive forms and digital signatures are lost. Use up to 32 pages and 32 MiB. Fonts and annotations may look different.
 - Visible faces, handwriting, addresses and other identifying content remain. The option applies to file contents and names. It does not hide network traffic or destination details.
 
-**Checking your network?** Open **… → Check connection** on both devices. The first check measures the connection to JEND’s server. Choose **Test relay** to check whether this device can reach a TURN relay without joining a room or sending a file. Chat and Tunnel need both checks to pass on both devices. Longer transfers show a speed graph and the route when available. Wait for the receipt before closing the tab.
+**Checking your network?** Open **… → Check connection** on both devices. The first check measures the signaling connection and tests the HTTPS endpoint without uploading a file. Choose **Test relay** to check whether this device can reach a TURN relay without joining a room or sending a file. Chat and Tunnel need both checks to pass on both devices. Longer transfers show a speed graph and the route when available. Wait for the receipt before closing the tab.
 
 **If a tab reloads**, phone pairing tries to reconnect for 25 seconds. Chat and Tunnel can rejoin within 30 seconds while the invite is open and a previous participant remains. Recovery uses temporary connection details in that tab. Save received items before reloading. Unsent drafts and received files in the reloaded tab are cleared. For a one-off transfer, select the content again and share a fresh code.
 
@@ -100,7 +111,7 @@ Switch between **Transfer**, **Tunnel**, **Chat** and **Nearby** without losing 
 - **Larger single files** need a direct connection and a desktop Chrome or Edge receiver. Choose where to save first. JEND streams to disk and confirms the completed write. An interrupted browser transfer restarts from the beginning. For resumable or terabyte-scale transfers, see [large files](docs/LARGE_TRANSFERS.md).
 - **Folders and batches** support up to 2,000 files and 128 MiB total. ZIPs preserve paths and omit empty folders.
 - **Transfer → Text** supports up to 48,000 UTF-8 bytes. New Chat and Tunnel rooms stream attachments to disk or browser storage, with no cumulative attachment cap.
-- **School or work Wi-Fi** can block direct connections. For eligible transfers, JEND can relay encrypted WebRTC traffic through Cloudflare TURN over TLS on port 443. Some networks allow web pages but block WebSockets or TURN. A relay check can confirm access from one device, but only a completed transfer confirms the whole route. If both routes are blocked, use another approved network or ask your administrator.
+- **School or work Wi-Fi** can block direct connections. For eligible transfers, JEND can relay encrypted WebRTC traffic through Cloudflare TURN over TLS on port 443. Some networks allow web pages but block WebSockets or TURN. A relay check can confirm access from one device, but only a completed transfer confirms the whole route. If code transfers fail, try [an HTTPS link](#on-restricted-wi-fi). If JEND or uploads are blocked, ask your administrator.
 
 </details>
 
@@ -245,7 +256,8 @@ Use `--yes` only when you trust the sender. Direct headless receives skip the in
 
 The following guidance applies to the current checkout. Check the receiving client and service configuration before using an older release.
 
-- **Browser sharing** uses WebRTC. `jend send --web report.pdf` requires the browser and CLI to use the same WebSocket signaling service. Enter the six-character code exactly as printed. Cloud QR (`--qr-mode cloud`) uses separate infrastructure and requires a compatible hosted client.
+- **HTTPS links** work between browsers and the [CLI built from this checkout](docs/CLI_REFERENCE.md#one-time-https-links). The packaged v2.11.0 CLI predates this feature.
+- **Browser code sharing** uses WebRTC. `jend send --web report.pdf` requires the browser and CLI to use the same WebSocket signaling service. Use the eight-character code in either case or select High security for an exact 24-character code with sender approval. See [transfer settings](docs/CLI_REFERENCE.md#transfer-security). Cloud QR (`--qr-mode cloud`) uses separate infrastructure and requires a compatible hosted client.
 - **Direct CLI transfers** use QUIC. See [native connectivity](docs/NATIVE_CONNECTIVITY.md) for discovery, connection paths and relay requirements.
 - **S3 delivery** uses `jend send --s3 data.tar.gz` with configured storage and compatible clients on both sides. The receiver writes a receipt after saving. The pickup window is ten minutes. Anyone holding the private `s3v1-` code can read the file and authenticate a receipt.
 - **Local testing** — Follow the [release checks](docs/RELEASE_CHECKS.md) to run a local browser pair, test CLI interoperability and review outstanding device checks.

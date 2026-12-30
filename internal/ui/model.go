@@ -290,6 +290,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, tea.Batch(cmdTotal, cmdFile)
 
 	case DetailedErrorMsg:
+		// An unrelated discovery failure must not hide an approval prompt.
+		if m.State == StateConfirm && msg.Level != LevelFatal {
+			return m, nil
+		}
 		m.Err = msg.Err
 		m.ErrLevel = msg.Level
 		m.State = StateError
@@ -437,6 +441,9 @@ func (m Model) View() string {
 	case StateConfirm:
 		banner := RenderBanner()
 		header := SectionHeaderStyle.Render("INCOMING FILE")
+		if m.Role == RoleSender {
+			header = SectionHeaderStyle.Render("APPROVE RECEIVER")
+		}
 
 		nameRow := lipgloss.JoinHorizontal(lipgloss.Top,
 			ConfirmLabelStyle.Render("Name"),
@@ -452,6 +459,9 @@ func (m Model) View() string {
 
 		prompt := lipgloss.NewStyle().Foreground(ColorAccent).Bold(true).Render("Accept? (y/n)")
 
+		if m.Role == RoleSender {
+			prompt = lipgloss.NewStyle().Foreground(ColorAccent).Bold(true).Render("Send to this receiver? (y/n)")
+		}
 		content = lipgloss.JoinVertical(lipgloss.Center,
 			banner,
 			"",

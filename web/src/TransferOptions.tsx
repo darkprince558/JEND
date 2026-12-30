@@ -94,7 +94,9 @@ function summary({ mode, policy: p, pack, photo, files }: Props) {
   if (mode === 'send') {
     if (p.shares > 1) parts.push(p.shares + ' shares')
     if (p.expires !== defaults.expires) parts.push(p.expires + 's')
-    if (p.words) parts.push('Words')
+    if (p.codeStyle === 'words') parts.push('Words')
+    if (p.codeStyle === 'secure') parts.push('High security')
+    else if (p.requireApproval) parts.push('Approval')
     if (files.length && photo.format !== 'original') parts.push(photo.format.toUpperCase())
     if (files.length && (pack.zip || pack.name || pack.level !== undefined)) parts.push('ZIP')
   } else {
@@ -298,10 +300,30 @@ function Settings({
                   <Choices
                     title="Code style"
                     icon={<KeyRound />}
-                    selected={p.words ? 'words' : 'short'}
-                    values={{ short: '6 characters', words: '3 words' }}
-                    change={(v) => set({ ...p, words: v === 'words' })}
+                    selected={p.codeStyle}
+                    values={{ standard: '8 characters', words: '3 words', secure: 'High security' }}
+                    change={(v) => set({ ...p, codeStyle: v as Policy['codeStyle'] })}
                   />
+                  <label className="opt-inline">
+                    <span>
+                      <span className="opt-caption">
+                        <ShieldCheck />
+                        Sender approval
+                      </span>
+                      <small>
+                        {p.codeStyle === 'secure'
+                          ? 'Required with 24 case-sensitive characters.'
+                          : 'Check each request before sending.'}
+                      </small>
+                    </span>
+                    <input
+                      type="checkbox"
+                      aria-label="Sender approval"
+                      checked={p.codeStyle === 'secure' || p.requireApproval}
+                      disabled={p.codeStyle === 'secure'}
+                      onChange={(e) => set({ ...p, requireApproval: e.target.checked })}
+                    />
+                  </label>
                 </>
               ) : (
                 <>

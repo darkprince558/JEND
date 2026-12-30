@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"log"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/gorilla/websocket"
@@ -74,6 +75,10 @@ func (c *Client) readPump() {
 			continue
 		}
 
+		if len(msg.Room) == 8 && (msg.Mode == "transfer" || c.mode == "transfer") && validRoom.MatchString(msg.Room) {
+			msg.Room = strings.ToUpper(msg.Room)
+		}
+		approval := c.mode == "transfer" && c.intent == "create" && (msg.Type == "approval-pending" || msg.Type == "approval-declined")
 		if msg.Type == "join" {
 			if c.room != "" || !validRoom.MatchString(msg.Room) {
 				return
@@ -81,7 +86,7 @@ func (c *Client) readPump() {
 			c.room = msg.Room
 			c.intent, c.mode = msg.Intent, msg.Mode
 			c.hub.join <- c
-		} else if c.room != "" && msg.Room == c.room && (msg.Type == "offer" || msg.Type == "answer" || msg.Type == "candidate") {
+		} else if c.room != "" && msg.Room == c.room && (msg.Type == "offer" || msg.Type == "answer" || msg.Type == "candidate" || approval) {
 			// Broadcast message to other peer in the room
 			c.hub.broadcast <- BroadcastMsg{
 				Sender: c,

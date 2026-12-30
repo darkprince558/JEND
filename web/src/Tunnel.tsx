@@ -1,6 +1,7 @@
 import { MetadataOption } from './MetadataOption'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
+  SlidersHorizontal,
   ArrowDown,
   ArrowUp,
   CirclePlus,
@@ -21,6 +22,8 @@ import { useRoom, makeRoom, parseInvite, type Invite } from './useRoom'
 import { forgetRoom, readRoom, rememberRoom } from './roomReload'
 import type { Entry } from './lib/pipe'
 import './tunnel.css'
+import { TunnelSettings } from './TunnelSettings'
+import { tunnelDefaults } from './lib/tunnelPrefs'
 
 function Sprite({ seed }: { seed: string }) {
   let n = 0
@@ -226,6 +229,9 @@ export default function Tunnel({ chat = false, embedded = false, initialCode }: 
   const [input, setInput] = useState(
     () => initialCode ?? (embedded ? '' : parseInvite(location.href, chat)),
   )
+  const [prefs, setPrefs] = useState(tunnelDefaults)
+  const [settings, setSettings] = useState(false)
+  const [closed, setClosed] = useState(false)
   const [issue, setIssue] = useState('')
   const [removeMetadata, setRemoveMetadata] = useState(false)
   const [preparing, setPreparing] = useState(false)
@@ -262,7 +268,35 @@ export default function Tunnel({ chat = false, embedded = false, initialCode }: 
     pending,
     decide,
     reloadToken,
+    capacity,
+    configure,
   } = useRoom(invite, chat)
+  useEffect(() => {
+    if (!expiresAt || chat) return
+    const timer = setTimeout(() => setClosed(true), Math.max(0, expiresAt - Date.now()))
+    const sync = setTimeout(() => setClosed(expiresAt <= Date.now()), 0)
+    return () => {
+      clearTimeout(timer)
+      clearTimeout(sync)
+    }
+  }, [expiresAt, chat])
+  const settingsPanel = !chat && settings && (
+    <TunnelSettings
+      value={{ ...prefs, limit: invite ? capacity : prefs.limit }}
+      host={!invite || (invite.create && open)}
+      lobby={!invite}
+      minimum={invite ? Math.max(2, peers.length + 1) : 2}
+      closed={closed}
+      close={() => setSettings(false)}
+      apply={(next, action) => {
+        setPrefs(next)
+        if (action !== 'save' && invite?.create) {
+          configure(next.limit, action === 'open' ? next.seconds : 0)
+          setSharing(action === 'open')
+        }
+      }}
+    />
+  )
   const selected = peers.find((p) => p.id === target)
   const ready = target === 'all' ? peers.length > 0 : !!selected
   const to = target === 'all' ? 'Everyone' : (selected?.name ?? 'Recipient left')
@@ -360,7 +394,8 @@ export default function Tunnel({ chat = false, embedded = false, initialCode }: 
       history.replaceState(null, '', location.pathname)
     setIssue('')
     setInput('')
-    setInvite({ create, code })
+    setClosed(false)
+    setInvite({ create, code, limit: prefs.limit, seconds: prefs.seconds })
   }
   function leave() {
     cleaning.current?.abort()
@@ -398,6 +433,17 @@ export default function Tunnel({ chat = false, embedded = false, initialCode }: 
         setPreparing(false)
       }
     }
+    if (!chat && prefs.cap && outgoing.some((f) => f.size > Number(prefs.cap) * 1048576)) {
+      setIssue('A file exceeds your outgoing size limit. Adjust it in Tunnel settings.')
+      return
+    }
+    if (
+      !chat &&
+      prefs.confirmGroup &&
+      target === 'all' &&
+      !window.confirm('Offer ' + outgoing.length + ' file(s) to everyone currently connected?')
+    )
+      return
     setIssue(
       offer(outgoing, target)
         ? ''
@@ -432,6 +478,16 @@ export default function Tunnel({ chat = false, embedded = false, initialCode }: 
             {chat ? <MessageCirclePlus /> : <CirclePlus />}
             {chat ? 'Start chat' : 'Create tunnel'}
           </button>
+          {!chat && (
+            <button
+              className="opt-toggle"
+              aria-label="Tunnel settings"
+              onClick={() => setSettings(true)}
+            >
+              <SlidersHorizontal /> Tunnel settings <span>Up to {prefs.limit} people</span>
+            </button>
+          )}
+          {settingsPanel}
           <div className="tn-rule">or join</div>
           <form
             className="tn-join"
@@ -485,12 +541,23 @@ export default function Tunnel({ chat = false, embedded = false, initialCode }: 
           attach(e.dataTransfer.files)
         }}
       >
+        {settingsPanel}
         <header className="tn-head">
           <div>
             <h1>{chat ? 'Private chat' : 'Tunnel'}</h1>
             {!error && <small role="status">{status}</small>}
           </div>
-          {canInvite && !(waiting && invite.create) && (
+          {!chat && (
+            <button
+              className="tn-settings-button"
+              title="Tunnel settings"
+              aria-label="Tunnel settings"
+              onClick={() => setSettings(true)}
+            >
+              <SlidersHorizontal />
+            </button>
+          )}
+          {canInvite && !(waiting && invite.create) && !closed && (
             <button
               className="secondary"
               aria-expanded={sharing}
@@ -512,6 +579,22 @@ export default function Tunnel({ chat = false, embedded = false, initialCode }: 
             Leave
           </button>
         </header>
+        {!chat && open && closed && invite.create && (
+          <div className="tn-reopen">
+            <span>
+              Invites closed · {peers.length + 1} of {capacity} people
+            </span>
+            <button
+              className="secondary"
+              onClick={() => {
+                configure(capacity, prefs.seconds)
+                setSharing(true)
+              }}
+            >
+              Reopen invites
+            </button>
+          </div>
+        )}
         {confirm && (
           <div role="alert" className="tn-confirm">
             Leaving stops transfers and clears unsaved files.
@@ -526,6 +609,9 @@ export default function Tunnel({ chat = false, embedded = false, initialCode }: 
           </div>
         )}
         {error && <p role="alert">{error}</p>}
+        {error && /relay|network|WebRTC|connect/i.test(error) && (
+          <small>For a file or note up to 8 MiB, open <a href="/">Transfer</a> and choose Use HTTPS.</small>
+        )}
         {open && requests.length > 0 && (
           <section className="tn-requests" aria-label="Join requests" aria-live="polite">
             <h2>Join requests</h2>
@@ -561,7 +647,9 @@ export default function Tunnel({ chat = false, embedded = false, initialCode }: 
             approve.
           </p>
         )}
-        {inviteVisible && <InviteCard expiresAt={expiresAt} code={invite.code} chat={chat} />}
+        {inviteVisible && !closed && (
+          <InviteCard expiresAt={expiresAt} code={invite.code} chat={chat} />
+        )}
         {waiting && !inviteVisible && !error && <Portal chat={chat} />}
         {alias && (
           <div className="tn-self">
@@ -627,7 +715,7 @@ export default function Tunnel({ chat = false, embedded = false, initialCode }: 
                 e.currentTarget.value = ''
               }}
             />
-            <div className="tn-body">
+            <div className="tn-body" data-compact={!chat && prefs.compact}>
               {!chat && (
                 <section className="tn-lane">
                   <button
@@ -669,7 +757,12 @@ export default function Tunnel({ chat = false, embedded = false, initialCode }: 
                     placeholder={'Message ' + to}
                     onChange={(e) => setDraft(e.target.value)}
                     onKeyDown={(e) => {
-                      if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                      if (
+                        (chat || prefs.enter || e.metaKey || e.ctrlKey) &&
+                        e.key === 'Enter' &&
+                        !e.shiftKey &&
+                        !e.nativeEvent.isComposing
+                      ) {
                         e.preventDefault()
                         submit()
                       }

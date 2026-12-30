@@ -52,7 +52,7 @@ export function PhoneInbox({
   if (status === 'ended' && !item)
     return (
       <div className="row">
-        <p role="status">{reason}</p>
+        <p role="status">{reason} On restricted Wi-Fi, ask for an HTTPS link instead.</p>
         <button className="plain" onClick={onClose}>
           New QR
         </button>
@@ -217,6 +217,7 @@ export function PhoneSender() {
               </button>
             )}
             {text && <CopyButton value={text} label="Copy text" />}
+            <small>On restricted Wi-Fi, choose a file or note in Transfer and tap Use HTTPS.</small>
             <a className="primary" href="/">
               Open JEND
             </a>

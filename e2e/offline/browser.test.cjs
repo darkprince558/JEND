@@ -60,7 +60,7 @@ test('browser transfer over the actual signaler', { skip: !base, timeout: 115000
     }
     const button = b.getByRole('button', { name: 'Save file' })
     await button.waitFor()
-    await a.getByText('Received in the other browser').waitFor()
+    await a.getByText('Received on the other device').waitFor()
     const [download] = await Promise.all([b.waitForEvent('download'), button.click()])
     assert.equal(download.suggestedFilename(), name)
     assert.deepEqual(await readFile(await download.path()), buffer)
@@ -186,6 +186,6 @@ test(
     assert.deepEqual(Object.keys(entries), ['alpha.txt', 'gamma.txt'])
     for (const [key, value] of Object.entries(entries))
       assert.equal(Buffer.from(value).toString(), key)
-    await a.getByText('Received in the other browser').waitFor()
+    await a.getByText('Received on the other device').waitFor()
   },
 )

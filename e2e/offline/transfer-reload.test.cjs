@@ -70,7 +70,7 @@ test(
     await field.fill(second)
     await click(receiver, 'Join transfer')
     assert.equal(await receiver.locator('pre').innerText(), note)
-    await sender.getByText('Received in the other browser').waitFor()
+    await sender.getByText('Received on the other device').waitFor()
     await receiver.reload()
     assert.match(await receiver.getByRole('alert').innerText(), /unsaved item/)
     assert.equal(await field.inputValue(), '')

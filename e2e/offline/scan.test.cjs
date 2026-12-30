@@ -128,7 +128,7 @@ test(
     laptop.setDefaultTimeout(18000)
     await laptop.goto(base + '/receive#code=' + code)
     await laptop.getByRole('button', { name: 'Join transfer' }).click()
-    await phone.getByText('Received in the other browser').waitFor()
+    await phone.getByText('Received on the other device').waitFor()
     const [download] = await Promise.all([
       laptop.waitForEvent('download'),
       laptop.getByRole('button', { name: 'Save file' }).click(),

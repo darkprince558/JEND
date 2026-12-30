@@ -276,7 +276,7 @@ export function Pair({
           title={chat ? 'Chat QR code' : 'Transfer QR code'}
         />
         <div>
-          <strong className={code.length > 6 ? 'words' : ''}>{code}</strong>
+          <strong className={code.length===24 ? 'secure-code' : code.length===8 ? 'standard-code' : code.length>6 ? 'words':''}>{code}</strong>
           {children}
         </div>
       </div>

@@ -72,6 +72,12 @@ func endpoint() (string, error) {
 }
 
 type signal struct {
+	Renewable   bool     `json:"renewable,omitempty"`
+	Seconds     int      `json:"seconds"`
+	Limit       int      `json:"limit,omitempty"`
+	MemberID    string   `json:"memberId,omitempty"`
+	Ticket      string   `json:"ticket,omitempty"`
+	Requests    []string `json:"requests,omitempty"`
 	Approval    bool     `json:"approval,omitempty"`
 	Type        string   `json:"type"`
 	ExpiresInMS int      `json:"expiresInMs,omitempty"`
@@ -88,16 +94,20 @@ type signal struct {
 // Only the event loop mutates room and peer state. The bounded queue
 // backpressures WebRTC callbacks instead of accumulating an entire file.
 type room struct {
-	ctx              context.Context
-	events           chan func()
-	socket           *websocket.Conn
-	out              io.Writer
-	cfg              webrtc.Configuration
-	code, me, target string
-	staged           string
-	host, inviting   bool
-	requests         map[string]string
-	peers            map[string]*peer
+	renewable                    bool
+	id, ticket, endpoint         string
+	settings                     Settings
+	until, refreshAt, configured time.Time
+	ctx                          context.Context
+	events                       chan func()
+	socket                       *websocket.Conn
+	out                          io.Writer
+	cfg                          webrtc.Configuration
+	code, me, target             string
+	staged                       string
+	host, inviting               bool
+	requests                     map[string]string
+	peers                        map[string]*peer
 }
 
 func (r *room) log(format string, args ...any) { fmt.Fprintf(r.out, format+"\n", args...) }
@@ -113,18 +123,25 @@ func (r *room) write(m signal) error {
 	return r.socket.WriteJSON(m)
 }
 
-func (r *room) signalLoop() {
+func (r *room) signalLoop(socket *websocket.Conn) {
 	for {
 		var m signal
-		if err := r.socket.ReadJSON(&m); err != nil {
+		if err := socket.ReadJSON(&m); err != nil {
 			r.event(func() {
+				if r.socket != socket {
+					return
+				}
 				r.inviting = false
 				clear(r.requests)
 				r.log("Invites closed. Existing connections can continue.")
 			})
 			return
 		}
-		r.event(func() { r.signal(m) })
+		r.event(func() {
+			if r.socket == socket {
+				r.signal(m)
+			}
+		})
 	}
 }
 
@@ -164,7 +181,7 @@ func (r *room) admission(mode string) (signal, error) {
 	if r.host {
 		intent = "create"
 	}
-	if err := r.write(signal{Type: "join", Mode: mode, Room: r.code, Intent: intent, Approval: true}); err != nil {
+	if err := r.write(signal{Type: "join", Renewable: r.renewable, Limit: r.settings.People, Seconds: int(r.settings.Window / time.Second), Mode: mode, Room: r.code, Intent: intent, Approval: true}); err != nil {
 		return signal{}, errors.New("could not join room")
 	}
 	_ = r.socket.SetReadDeadline(time.Now().Add(15 * time.Second))
@@ -190,10 +207,11 @@ func (r *room) admission(mode string) (signal, error) {
 			}
 		}
 		if m.Type == "pending" {
-			if r.host || waiting != "" || !uuidPattern.MatchString(m.ID) || m.ExpiresInMS <= 0 || m.ExpiresInMS > 270000 {
+			if r.host || waiting != "" || !uuidPattern.MatchString(m.ID) || m.ExpiresInMS <= 0 || m.ExpiresInMS > 900000 {
 				return signal{}, errors.New("invalid approval request")
 			}
 			waiting = m.ID
+			r.ticket = m.Ticket
 			_ = r.socket.SetReadDeadline(time.Now().Add(time.Duration(m.ExpiresInMS) * time.Millisecond))
 			r.log("Waiting for host approval as %s. Confirm this alias with the host separately. Ctrl+C to cancel.", alias(m.ID))
 			continue
@@ -210,6 +228,12 @@ func (r *room) admission(mode string) (signal, error) {
 }
 
 func Run(parent context.Context, mode, input string, in io.Reader, out io.Writer) error {
+	return RunWithSettings(parent, mode, input, in, out, Settings{People: 8, Window: 270 * time.Second})
+}
+func RunWithSettings(parent context.Context, mode, input string, in io.Reader, out io.Writer, settings Settings) error {
+	if err := settings.validate(); err != nil {
+		return err
+	}
 	path := "/tunnel"
 	if mode == "group-chat" {
 		path = "/connect"
@@ -237,18 +261,32 @@ func Run(parent context.Context, mode, input string, in io.Reader, out io.Writer
 	stop := context.AfterFunc(ctx, func() { ws.Close() })
 	defer stop()
 	ws.SetReadLimit(65536)
-	r := &room{ctx: ctx, events: make(chan func(), 64), socket: ws, out: out, cfg: cfg, host: input == "", requests: make(map[string]string), inviting: true, code: code, peers: map[string]*peer{}}
+	r := &room{renewable: mode == "tunnel", settings: settings, endpoint: endpoint, configured: time.Now(), ctx: ctx, events: make(chan func(), 64), socket: ws, out: out, cfg: cfg, host: input == "", requests: make(map[string]string), inviting: true, code: code, peers: map[string]*peer{}}
 	defer func() {
 		cancel()
+		_ = r.socket.Close()
 		for _, p := range r.peers {
 			p.close()
 		}
 	}()
+	// The server starts a guest's socket lease before host approval.
+	// Reserve the full renewal margin even after a long approval wait.
+	r.refreshAt = time.Now().Add(210 * time.Second)
 	init, err := r.admission(mode)
 	if err != nil {
 		return err
 	}
 	r.me = alias(init.ID)
+	if r.renewable {
+		if init.Ticket != "" {
+			r.ticket = init.Ticket
+		}
+		if !validLease(init, r.ticket) {
+			return errors.New("update the tunnel signaling service for renewable invites")
+		}
+		r.id = init.ID
+		r.applyWindow(init)
+	}
 	if r.host {
 		r.log("Room: %s", code)
 		r.log("Keep invites private. Approve only guests you verify separately. Requests close in %d seconds.", (init.ExpiresInMS+999)/1000)
@@ -261,7 +299,8 @@ func Run(parent context.Context, mode, input string, in io.Reader, out io.Writer
 	for _, id := range init.Peers {
 		r.connect(id, "")
 	}
-	go r.signalLoop()
+	r.hostHelp()
+	go r.signalLoop(ws)
 	lines := make(chan string)
 	go func() {
 		defer close(lines)
@@ -298,6 +337,18 @@ func Run(parent context.Context, mode, input string, in io.Reader, out io.Writer
 		case fn := <-r.events:
 			fn()
 		case now := <-ticks.C:
+			if r.inviting && r.renewable {
+				if !r.until.IsZero() && !now.Before(r.until) {
+					r.until = time.Time{}
+					clear(r.requests)
+					if r.host {
+						r.log("Invites closed. Use /open to admit new people.")
+					}
+				}
+				if now.After(r.refreshAt) {
+					r.renew()
+				}
+			}
 			for _, p := range r.peers {
 				p.check(now)
 			}
@@ -309,6 +360,10 @@ func Run(parent context.Context, mode, input string, in io.Reader, out io.Writer
 }
 
 func (r *room) signal(m signal) {
+	if r.renewable && (m.Type == "settings" || m.Type == "settings-error") {
+		r.updated(m)
+		return
+	}
 	if m.Type == "request" || m.Type == "withdraw" {
 		if !r.host || !r.inviting || !uuidPattern.MatchString(m.ID) {
 			return
@@ -363,6 +418,15 @@ func (r *room) negotiate(id, sdp string, retry bool) {
 			r.log("Duplicate alias. Ask the guest to rejoin.")
 			return
 		}
+	}
+	if r.renewable && time.Since(r.configured) > 45*time.Second {
+		cfg, err := configuration(r.ctx, r.endpoint == hosted)
+		if err != nil {
+			r.log("Could not refresh relay credentials.")
+			return
+		}
+		r.cfg = cfg
+		r.configured = time.Now()
 	}
 	pc, err := webrtc.NewPeerConnection(r.cfg)
 	if err != nil {

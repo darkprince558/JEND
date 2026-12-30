@@ -41,6 +41,7 @@ export function NetworkCheck({ onClose }: { onClose: () => void }) {
   }
   const [online, setOnline] = useState(navigator.onLine)
   const [attempt, setAttempt] = useState(0)
+  const [https, setHttps] = useState<'checking' | 'ok' | 'failed'>('checking')
   const [result, setResult] = useState<Result>('checking')
   const supported = typeof window.RTCPeerConnection?.prototype?.createDataChannel === 'function'
   useLayoutEffect(() => {
@@ -51,6 +52,7 @@ export function NetworkCheck({ onClose }: { onClose: () => void }) {
       cancelProbe()
       setRelay(null)
       setOnline(navigator.onLine)
+      setHttps('checking')
       setResult('checking')
     }
     window.addEventListener('online', change)
@@ -94,6 +96,37 @@ export function NetworkCheck({ onClose }: { onClose: () => void }) {
     return stop
   }, [online, attempt])
 
+  // A successful probe confirms a JSON round trip only. It never creates
+  // an invite, allocates upload space or claims the sender's transfer.
+  useEffect(() => {
+    if (!online) return
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), 6500)
+    let active = true
+    void fetch('/api/drop', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      cache: 'no-store',
+      redirect: 'error',
+      referrerPolicy: 'no-referrer',
+      signal: controller.signal,
+      body: JSON.stringify({ op: 'check' }),
+    })
+      .then(async (response) => {
+        const ok = response.ok && (await response.json())?.available === true
+        if (active) setHttps(ok ? 'ok' : 'failed')
+      })
+      .catch(() => {
+        if (active) setHttps('failed')
+      })
+      .finally(() => clearTimeout(timer))
+    return () => {
+      active = false
+      clearTimeout(timer)
+      controller.abort()
+    }
+  }, [online, attempt])
+
   const waiting = online && result === 'checking'
   const reached = typeof result === 'number'
   return (
@@ -127,6 +160,15 @@ export function NetworkCheck({ onClose }: { onClose: () => void }) {
             }
             good={waiting ? undefined : reached}
           />
+          {online && (
+            <CheckRow
+              label="HTTPS links"
+              value={
+                https === 'checking' ? 'Checking…' : https === 'ok' ? 'Accessible' : 'No response'
+              }
+              good={https === 'checking' ? undefined : https === 'ok'}
+            />
+          )}
           {turn &&
             supported &&
             reached &&
@@ -161,19 +203,21 @@ export function NetworkCheck({ onClose }: { onClose: () => void }) {
             ? 'Reconnect to the internet to run the check.'
             : waiting
               ? 'Connecting to JEND…'
-              : !reached
-                ? 'Try another permitted network or ask your administrator about WebSockets.'
-                : !supported
-                  ? 'Try a browser with WebRTC enabled to send or receive.'
-                  : relay === 'checking'
-                    ? 'Checking for a relay route…'
-                    : relay === 'available'
-                      ? 'This device reached a relay. The other device needs a route too.'
-                      : relay === 'unreachable'
-                        ? 'No relay route found. Chat and Tunnel need one. Try another permitted network.'
-                        : relay === 'unavailable'
-                          ? 'Could not start the relay test. Try again later.'
-                          : 'Server connection time only. The transfer route depends on both devices.'}
+              : https === 'failed' && (!reached || !supported || relay === 'unreachable')
+                ? 'No fallback confirmed. Check with your network administrator.'
+                : !reached
+                  ? 'WebSockets are unavailable. For files or text up to 8 MiB, try Use HTTPS in Transfer.'
+                  : !supported
+                    ? 'In Transfer, select a file or text and choose Use HTTPS.'
+                    : relay === 'checking'
+                      ? 'Checking for a relay route…'
+                      : relay === 'available'
+                        ? 'This device reached a relay. The other device needs a route too.'
+                        : relay === 'unreachable'
+                          ? 'No relay route found. Chat and Tunnel need one. For small transfers, try Use HTTPS.'
+                          : relay === 'unavailable'
+                            ? 'Could not start the relay test. Try again later.'
+                            : 'Server connection time only. The transfer route depends on both devices.'}
         </p>
         <button
           type="button"
@@ -181,6 +225,7 @@ export function NetworkCheck({ onClose }: { onClose: () => void }) {
           onClick={() => {
             setRelay(null)
             setResult('checking')
+            setHttps('checking')
             setAttempt((n) => n + 1)
           }}
         >

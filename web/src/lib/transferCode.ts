@@ -1,7 +1,7 @@
-// Room names are case-sensitive on the Go signaler. Never change a CLI token
+// Legacy and high security codes are case-sensitive. Never change a partial token
 // or silently join a different room by truncating malformed pasted input.
 export function isWebCode(value: string) {
-  return /^[a-zA-Z0-9]{6}$/.test(value)
+  return /^(?:[a-zA-Z0-9]{6}|[a-zA-Z0-9]{8}|[a-zA-Z0-9]{24})$/.test(value)
 }
 
 export function webCodeFromLink(path: string, search: string): string {
@@ -10,10 +10,23 @@ export function webCodeFromLink(path: string, search: string): string {
   return codes.length === 1 && isWebCode(codes[0]) ? codes[0] : ''
 }
 
-export function makeWebCode(): string {
-  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
-  const bytes = crypto.getRandomValues(new Uint8Array(6))
-  return Array.from(bytes, (n) => alphabet[n & 31]).join('')
+// Use rejection sampling for the mixed-case alphabet. Keep input untouched
+// while typing, since eight characters might be the start of a longer invite.
+export function makeWebCode(highSecurity = false): string {
+  const alphabet =
+    'ABCDEFGHJKLMNPQRSTUVWXYZ23456789' + (highSecurity ? 'abcdefghjkmnpqrstuvwxyz' : '')
+  const length = highSecurity ? 24 : 8
+  const limit = 256 - (256 % alphabet.length)
+  for (;;) {
+    let code = ''
+    while (code.length < length) {
+      for (const byte of crypto.getRandomValues(new Uint8Array(length))) {
+        if (byte < limit) code += alphabet[byte % alphabet.length]
+        if (code.length === length) break
+      }
+    }
+    if (!highSecurity || (/[a-z]/.test(code) && /[A-Z]/.test(code))) return code
+  }
 }
 
 export function receiveArgument(line: string) {

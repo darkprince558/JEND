@@ -7,9 +7,17 @@ Use **Tunnel** to keep a file exchange open, with a conversation beside the tran
 | Tunnel | Open `/tunnel` and choose **Create tunnel** | `jend tunnel` | `jend tunnel CODE` |
 | Chat | Open `/connect` and choose **Start chat** | `jend chat` | `jend chat CODE` |
 
-Send the link, QR or 20-character code privately. A link works in place of CODE. Anyone who has the invite can request access during the first 4½ minutes. The host must approve each new guest. Check the displayed alias through a separate trusted channel first. In a terminal use `/approve Guest-abcdef` or `/deny Guest-abcdef` with the alias shown. A host departure closes new admissions. During the invite window a page reload can recover the host role for up to 30 seconds using a rotating token in that tab if another member remains. Guests must get a new approval after reloading. The countdown applies to new arrivals. Established participants can stay connected when it ends and when the creator leaves. If a peer loses their connection, they can rejoin with a fresh alias while admission is open. Otherwise create another room. Keep the tab or terminal open.
+Send the link, QR or 20-character code privately. A link works in place of CODE. Invitations initially accept requests for 4½ minutes by default. The host must approve each new guest. Check the displayed alias through a separate trusted channel first. In a terminal use `/approve Guest-abcdef` or `/deny Guest-abcdef` with the alias shown. A host departure closes new admissions. During the invite window a page reload can recover the host role for up to 30 seconds using a rotating token in that tab if another member remains. Guests must get a new approval after reloading. The countdown applies to new arrivals. Established participants can stay connected when it ends and when the creator leaves. If a peer loses their connection, they can rejoin with a fresh alias while admission is open. A connected Tunnel host can reopen admission. For Chat, create a new room once admission ends. Keep the tab or terminal open.
 
-The older `jend connect` command, legacy QR links and six-character Chat codes use different protocols. Update both clients and create a fresh room. Both room commands require v2.11.0 or later with matching signaling. Older clients cannot join.
+The older `jend connect` command, legacy QR links and six-character Chat codes use different protocols. Update both clients and create a fresh room. Chat requires v2.11.0 or later. Renewable tunnels require matching updated clients and signaling.
+
+## Tunnel settings
+
+Choose **Tunnel settings** in the lobby or use the sliders inside a tunnel. Hosts can set a participant limit of 2–8 including themselves. Set a 15-second, 1-minute, 4½-minute or 15-minute window. Use **Close invites now** to stop new requests. **Reopen invites** reactivates the same link after closure or expiry. Anyone who kept that link can request access again. Each guest still needs approval. To invalidate the link permanently, leave and create a new room.
+
+A terminal host can start with `jend tunnel --people 4 --invite-window 5m`. Use `/settings`, `/limit 6`, `/lock`, or `/open 5m` while connected. Limits cannot evict connected members. The signaling socket renews while the app is active. Losing signaling, closing the host or suspending the device can prevent reopening. Established WebRTC links are independent of the invite timer.
+
+**My preferences** on the web controls the per-file outgoing cap, confirmation before offering files to Everyone, compact messages and Enter-to-send. Use Command-Enter or Control-Enter when Enter inserts a newline. Preferences last until reload.
 
 ## Sharing
 

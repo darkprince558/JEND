@@ -1,6 +1,7 @@
 // The store holds temporary membership, expiry and a digest of the host resume token.
 // SDP and candidates use transient Pub/Sub and never enter the keyspace.
 import { randomUUID, createHash } from 'node:crypto'
+import { liveTunnel } from './liveTunnel.js'
 import { sharedTunnel } from './tunnel.js'
 import { Redis } from 'ioredis'
 
@@ -73,6 +74,8 @@ export function sharedRooms(url) {
     },
     async connect(socket, msg) {
       const digest = createHash('sha256').update(msg.room).digest('hex')
+      if (msg.mode === 'tunnel' && msg.renewable === true)
+        return liveTunnel(socket, msg, undefined, { redis, sub, clients })
       if (msg.mode === 'tunnel' || msg.mode === 'group-chat')
         return sharedTunnel(
           socket,

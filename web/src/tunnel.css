@@ -612,3 +612,48 @@
     grid-column: 1/-1;
   }
 }
+.jend .tn-room .tn-head .tn-settings-button {
+  border-radius: 14px;
+  padding: 0;
+  width: 44px;
+  background: var(--tint);
+  color: var(--accent);
+}
+.jend .tn-room .tn-head .tn-settings-button svg {
+  display: block;
+  width: 19px;
+  height: 19px;
+}
+.tn-reopen {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  flex-wrap: wrap;
+  background: var(--tint);
+  border-radius: 16px;
+  font-size: 14px;
+}
+.jend .tn-reopen button {
+  font-size: 14px;
+  min-height: 44px;
+  padding: 7px 12px;
+}
+.tn-body[data-compact='true'] .tn-line {
+  gap: 2px;
+  margin-bottom: 5px;
+}
+.tn-body[data-compact='true'] .tn-bubble {
+  font-size: 14px;
+  padding-block: 4px;
+}
+.tn-options .opt-body .secondary {
+  font-size: 15px;
+}
+@media (max-width: 420px) {
+  .jend .tn-options footer button {
+    font-size: 14px;
+    padding-inline: 6px;
+  }
+}

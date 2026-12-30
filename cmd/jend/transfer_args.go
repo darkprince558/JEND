@@ -121,6 +121,9 @@ func validateSend(cmd *cobra.Command, args []string) error {
 }
 
 func validateReceive(cmd *cobra.Command, args []string) error {
+	if receiveWeb && (recUseQR || directBind != "" || cmd.Flags().Changed("host") || len(args) != 1) {
+		return fmt.Errorf("use --web with one web transfer code and no direct-host or QR options")
+	}
 	if err := checkPair(cmd, args); err != nil {
 		return err
 	}

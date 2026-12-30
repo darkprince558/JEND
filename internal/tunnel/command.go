@@ -59,8 +59,12 @@ func (r *room) command(line string) bool {
 		return true
 	case "/quit", "/exit":
 		return false
+	case "/settings", "/open", "/reopen", "/lock", "/limit":
+		r.setInvites(verb, arg)
+		return true
 	case "/help":
 		r.log("%s", help)
+		r.hostHelp()
 		return true
 	case "/approve", "/deny":
 		if !r.host || !r.inviting {

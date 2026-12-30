@@ -59,6 +59,8 @@ Use -- before a filename starting with a dash. Keep the code or URL private.`,
 	Example: `  jend send "Trip photos" notes.txt
   jend send -- -report.pdf
   jend send --text "Hello world"
+  jend send --web --high-security report.pdf
+  jend send --sender-approval report.pdf
   cat notes.txt | jend send
   jend send --qr --qr-cert fullchain.pem --qr-key key.pem --qr-host laptop.example.com report.pdf
   jend send --qr --qr-mode cloud report.pdf`,
@@ -67,6 +69,7 @@ Use -- before a filename starting with a dash. Keep the code or URL private.`,
 		isText := false
 		filePath := ""
 
+		stdinSource := len(args) == 0 && textContent == ""
 		input, err := sendInput(args, textContent, os.Stdin, !useQR && !useWeb && !useS3)
 		if err != nil {
 			return err
@@ -132,6 +135,9 @@ Use -- before a filename starting with a dash. Keep the code or URL private.`,
 			sendNoClipboard = true
 		}
 
+		if (useQR || useS3) && (senderApproval || highSecurity) {
+			return fmt.Errorf("sender approval and high security require a native or --web send")
+		}
 		// QR Mode: start local QR server instead of P2P sender
 		if useQR {
 			// Show interactive prompt if no explicit flags were set AND we didn't just use the full wizard
@@ -167,6 +173,17 @@ Use -- before a filename starting with a dash. Keep the code or URL private.`,
 			return nil
 		}
 
+		cfg, err := config.Load()
+		if err != nil {
+			return fmt.Errorf("loading configuration: %w", err)
+		}
+
+		if !useS3 {
+			configureSend(cmd, cfg)
+			if senderApproval && stdinSource && input != "" {
+				return fmt.Errorf("sender approval needs standard input. Supply a file or --text instead of piping text")
+			}
+		}
 		if directBind != "" {
 			pair, err := transport.NewDirectPair(directBind, sendPeer)
 			if err != nil {
@@ -176,11 +193,6 @@ Use -- before a filename starting with a dash. Keep the code or URL private.`,
 		}
 		// Explicit relay settings take priority as a group, so a new URL
 		// never receives the saved relay's credentials.
-		cfg, err := config.Load()
-		if err != nil {
-			return fmt.Errorf("loading configuration: %w", err)
-		}
-
 		turnCfg := sendRelay(cfg, relayURL, relayUser, relayPass)
 		if useWeb {
 			return startWebSender(filePath, textContent, isText, forceTar, forceZip, turnCfg)
@@ -191,6 +203,8 @@ Use -- before a filename starting with a dash. Keep the code or URL private.`,
 
 func init() {
 	registerQRTransport(sendCmd)
+	sendCmd.Flags().BoolVar(&highSecurity, "high-security", false, "Use a longer case-sensitive code and require sender approval")
+	sendCmd.Flags().BoolVar(&senderApproval, "sender-approval", false, "Confirm the receiver before sending any metadata or content")
 	rootCmd.AddCommand(sendCmd)
 	sendCmd.Flags().BoolVar(&loopbackOnly, "loopback", false, "Listen on 127.0.0.1 only, without advertising or cloud services")
 
@@ -221,6 +235,9 @@ func init() {
 // It generates a code, optionally copies it to clipboard, and starts the TUI or Headless mode.
 func startSender(filePath string, textContent string, isText bool, headless bool, port string, timeout time.Duration, forceTar, forceZip bool, noHistory bool, noClipboard bool, turnCfg *transport.CustomTurnConfig, useS3 bool, pair *transport.DirectPair) error {
 	code := core.NewNativeCode()
+	if highSecurity && !useS3 {
+		code = "n2-" + transfer.MixedInvite(32)
+	}
 	if useS3 {
 		code = transfer.NewCode()
 		noHistory = true
@@ -245,9 +262,14 @@ func startSender(filePath string, textContent string, isText bool, headless bool
 		ctx, stopIdle = core.WithNativeIdleTimeout(ctx, timeout)
 		defer stopIdle()
 	}
+	if senderApproval && !useS3 {
+		ctx = core.WithSenderApproval(ctx, func(wait context.Context) bool { return askTransfer(wait, "Approve this authenticated receiver?") })
+	}
 	if headless {
 		fmt.Printf("Code: %s\n", code)
-		if !useS3 {
+		if highSecurity && !useS3 {
+			fmt.Fprintln(os.Stderr, "Case sensitive. Use current clients on both devices.")
+		} else if !useS3 {
 			fmt.Fprintln(os.Stderr, "Keep this code private. Use JEND 2.11+ on both devices.")
 		}
 		return core.RunSender(ctx, nil, ui.RoleSender, filePath, textContent, isText, code, port, timeout, forceTar, forceZip, noHistory, turnCfg, useS3, pair)
@@ -660,8 +682,11 @@ func startWebSender(filePath string, textContent string, isText bool, forceTar, 
 		}
 	}
 
-	// Generate a 6-character code
-	token := generateTransferCode()
+	token := transfer.NewWebInvite(highSecurity)
+	var approve func(context.Context, string) bool
+	if senderApproval || highSecurity {
+		approve = askWeb
+	}
 
 	if fileSize > 512<<20 || (isText && fileSize > 48000) {
 		return fmt.Errorf("browser limit is 512 MiB for files or 48 KB for text")
@@ -676,6 +701,45 @@ func startWebSender(filePath string, textContent string, isText bool, forceTar, 
 	}
 	sender := transport.NewWebRTCWebSender(transport.WebRTCWebConfig{
 		SignalerURL: endpoint,
+		OnReady: func() {
+			if !headless {
+				fmt.Println(ui.RenderBanner())
+				fmt.Println()
+			}
+
+			hintStyle := lipgloss.NewStyle().Foreground(ui.ColorSubtext).Faint(true)
+			nameStyle := lipgloss.NewStyle().Foreground(ui.ColorText).Bold(true)
+			sizeStyle := lipgloss.NewStyle().Foreground(ui.ColorSubtext)
+			codeStyle := lipgloss.NewStyle().
+				Foreground(lipgloss.Color("#00F0FF")).
+				Background(lipgloss.Color("#242629")).
+				Bold(true).
+				Padding(0, 2).
+				MarginLeft(2)
+
+			fmt.Printf("  %s %s\n", hintStyle.Render("File:"), nameStyle.Render(terminalText(fileName))+" "+sizeStyle.Render("("+formatBytesLocal(fileSize)+")"))
+			fmt.Println()
+			if os.Getenv("JEND_SIGNAL_URL") != "" {
+				fmt.Println("Open Receive in the web app using the same signaler.")
+			} else {
+				fmt.Println("Open Receive on jend.app and enter this code.")
+				if !headless {
+					fmt.Println(ui.RenderQR("https://www.jend.app/receive#code=" + token))
+				}
+			}
+			if headless {
+				fmt.Printf("Code: %s\n", token)
+			} else {
+				fmt.Println(codeStyle.Render(token))
+			}
+			if highSecurity {
+				fmt.Println("Case sensitive. Sender approval required.")
+			} else {
+				fmt.Println("Uppercase or lowercase accepted.")
+			}
+			fmt.Println("Waiting for a receiver… Press Ctrl+C to cancel.")
+		},
+		Approve:     approve,
 		TurnConfig:  turnCfg,
 		Token:       token,
 		FilePath:    filePath,
@@ -692,41 +756,10 @@ func startWebSender(filePath string, textContent string, isText bool, forceTar, 
 			fmt.Printf("\r  Sending... %.0f%%", pct)
 		},
 		OnComplete: func(downloadCount int) {
-			fmt.Println("The other browser confirmed receipt. Saving is a separate step.")
+			fmt.Println("The receiver confirmed receipt. Saving is a separate step.")
 		},
 	})
 
-	if !headless {
-		fmt.Println(ui.RenderBanner())
-		fmt.Println()
-	}
-
-	hintStyle := lipgloss.NewStyle().Foreground(ui.ColorSubtext).Faint(true)
-	nameStyle := lipgloss.NewStyle().Foreground(ui.ColorText).Bold(true)
-	sizeStyle := lipgloss.NewStyle().Foreground(ui.ColorSubtext)
-	codeStyle := lipgloss.NewStyle().
-		Foreground(lipgloss.Color("#00F0FF")).
-		Background(lipgloss.Color("#242629")).
-		Bold(true).
-		Padding(0, 2).
-		MarginLeft(2)
-
-	fmt.Printf("  %s %s\n", hintStyle.Render("File:"), nameStyle.Render(terminalText(fileName))+" "+sizeStyle.Render("("+formatBytesLocal(fileSize)+")"))
-	fmt.Println()
-	if os.Getenv("JEND_SIGNAL_URL") != "" {
-		fmt.Println("Open Receive in the web app using the same signaler.")
-	} else {
-		fmt.Println("Open Receive on jend.app and enter this code.")
-		if !headless {
-			fmt.Println(ui.RenderQR("https://www.jend.app/receive#code=" + token))
-		}
-	}
-	if headless {
-		fmt.Printf("Code: %s\n", token)
-	} else {
-		fmt.Println(codeStyle.Render(token))
-	}
-	fmt.Println("Waiting for a browser… Press Ctrl+C to cancel.")
 	return sender.Run(ctx)
 }
 

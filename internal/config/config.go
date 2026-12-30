@@ -8,9 +8,11 @@ import (
 
 // Config holds persistent user settings
 type Config struct {
-	RelayURL  string `json:"relay_url,omitempty"`
-	RelayUser string `json:"relay_user,omitempty"`
-	RelayPass string `json:"relay_pass,omitempty"`
+	HighSecurity   bool   `json:"high_security,omitempty"`
+	SenderApproval bool   `json:"sender_approval,omitempty"`
+	RelayURL       string `json:"relay_url,omitempty"`
+	RelayUser      string `json:"relay_user,omitempty"`
+	RelayPass      string `json:"relay_pass,omitempty"`
 
 	// Theme settings
 	Theme       string            `json:"theme,omitempty"`        // Named theme: dark, light, dracula, nord, catppuccin, solarized

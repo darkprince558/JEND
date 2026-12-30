@@ -166,12 +166,42 @@ Use --qr without a code to let a phone upload to this computer.`,
 			}
 		}
 
+		token, web := transfer.WebInvite(code, receiveWeb)
+		if receiveWeb && !web {
+			return fmt.Errorf("expected a web transfer code")
+		}
+		if web && recHost == "" {
+			if autoUnzip {
+				return fmt.Errorf("web transfers do not support automatic extraction")
+			}
+			parent, stop := signal.NotifyContext(context.Background(), osutils.ShutdownSignals...)
+			defer stop()
+			ctx, cancel := context.WithTimeout(parent, timeout)
+			defer cancel()
+			endpoint := os.Getenv("JEND_SIGNAL_URL")
+			if endpoint == "" {
+				endpoint = "wss://www.jend.app/api/ws"
+			}
+			name, err := transport.ReceiveWeb(ctx, transport.WebReceiveConfig{Endpoint: endpoint, Code: token, Directory: outputDir, Turn: turnCfg,
+				Pending: func(label string) {
+					fmt.Println("Waiting for sender approval. Confirm this label with the sender:", label)
+				},
+				Accept: func(name string, size int64) bool {
+					return recAutoApprove || headless || askTransfer(ctx, fmt.Sprintf("Save %s (%d bytes)?", terminalText(name), size))
+				},
+			})
+			if name != "" {
+				fmt.Println("Saved:", terminalText(name))
+			}
+			return err
+		}
 		return startReceiver(code, headless, recHost, flagPort, outputDir, autoUnzip, recNoClipboard, recNoHistory, concurrency, turnCfg, recAutoApprove)
 	},
 }
 
 func init() {
 	registerQRTransport(receiveCmd)
+	receiveCmd.Flags().BoolVar(&receiveWeb, "web", false, "Use website signaling for a legacy or three-word code (8 and 24 characters are automatic)")
 	rootCmd.AddCommand(receiveCmd)
 
 	receiveCmd.Flags().StringVar(&directBind, "direct-bind", "", "Bind only to this Tailscale IP or test loopback. Requires --headless and a peer IP. No discovery or cloud.")

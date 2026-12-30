@@ -4,6 +4,22 @@ Run `jend` for a quick start, `jend --help` for all commands, or
 `jend send --help` and `jend receive --help` for the full flag lists.
 Only `send` and `receive` open transfer menus without arguments.
 
+## One-time HTTPS links
+
+Available in this checkout after v2.11.0. If your installed version lacks `jend https`, use [Transfer](https://www.jend.app/) in the browser or build the current source.
+
+```sh
+jend https send --qr photo.jpg
+jend https send --text "Meet at noon"
+jend https receive --dir "Trip photos"
+```
+
+Send one regular file or ZIP up to 8 MiB. Pipe UTF-8 text to `jend https send` to keep it out of shell arguments. The sender prints a private link and waits for confirmation. Ctrl+C requests revocation. The copy expires five minutes after upload starts, even if a device goes offline.
+
+Open the link in a browser or run `jend https receive` and paste it at the hidden prompt. Piping the link to stdin also works. Passing a link directly as an argument can expose it in shell history or process listings. The CLI saves text as `message.txt` and preserves existing files.
+
+This explicit command uses HTTPS alone and has no additional sender approval step. Anyone with the full link has the key. The relay sees network addresses, timing and size. Use only where file sharing is allowed. A valid receipt confirms the recipient verified the bytes, not who they are or whether they kept a copy.
+
 ## Group rooms
 
 Run `jend tunnel` for two-way file sharing or `jend chat` for relay-only chat. Add a room code or invite link to join. See [Tunnel and Chat](ROOMS.md) for private recipients, file approval, privacy boundaries and setup.
@@ -89,10 +105,21 @@ jend receive CODE --dir "$HOME/Downloads"
   authenticate a receipt. The receiver writes the receipt after saving.
   Clients enforce a 10-minute pickup window. Configure bucket lifecycle
   cleanup separately for both objects. Use `JEND_S3_BUCKET` to select a bucket.
-- `--web` uses a six-character case-sensitive code and a WebSocket signaler.
+- `--web` uses an eight-character case-insensitive code and a WebSocket signaler.
   The browser acknowledges receipt in memory before you choose Save file.
   See [local checks](RELEASE_CHECKS.md) for the signaler settings.
   Choose at most one of `--qr`, `--web` and `--s3`.
+
+## Transfer security
+
+Use the same updated website, CLI and signaling service for these features.
+
+- **Standard** generates eight characters for the website and `jend send --web file.pdf`. Either case works. The website also supports three-word codes.
+- **Sender approval** works independently with standard codes. Choose it in **Send → Options → Sharing** or use `jend send --web --sender-approval file.pdf`. Compare the temporary label with the recipient through a trusted channel. The sender has one minute to approve. Declining ends the request. Start a new transfer to issue another code.
+- **High security** on the website or `jend send --web --high-security file.pdf` requires approval and a 24-character mixed-case code. Paste the exact code. The signaling service still sees the code, and ordinary direct WebRTC connections may reveal network addresses after approval. The label distinguishes requests and does not verify a real-world identity.
+- `jend receive CODE` recognizes the new 8- and 24-character website codes. Use `jend receive --web CODE` to select website signaling explicitly for three-word or legacy six-character website codes. Web downloads to the terminal support up to 512 MiB per file. Notes save as `jend-text.txt`. Use `--dir` to choose the folder. Files are never automatically extracted.
+- Native `jend send` keeps private `n1-` invitations with separate discovery identifiers. Use `--sender-approval` to confirm an authenticated receiver before sending metadata. Native `--high-security` uses a case-sensitive `n2-` invite with 32 random characters and approval. Both parties need updated clients. The label comparison applies to website sends only.
+- `jend config set-transfer --high-security` or `jend config set-transfer --sender-approval` saves defaults for native and website sends. Append `=false` to a flag to turn it off. Check with `jend config show`. High security always requires approval. QR and S3 are separate modes. Headless senders must still explicitly approve with `y` followed by Enter. Supply a file or `--text` so standard input remains available for this decision.
 
 ## QR options
 

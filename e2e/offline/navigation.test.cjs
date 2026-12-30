@@ -104,6 +104,6 @@ test(
     await switchTo('Chat')
     await p.getByRole('log').getByText('hello').waitFor()
     await switchTo('Transfer')
-    await p.getByText('Received in the other browser').waitFor()
+    await p.getByText('Received on the other device').waitFor()
   },
 )

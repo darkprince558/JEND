@@ -104,7 +104,7 @@ async function transfer(sender, receiver) {
   await receiver.goto(base + '/receive#code=' + code)
   await click(receiver, 'Join transfer')
   const saved = await download(receiver)
-  await sender.getByText('Received in the other browser').waitFor()
+  await sender.getByText('Received on the other device').waitFor()
   return saved
 }
 

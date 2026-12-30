@@ -2,9 +2,12 @@ package transport
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"fmt"
 	"io"
+	"net/netip"
+	"net/url"
 	"os"
 	"sync"
 	"sync/atomic"
@@ -28,6 +31,8 @@ type WebRTCWebSender struct {
 	textData   string
 	onProgress func(sent, total int64)
 	onComplete func(downloadCount int)
+	approve    func(context.Context, string) bool
+	onReady    func()
 
 	mu sync.Mutex
 	pc *webrtc.PeerConnection
@@ -46,6 +51,8 @@ type WebRTCWebConfig struct {
 	TextContent string
 	OnProgress  func(sent, total int64)
 	OnComplete  func(downloadCount int)
+	Approve     func(context.Context, string) bool
+	OnReady     func()
 }
 
 func NewWebRTCWebSender(cfg WebRTCWebConfig) *WebRTCWebSender {
@@ -61,11 +68,14 @@ func NewWebRTCWebSender(cfg WebRTCWebConfig) *WebRTCWebSender {
 		textData:   cfg.TextContent,
 		onProgress: cfg.OnProgress,
 		onComplete: cfg.OnComplete,
+		approve:    cfg.Approve,
+		onReady:    cfg.OnReady,
 	}
 }
 
 type wsPayload struct {
 	Room    string      `json:"room"`
+	Ready   bool        `json:"ready,omitempty"`
 	Type    string      `json:"type"`
 	Mode    string      `json:"mode,omitempty"`
 	Intent  string      `json:"intent,omitempty"`
@@ -75,16 +85,83 @@ type wsPayload struct {
 func (s *WebRTCWebSender) writeSignal(msg wsPayload) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	_ = s.ws.SetWriteDeadline(time.Now().Add(5 * time.Second))
 	return s.ws.WriteJSON(msg)
 }
 
+// Private invites must not travel over plaintext signaling outside loopback.
+func validSignalEndpoint(endpoint string) bool {
+	u, err := url.Parse(endpoint)
+	if err != nil || u.User != nil || u.Hostname() == "" || u.Fragment != "" {
+		return false
+	}
+	addr, _ := netip.ParseAddr(u.Hostname())
+	return u.Scheme == "wss" || u.Scheme == "ws" && (addr.IsLoopback() || u.Hostname() == "localhost")
+}
+
+func (s *WebRTCWebSender) waitForReceiver(ctx context.Context, hosted bool) error {
+	// Custom signalers predating room-ready only support the join write.
+	ready := sync.OnceFunc(func() {
+		if s.onReady != nil {
+			s.onReady()
+		}
+	})
+	if !hosted {
+		ready()
+	}
+	for {
+		var msg wsPayload
+		if err := s.ws.ReadJSON(&msg); err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			return fmt.Errorf("web invite closed or expired. Create a new code")
+		}
+		switch msg.Type {
+		case "room-ready":
+			ready()
+		case "peer-joined":
+			ready()
+			if s.approve == nil {
+				return nil
+			}
+			var raw [3]byte
+			_, _ = rand.Read(raw[:])
+			label := fmt.Sprintf("%X", raw)
+			notice := wsPayload{Room: s.token, Type: "approval-pending", Payload: map[string]string{"label": label}}
+			if err := s.writeSignal(notice); err != nil {
+				return err
+			}
+			wait, stop := context.WithTimeout(ctx, time.Minute)
+			defer stop()
+			if !s.approve(wait, label) || wait.Err() != nil {
+				notice.Type = "approval-declined"
+				_ = s.writeSignal(notice)
+				return fmt.Errorf("sender declined or approval expired")
+			}
+			return nil
+		default:
+			return fmt.Errorf("unexpected signaling message before receiver joined")
+		}
+	}
+}
+
 func (s *WebRTCWebSender) Run(ctx context.Context) error {
+	if len(s.token) == 24 && s.approve == nil {
+		return fmt.Errorf("high security requires sender approval")
+	}
+	if !validSignalEndpoint(s.wsURL) {
+		return fmt.Errorf("use secure web signaling or loopback for local testing")
+	}
 	var err error
 	s.ws, _, err = websocket.DefaultDialer.DialContext(ctx, s.wsURL, nil)
 	if err != nil {
 		return fmt.Errorf("failed to connect to signaler: %w", err)
 	}
 	defer s.ws.Close()
+	stopWS := context.AfterFunc(ctx, func() { _ = s.ws.Close() })
+	defer stopWS()
+	s.ws.SetReadLimit(65536)
 
 	// 1. Join the room
 	joinMsg := wsPayload{
@@ -92,6 +169,7 @@ func (s *WebRTCWebSender) Run(ctx context.Context) error {
 		Type:    "join",
 		Mode:    "transfer",
 		Intent:  "create",
+		Ready:   true,
 		Payload: nil,
 	}
 	if err := s.writeSignal(joinMsg); err != nil {
@@ -102,6 +180,10 @@ func (s *WebRTCWebSender) Run(ctx context.Context) error {
 
 	// 2. Setup PeerConnection
 	hosted := s.wsURL == "wss://www.jend.app/api/ws" || s.wsURL == "wss://jend.app/api/ws"
+	// Fetch short-lived credentials only after approval, even on a long wait.
+	if err := s.waitForReceiver(ctx, hosted); err != nil {
+		return err
+	}
 	cfg, err := webRTCConfiguration(ctx, hosted, s.turnConfig)
 	if err != nil {
 		return err
@@ -173,14 +255,29 @@ func (s *WebRTCWebSender) Run(ctx context.Context) error {
 		}
 	})
 
-	// 3. Listen for WebSocket messages (wait for peer-joined)
+	offer, err := s.pc.CreateOffer(nil)
+	if err != nil {
+		return err
+	}
+	if err := s.pc.SetLocalDescription(offer); err != nil {
+		return err
+	}
+	if err := s.writeSignal(wsPayload{Room: s.token, Type: "offer", Payload: offer}); err != nil {
+		return err
+	}
+
+	// Only accept a response to this one approved offer.
 	go func() {
 		var pending []webrtc.ICECandidateInit
+
 		for {
 			var msg wsPayload
 			if err := s.ws.ReadJSON(&msg); err != nil {
 				if opened.Load() {
 					return
+				}
+				if websocket.IsCloseError(err, 4004) {
+					err = fmt.Errorf("inactive transfer code")
 				}
 				done <- err
 				return
@@ -188,25 +285,8 @@ func (s *WebRTCWebSender) Run(ctx context.Context) error {
 
 			switch msg.Type {
 			case "peer-joined":
-				// The receiver has arrived, we create the Offer now
-				offer, err := s.pc.CreateOffer(nil)
-				if err != nil {
-					done <- err
-					return
-				}
-				if err := s.pc.SetLocalDescription(offer); err != nil {
-					done <- err
-					return
-				}
-				if err := s.writeSignal(wsPayload{
-					Room:    s.token,
-					Type:    "offer",
-					Payload: offer,
-				}); err != nil {
-					done <- err
-					return
-				}
-
+				done <- fmt.Errorf("unexpected second receiver")
+				return
 			case "answer":
 				payloadBytes, _ := json.Marshal(msg.Payload)
 				var answer webrtc.SessionDescription

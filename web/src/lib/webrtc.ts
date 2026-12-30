@@ -47,6 +47,9 @@ export class JendWebRTC {
   public onMessageReceived?: (data: string | ArrayBuffer) => void
   public onError?: (err: string) => void
   public onPeerFound?: () => void
+  public approvePeer?: (label: string) => Promise<boolean>
+  public onApprovalPending?: (label: string) => void
+  public onNegotiating?: () => void
   public onDataChannelOpen?: () => void
   public onDataChannelClose?: () => void
   public onSignalDebug?: (msg: string) => void // For printing logic to the terminal UI
@@ -121,7 +124,7 @@ export class JendWebRTC {
     isSender: boolean,
     mode?: 'transfer' | 'chat' | 'phone',
   ): Promise<void> {
-    this.roomCode = roomCode
+    this.roomCode = mode === 'transfer' && roomCode.length === 8 ? roomCode.toUpperCase() : roomCode
     this.isInitiator = isSender
 
     const { env, local, preview, wsUrl } = signalingOptions()
@@ -177,6 +180,8 @@ export class JendWebRTC {
 
           let matched = false
           let ended = false
+          let waiting = false
+          let offered = false
           let signals = Promise.resolve()
           this.signalingSocket.onmessage = (event) => {
             // Older signalers could send several newline-separated objects.
@@ -189,6 +194,28 @@ export class JendWebRTC {
                   if (message.type === 'room-ready') {
                     resolve()
                     continue
+                  }
+                  if (message.type === 'approval-pending' || message.type === 'approval-declined') {
+                    if (
+                      mode !== 'transfer' ||
+                      isSender ||
+                      !matched ||
+                      offered ||
+                      !/^[A-F0-9]{6}$/.test(message.payload?.label)
+                    )
+                      throw Error()
+                    if (message.type === 'approval-declined') {
+                      this.onError?.('The sender declined this request.')
+                      return
+                    }
+                    if (waiting) throw Error()
+                    waiting = true
+                    this.onApprovalPending?.(message.payload.label)
+                    continue
+                  }
+                  if (message.type === 'offer') {
+                    offered = true
+                    if (waiting) this.onNegotiating?.()
                   }
                   // A pending or stale invite needs no credentials. Both peers
                   // configure ICE in parallel on match, before any SDP. Older
@@ -204,6 +231,23 @@ export class JendWebRTC {
                       this.directOnly = true
                     this.onPeerFound?.()
                     if (this.closed) return
+                    if (isSender && this.approvePeer) {
+                      if (message.type !== 'peer-joined') throw Error()
+                      const label = Array.from(crypto.getRandomValues(new Uint8Array(3)), (b) =>
+                        b.toString(16).padStart(2, '0'),
+                      )
+                        .join('')
+                        .toUpperCase()
+                      this.sendSignalingMessage({ type: 'approval-pending', payload: { label } })
+                      const approval = await this.approvePeer(label)
+                      if (this.closed || ended) return
+                      if (!approval) {
+                        this.sendSignalingMessage({ type: 'approval-declined', payload: { label } })
+                        this.onError?.('Request declined. Get a new code to share again.')
+                        return
+                      }
+                      this.onNegotiating?.()
+                    }
                     try {
                       if (this.directOnly && relayOnly)
                         throw Error(
@@ -227,6 +271,7 @@ export class JendWebRTC {
                       return
                     }
                   }
+                  if (isSender && this.approvePeer && !matched) throw Error()
                   await this.handleSignalingMessage(message)
                 }
               })
@@ -492,7 +537,11 @@ export class JendWebRTC {
     }
   }
 
-  private sendSignalingMessage(msg: SignalingMessage) {
+  private sendSignalingMessage(
+    msg:
+      | SignalingMessage
+      | { type: 'approval-pending' | 'approval-declined'; payload: { label: string } },
+  ) {
     if (this.signalingSocket && this.signalingSocket.readyState === WebSocket.OPEN) {
       this.signalingSocket.send(
         JSON.stringify({

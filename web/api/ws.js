@@ -4,6 +4,7 @@ import { createServer } from 'node:http'
 import { WebSocketServer, WebSocket } from 'ws'
 
 import { attachTunnel, chatDescription } from '../server/tunnel.js'
+import { liveTunnel } from '../server/liveTunnel.js'
 import { sharedRooms } from '../server/sharedRooms.js'
 const rooms = new Map()
 const groups = new Map()
@@ -33,7 +34,10 @@ server.on('close', () => {
   shared = undefined
 })
 ws.on('connection', (socket) => {
-  let sendShared, tunnel
+  let sendShared,
+    tunnel,
+    managed = false,
+    transferHost = false
   let pending = Promise.resolve()
   let room,
     peers,
@@ -63,6 +67,8 @@ ws.on('connection', (socket) => {
         }
         if (!msg || typeof msg !== 'object') return socket.close(1008)
         if (tunnel) {
+          if (managed && msg.type === 'settings' && msg.room === room)
+            return tunnel(null, { type: 'settings', limit: msg.limit, seconds: msg.seconds })
           if (msg.room !== room || typeof msg.to !== 'string' || !/^[0-9a-f-]{36}$/.test(msg.to))
             return socket.close(1008)
           if (msg.type === 'approve' || msg.type === 'deny')
@@ -96,23 +102,34 @@ ws.on('connection', (socket) => {
             )
               return socket.close(4004)
             room = msg.room
+            managed = msg.mode === 'tunnel' && msg.renewable === true
             if (process.env.JEND_REDIS_URL) {
               if (process.env.VERCEL && !process.env.JEND_REDIS_URL.startsWith('rediss://'))
                 return socket.close(1011)
               shared ??= sharedRooms(process.env.JEND_REDIS_URL)
               tunnel = await shared.connect(socket, msg)
-            } else tunnel = attachTunnel(groups, socket, msg)
+            } else
+              tunnel = managed
+                ? await liveTunnel(socket, msg, groups)
+                : attachTunnel(groups, socket, msg)
             clearTimeout(timeout)
             return
           }
+          const newTransfer =
+            msg.mode === 'transfer' &&
+            typeof msg.room === 'string' &&
+            /^(?:[a-zA-Z0-9]{8}|[a-zA-Z0-9]{24})$/.test(msg.room)
           if (
             msg.type !== 'join' ||
             typeof msg.room !== 'string' ||
             (msg.mode === 'phone'
               ? !/^[0-9a-f]{32}$/.test(msg.room)
-              : !/^([a-zA-Z0-9]{6}|[a-z]{1,24}-[a-z]{1,24}-[a-z]{1,24})$/.test(msg.room))
+              : !newTransfer &&
+                !/^([a-zA-Z0-9]{6}|[a-z]{1,24}-[a-z]{1,24}-[a-z]{1,24})$/.test(msg.room))
           )
             return socket.close(1008)
+          transferHost = msg.mode === 'transfer' && msg.intent === 'create'
+          if (newTransfer && msg.room.length === 8) msg.room = msg.room.toUpperCase()
           if (process.env.JEND_REDIS_URL) {
             if (process.env.VERCEL && !process.env.JEND_REDIS_URL.startsWith('rediss://'))
               return socket.close(1011)
@@ -166,9 +183,16 @@ ws.on('connection', (socket) => {
               peer.send(JSON.stringify({ type: 'peer-joined', directOnly: group.directOnly }))
           return
         }
+        if (room.length === 8 && typeof msg.room === 'string' && /^[a-zA-Z0-9]{8}$/.test(msg.room))
+          msg.room = msg.room.toUpperCase()
+        const approval =
+          transferHost &&
+          ['approval-pending', 'approval-declined'].includes(msg.type) &&
+          typeof msg.payload?.label === 'string' &&
+          /^[A-F0-9]{6}$/.test(msg.payload.label)
         if (
           msg.room !== room ||
-          !['candidate', 'offer', 'answer'].includes(msg.type) ||
+          (!approval && !['candidate', 'offer', 'answer'].includes(msg.type)) ||
           !msg.payload ||
           typeof msg.payload !== 'object'
         )

@@ -3,10 +3,21 @@ import { gatherRelay, roomEndpoints } from './lib/relayCheck'
 import { Pipe, type Entry } from './lib/pipe'
 import { iceConfiguration, applyIceConfiguration } from './lib/webrtc'
 
-export type Invite = { code: string; create: boolean; resume?: string[]; hostToken?: string }
+export type Invite = {
+  limit?: number
+  seconds?: number
+  code: string
+  create: boolean
+  resume?: string[]
+  hostToken?: string
+}
 type Member = { id: string; name: string; route: string }
 type Link = { pc: RTCPeerConnection; pipe?: Pipe; timer: ReturnType<typeof setTimeout> }
 type Signal = {
+  ticket?: string
+  limit?: number
+  requests?: string[]
+  renewAfterMs?: number
   approval?: boolean
   open?: boolean
   hostToken?: string
@@ -44,6 +55,8 @@ export function parseInvite(input: string, chat: boolean) {
 }
 
 export function useRoom(invite: Invite | undefined, chat: boolean) {
+  const [capacity, setCapacity] = useState(8)
+  const controls = useRef<((limit: number, seconds: number) => void) | undefined>(undefined)
   const [requests, setRequests] = useState<string[]>([])
   const [pending, setPending] = useState(false)
   const hostToken = useRef<string | undefined>(undefined)
@@ -58,6 +71,8 @@ export function useRoom(invite: Invite | undefined, chat: boolean) {
   const [hostAway, setHostAway] = useState(false)
   const generation = useRef({ number: 0 })
   const pipes = useRef(new Map<string, Pipe>())
+  const initialLimit = invite?.limit ?? 8,
+    initialSeconds = invite?.seconds ?? 270
   const code = invite?.code,
     create = invite?.create,
     resume = invite?.resume,
@@ -108,6 +123,9 @@ export function useRoom(invite: Invite | undefined, chat: boolean) {
     let live = true
     let socket: WebSocket | undefined
     let admitted = false
+    let refresh: ReturnType<typeof setTimeout> | undefined
+    let replacement: WebSocket | undefined
+    let ticket: string | undefined
     let self = ''
     const links = new Map<string, Link>()
     // A blocked guest may never produce an offer. Until one arrives there
@@ -142,9 +160,65 @@ export function useRoom(invite: Invite | undefined, chat: boolean) {
         return
       }
       if (!turn) throw Error('Private relay unavailable. No direct connection was attempted.')
-      const config = await iceConfiguration(turn, true, controller)
+      let config = await iceConfiguration(turn, true, controller)
+      let configured = Date.now()
       if (!live) return
-      const ws = (socket = new WebSocket(signal))
+      let ws = (socket = new WebSocket(signal))
+      function schedule(m: Signal) {
+        if (chat || !ticket) return
+        clearTimeout(refresh)
+        refresh = setTimeout(
+          () => {
+            if (!live || ws.readyState !== WebSocket.OPEN) return
+            const next = (replacement = new WebSocket(signal))
+            const timeout = setTimeout(() => next.close(), 10000)
+            next.onopen = () =>
+              next.send(
+                JSON.stringify({
+                  type: 'join',
+                  intent: 'join',
+                  mode: 'tunnel',
+                  room: code,
+                  approval: true,
+                  renewable: true,
+                  memberId: self,
+                  ticket,
+                }),
+              )
+            next.onclose = () => {
+              clearTimeout(timeout)
+              if (live && ws.readyState === WebSocket.OPEN) schedule({ ...m, renewAfterMs: 5000 })
+            }
+            next.onmessage = ({ data }) => {
+              clearTimeout(timeout)
+              if (!live) return next.close()
+              let ack: Signal
+              try {
+                ack = JSON.parse(data)
+              } catch {
+                return next.close()
+              }
+              if (ack.type !== 'renewed' || ack.id !== self || !ack.ticket) return next.close()
+              const previous = ws
+              next.onmessage = previous.onmessage
+              next.onclose = previous.onclose
+              previous.onclose = previous.onmessage = null
+              socket = ws = next
+              replacement = undefined
+              ticket = ack.ticket
+              if (create) {
+                hostToken.current = ack.hostToken
+                setRequests(ack.requests ?? [])
+              }
+              setCapacity(ack.limit ?? 8)
+              setExpiresAt(Date.now() + ack.expiresInMs)
+              previous.close()
+              schedule(ack)
+            }
+          },
+          Math.min(210000, Math.max(5000, m.renewAfterMs ?? 210000)),
+        )
+      }
       let deadline = setTimeout(() => {
         if (!admitted) ws.close()
       }, 12000)
@@ -154,11 +228,16 @@ export function useRoom(invite: Invite | undefined, chat: boolean) {
             type: 'join',
             approval: true,
             hostToken: resumeToken,
+            ...(!chat ? { renewable: true, limit: initialLimit, seconds: initialSeconds } : {}),
             mode: chat ? 'group-chat' : 'tunnel',
             intent: create && !resume ? 'create' : 'join',
             room: code,
           }),
         )
+      controls.current = (limit, seconds) => {
+        if (live && !chat && admitted && create && ws.readyState === WebSocket.OPEN)
+          ws.send(JSON.stringify({ type: 'settings', room: code, limit, seconds }))
+      }
       decisions.current = (to, allow) => {
         if (!live || !admitted || !create || ws.readyState !== WebSocket.OPEN) return
         ws.send(JSON.stringify({ type: allow ? 'approve' : 'deny', to, room: code }))
@@ -184,6 +263,7 @@ export function useRoom(invite: Invite | undefined, chat: boolean) {
       }
       ws.onclose = (e) => {
         clearTimeout(deadline)
+        clearTimeout(refresh)
         clearApprovals()
         if (!live) return
         setOpen(false)
@@ -201,7 +281,7 @@ export function useRoom(invite: Invite | undefined, chat: boolean) {
                 ? 'That room closed. Ask for a new invite.'
                 : 'Invite expired or incorrect. Check the room type and code.'
               : e.code === 4008
-                ? 'Room full. Up to eight people can join.'
+                ? 'Room full. Ask the host to increase the participant limit.'
                 : e.code === 4009
                   ? 'Code already in use. Open a fresh room.'
                   : 'Could not reach the room. Try again.',
@@ -278,6 +358,11 @@ export function useRoom(invite: Invite | undefined, chat: boolean) {
           if (dc.readyState === 'open') dc.onopen(new Event('open'))
         }
         try {
+          if (Date.now() - configured > 45000 && turn) {
+            config = await iceConfiguration(turn, true, controller)
+            configured = Date.now()
+            if (!live || links.get(id) !== link) return
+          }
           applyIceConfiguration(pc, config)
           if (offer) {
             pc.ondatachannel = (e) => attach(e.channel)
@@ -311,7 +396,16 @@ export function useRoom(invite: Invite | undefined, chat: boolean) {
         if (!live || ws.readyState !== WebSocket.OPEN) return
         try {
           const m = JSON.parse(data) as Signal
+          if (!chat && admitted && (m.type === 'settings' || m.type === 'settings-error')) {
+            setExpiresAt(Date.now() + m.expiresInMs)
+            setCapacity(m.limit ?? 8)
+            if (m.type === 'settings-error')
+              setStatus('Limit must include everyone already admitted.')
+            else setStatus(m.expiresInMs ? 'Invites open' : 'Invites closed')
+            return
+          }
           if (m.type === 'pending' && !admitted && !create) {
+            ticket = m.ticket
             if (!/^[a-f0-9-]{36}$/.test(m.id)) return ws.close(4012)
             clearTimeout(deadline)
             deadline = setTimeout(() => ws.close(1000), Math.min(270000, m.expiresInMs) + 1000)
@@ -338,7 +432,10 @@ export function useRoom(invite: Invite | undefined, chat: boolean) {
           }
           if (m.type === 'members' && !admitted) {
             if (m.approval !== true) return ws.close(4012)
+            ticket = m.ticket ?? ticket
+            if (!chat && !ticket) return ws.close(4012)
             if (create) hostToken.current = m.hostToken
+            setCapacity(m.limit ?? 8)
             setPending(false)
             // Never offer WebRTC to a newly-created room reusing a previous code.
             // Connection IDs belong to the signaler, not to aliases chosen by peers.
@@ -350,6 +447,7 @@ export function useRoom(invite: Invite | undefined, chat: boolean) {
             setExpiresAt(Date.now() + m.expiresInMs)
             clearTimeout(deadline)
             self = m.id
+            schedule(m)
             setHostAway(false)
             setOpen(true)
             setAlias('Guest-' + self.slice(0, 6))
@@ -380,6 +478,9 @@ export function useRoom(invite: Invite | undefined, chat: boolean) {
     })
     return () => {
       live = false
+      clearTimeout(refresh)
+      replacement?.close()
+      controls.current = undefined
       decisions.current = undefined
       hostToken.current = undefined
       currentRoom.number++
@@ -394,7 +495,7 @@ export function useRoom(invite: Invite | undefined, chat: boolean) {
       active.clear()
       for (const pipe of saved) pipe.dispose()
     }
-  }, [code, create, resume, resumeToken, chat])
+  }, [code, create, resume, resumeToken, chat, initialLimit, initialSeconds])
   function targets(target: string) {
     return [...pipes.current.values()].filter((p) => target === 'all' || p.id === target)
   }
@@ -447,6 +548,8 @@ export function useRoom(invite: Invite | undefined, chat: boolean) {
     return hostToken.current
   }
   return {
+    capacity,
+    configure: (limit: number, seconds: number) => controls.current?.(limit, seconds),
     requests,
     pending,
     decide,

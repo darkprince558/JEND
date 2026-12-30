@@ -7,7 +7,8 @@ export type Policy = {
   limit: string
   expires: number
   shares: number
-  words: boolean
+  codeStyle: 'standard' | 'words' | 'secure'
+  requireApproval: boolean
   accept: 'all' | 'files' | 'text'
   preview: boolean
 }
@@ -18,7 +19,8 @@ export const defaults: Policy = {
   limit: '',
   expires: 240,
   shares: 1,
-  words: false,
+  codeStyle: 'standard',
+  requireApproval: false,
   accept: 'all',
   preview: true,
 }

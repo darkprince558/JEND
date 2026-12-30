@@ -10,7 +10,9 @@ import (
 // ViewCode renders the code display block
 func ViewCode(code string) string {
 	hint := "Share this code privately"
-	if strings.HasPrefix(code, "n1-") {
+	if strings.HasPrefix(code, "n2-") {
+		hint = "Case sensitive. Use current clients on both devices."
+	} else if strings.HasPrefix(code, "n1-") {
 		hint = "Use JEND 2.11+ on both devices. Keep this code private."
 	}
 	label := lipgloss.NewStyle().

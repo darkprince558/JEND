@@ -1,3 +1,5 @@
+import { HttpsTransfer } from './HttpsTransfer'
+import { parseDropLink, dropLimit, type DropInvite } from './lib/httpsDrop'
 import { MetadataOption } from './MetadataOption'
 import { TransferMeter } from './TransferMeter'
 import { TextLinkIcon } from './TextLinkIcon'
@@ -5,6 +7,7 @@ import { DeviceLink } from './DeviceLink'
 import { useEffect, useRef, useState } from 'react'
 import {
   ArrowDownLeft,
+  LockKeyhole,
   Download,
   ArrowRight,
   ArrowUpRight,
@@ -44,7 +47,16 @@ import { makeWebCode, makeWordRoom, roomInput } from './lib/transferCode'
 import { receiveOne, transferWatch, type Incoming } from './lib/incomingTransfer'
 import { chooseFolder, validateSelection, droppedFiles, type BundleOptions } from './lib/bundle'
 
-type Phase = 'idle' | 'opening' | 'waiting' | 'moving' | 'choosing' | 'received' | 'sent' | 'error'
+type Phase =
+  | 'idle'
+  | 'opening'
+  | 'waiting'
+  | 'approval'
+  | 'moving'
+  | 'choosing'
+  | 'received'
+  | 'sent'
+  | 'error'
 const parse = (s: string) => roomInput(s, '/receive', location.origin)
 
 export function TransferDesk({
@@ -57,7 +69,16 @@ export function TransferDesk({
   const [sending, setSending] = useState(
     embedded ? embedded === 'send' : location.pathname !== '/receive',
   )
+  const [https, setHttps] = useState<{ invite?: DropInvite } | null>(() => {
+    const invite = !embedded && parseDropLink(location.href)
+    return invite ? { invite } : null
+  })
+  useEffect(() => {
+    if (!embedded && location.pathname === '/receive' && location.hash.startsWith('#drop='))
+      setTransferPath('/receive')
+  }, [embedded])
   const [phase, setPhase] = useState<Phase>('idle')
+  const [request, setRequest] = useState<{ label: string; decide?: (allow: boolean) => void }>()
   const [room, setRoom] = useState('')
   const [input, setInput] = useState(() => parse(initialCode ?? location.href))
   const [previousCode, setPreviousCode] = useState(initialCode)
@@ -95,11 +116,36 @@ export function TransferDesk({
   const stop = useRef<() => void>(() => {})
   const idle = phase === 'idle' || phase === 'error'
   const busy =
-    phase === 'opening' || phase === 'waiting' || phase === 'moving' || phase === 'choosing'
+    phase === 'opening' ||
+    phase === 'approval' ||
+    phase === 'waiting' ||
+    phase === 'moving' ||
+    phase === 'choosing'
   const zipped = options.zip || files.length > 1 || !!files[0]?.webkitRelativePath
   const photo = files.length === 1 && !files[0]?.webkitRelativePath && isPhoto(files[0])
   const textBytes = new TextEncoder().encode(text).length
-  const canDrop = idle && sending && !capture
+  const canDrop = idle && sending && !capture && !https
+  const allowLink =
+    policy.route === 'auto' &&
+    !policy.requireApproval &&
+    policy.codeStyle !== 'secure' &&
+    policy.shares === 1 &&
+    policy.expires === defaults.expires
+  const fitsLink = textMode
+    ? textBytes <= 48000
+    : zipped || clean || image.format !== 'original' || (files[0]?.size ?? 0) <= dropLimit
+  function openLink(value: string) {
+    const invite = parseDropLink(value)
+    if (!invite || embedded === 'send') return false
+    reset()
+    setInput('')
+    setSending(false)
+    if (!embedded) setTransferPath('/receive')
+    if (receivePolicy.route !== 'auto') {
+      setError('This link uses HTTPS. Choose Auto in connection options to receive it.')
+    } else setHttps({ invite })
+    return true
+  }
   // Terminal handoffs prefill the field. A new command must never interrupt
   // a transfer or silently replace an item the user has yet to save.
   if (initialCode !== previousCode) {
@@ -201,6 +247,7 @@ export function TransferDesk({
       const note = e.clipboardData.getData('text/plain')
       if (!note) return
       e.preventDefault()
+      if (openLink(note)) return
       const code = parse(note)
       if (!embedded && code && /^https?:\/\//i.test(note.trim())) {
         setSending(false)
@@ -256,9 +303,13 @@ export function TransferDesk({
   })
   async function begin(again = false) {
     if (again ? !sending || phase !== 'sent' || share >= policy.shares : !idle) return
-    const code = sending ? (policy.words ? makeWordRoom() : makeWebCode()) : parse(input)
+    const code = sending
+      ? policy.codeStyle === 'words'
+        ? makeWordRoom()
+        : makeWebCode(policy.codeStyle === 'secure')
+      : parse(input)
     if (!code) {
-      setError('Enter a six-character code, three-word room or transfer link.')
+      setError('Enter the full transfer code, three words or a transfer link.')
       return
     }
     if (sending && textMode && textBytes > 48000) {
@@ -302,7 +353,7 @@ export function TransferDesk({
       peer = new JendWebRTC(policy.route)
     } catch {
       setPhase('error')
-      setError('This browser cannot start WebRTC. Try a recent browser.')
+      setError('WebRTC is unavailable in this browser.')
       return
     }
     const large = file && file.size > memoryLimit ? file : undefined
@@ -326,6 +377,31 @@ export function TransferDesk({
       () => fail('Connection timed out. Check your network and try again.'),
       policy.timeout * 1000,
     )
+    let reply: ((allow: boolean) => void) | undefined
+    let authorized = !sending || (policy.codeStyle !== 'secure' && !policy.requireApproval)
+    function pending(label: string, decide?: (allow: boolean) => void) {
+      clearTimeout(deadline)
+      deadline = setTimeout(() => fail('Approval timed out. Ask for a new code.'), 60000)
+      setRequest({ label, decide })
+      setPhase('approval')
+    }
+    if (!authorized)
+      peer.approvePeer = (label) =>
+        new Promise((resolve) => {
+          reply = (allow) => {
+            reply = undefined
+            authorized = allow
+            resolve(allow)
+          }
+          pending(label, (allow) => reply?.(allow))
+        })
+    if (!sending) peer.onApprovalPending = (label) => pending(label)
+    peer.onNegotiating = () => {
+      if (!active()) return
+      setRequest(undefined)
+      setPhase('waiting')
+      startNegotiationTimer()
+    }
     peer.onPeerFound = () => {
       if (!active() || matched) return
       if (Date.now() >= expires) return fail('The room expired. Start a new transfer.')
@@ -333,6 +409,9 @@ export function TransferDesk({
       if (!sending) setInput('')
       clearInterval(countdown)
       setNegotiating(true)
+      startNegotiationTimer()
+    }
+    function startNegotiationTimer() {
       clearTimeout(deadline)
       deadline = setTimeout(
         () =>
@@ -353,6 +432,8 @@ export function TransferDesk({
     }, 1000)
     stop.current = () => {
       rtc.current = null
+      reply?.(false)
+      setRequest(undefined)
       watch?.stop()
       stopWatching?.()
       stopDisk?.()
@@ -419,6 +500,7 @@ export function TransferDesk({
       }
       peer.onDataChannelOpen = async () => {
         if (!active()) return
+        if (!authorized) return fail('Approval required. Get a new code.')
         opened()
         try {
           if (textMode) {
@@ -538,6 +620,28 @@ export function TransferDesk({
       } else changeFiles([])
     }
   }
+  if (https)
+    return (
+      <Shell embedded={!!embedded}>
+        <section ref={panel} className="window" aria-label="HTTPS transfer">
+          <HttpsTransfer
+            invite={https.invite}
+            prepare={async (signal) =>
+              textMode
+                ? new File([text], 'message.txt', { type: 'text/plain' })
+                : prepareCopy(files, options, image, signal, clean)
+            }
+            textMode={textMode}
+            policy={policy}
+            close={(finished) => {
+              setHttps(null)
+              if (finished) finish()
+              else reset()
+            }}
+          />
+        </section>
+      </Shell>
+    )
   if (capture)
     return (
       <Shell embedded={!!embedded}>
@@ -754,6 +858,21 @@ export function TransferDesk({
                 Get code <ArrowRight />
               </button>
             )}
+            {(textMode ? !!text.trim() : files.length > 0) && allowLink && fitsLink && (
+              <div className="https-option">
+                <small>Restricted Wi-Fi?</small>
+                <button
+                  type="button"
+                  className="plain"
+                  onClick={() => {
+                    reset()
+                    setHttps({})
+                  }}
+                >
+                  <LockKeyhole /> Use HTTPS
+                </button>
+              </div>
+            )}
             {drag && (
               <div className="overlay drop-target" role="status">
                 <Parcel />
@@ -775,6 +894,7 @@ export function TransferDesk({
               value={input}
               invalid={!!error && !!input.trim()}
               onChange={(value) => {
+                if (openLink(value)) return
                 setInput(parse(value) || value)
                 setError('')
               }}
@@ -788,6 +908,12 @@ export function TransferDesk({
         )}
         {idle && !sending && !paired && menu}
         {error && !paired && <p role="alert">{error}</p>}
+        {phase === 'error' && !sending && policy.route === 'auto' && (
+          <small>On restricted Wi-Fi, ask the sender for an HTTPS link.</small>
+        )}
+        {phase === 'error' && sending && allowLink && !fitsLink && !textMode && (
+          <small>HTTPS links are available for transfers up to 8 MiB.</small>
+        )}
         {idle && !sending && !input.trim() && !embedded && (
           <PhoneInbox
             key={pairID}
@@ -814,7 +940,9 @@ export function TransferDesk({
                   <Pair code={room}>
                     <small>
                       Expires in {Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, '0')}
-                      {room.length === 6 && ' · Any case'}
+                      {room.length === 8
+                        ? ' · Any case'
+                        : room.length === 24 && ' · Case sensitive'}
                     </small>
                   </Pair>
                   <p className="meta">
@@ -837,6 +965,30 @@ export function TransferDesk({
                   </p>
                 </>
               ))}
+            {phase === 'approval' && request && (
+              <>
+                <h1 role="status">
+                  {sending ? 'Approve this receiver?' : 'Waiting for sender approval'}
+                </h1>
+                <strong className="approval-label">{request.label}</strong>
+                <p>
+                  {sending
+                    ? 'Check that the receiver sees this same label before you send.'
+                    : 'Tell the sender this label so they can confirm your request.'}
+                </p>
+                {request.decide && (
+                  <div className="actions">
+                    <button className="secondary" onClick={() => request.decide?.(false)}>
+                      Decline
+                    </button>
+                    <button className="primary" onClick={() => request.decide?.(true)}>
+                      Approve
+                    </button>
+                  </div>
+                )}
+                <small>This request expires after 60 seconds.</small>
+              </>
+            )}
             {phase === 'choosing' && disk && (
               <>
                 <h1>Save large file</h1>
@@ -897,7 +1049,7 @@ export function TransferDesk({
               <>
                 <Check className="success" />
                 <h1 role="status">
-                  {disk ? 'Saved on the other device' : 'Received in the other browser'}
+                  {disk ? 'Saved on the other device' : 'Received on the other device'}
                 </h1>
                 <p>{name}</p>
                 {policy.shares > 1 && (
@@ -912,18 +1064,20 @@ export function TransferDesk({
                 )}
               </>
             )}
-            <button
-              className={phase === 'sent' && share >= policy.shares ? 'primary' : 'plain'}
-              onClick={finish}
-            >
-              {busy
-                ? 'Cancel transfer'
-                : sending
-                  ? share < policy.shares
-                    ? 'Finish sharing'
-                    : 'Send another'
-                  : 'Done'}
-            </button>
+            {!(phase === 'approval' && sending) && (
+              <button
+                className={phase === 'sent' && share >= policy.shares ? 'primary' : 'plain'}
+                onClick={finish}
+              >
+                {busy
+                  ? 'Cancel transfer'
+                  : sending
+                    ? share < policy.shares
+                      ? 'Finish sharing'
+                      : 'Send another'
+                    : 'Done'}
+              </button>
+            )}
           </div>
         )}
       </section>

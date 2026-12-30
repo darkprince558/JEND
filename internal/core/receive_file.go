@@ -27,6 +27,9 @@ func readOffer(stream io.Reader) (FileMeta, error) {
 	if err != nil {
 		return meta, err
 	}
+	if kind == protocol.TypeCancel && n == 0 {
+		return meta, fmt.Errorf("%w: %w", errReceive, errSenderDeclined)
+	}
 	if kind != protocol.TypeHandshake || n == 0 || n > config.ChunkSize {
 		return meta, fmt.Errorf("%w: invalid handshake", errReceive)
 	}
