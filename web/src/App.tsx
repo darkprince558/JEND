@@ -15,6 +15,7 @@ import { PhoneSender } from './capture/PhoneLink'
 import { TransferDesk } from './TransferDesk'
 
 const Nearby = lazy(() => import('./Nearby'))
+const Tunnel = lazy(() => import('./Tunnel'))
 const Chat = lazy(() => import('./Chat'))
 const Install = lazy(() => import('./Install'))
 const Console = lazy(() => import('./components/retro/Device'))
@@ -32,6 +33,7 @@ const opening = (
 const panels = {
   '/': TransferDesk,
   '/connect': Chat,
+  '/tunnel': Tunnel,
   '/nearby': Nearby,
   '/install': Install,
   '/qr-help': Guide,
@@ -93,7 +95,7 @@ function Workspace() {
     if (page(location.pathname) === next) return
     // Once consumed by the form, an invite must not reappear on Back.
     if (
-      (current === '/' || current === '/connect') &&
+      (current === '/' || current === '/connect' || current === '/tunnel') &&
       (new URLSearchParams(location.search).has('code') ||
         new URLSearchParams(location.hash.slice(1)).has('code'))
     )
@@ -112,7 +114,9 @@ function Workspace() {
           hidden={name !== current}
           style={name !== current ? { display: 'none' } : undefined}
         >
-          {(name === current || name === '/' || name === '/connect') && <Panel name={name} />}
+          {(name === current || name === '/' || name === '/connect' || name === '/tunnel') && (
+            <Panel name={name} />
+          )}
         </main>
       ))}
     </Frame>

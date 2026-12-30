@@ -1,0 +1,413 @@
+import { useEffect, useRef, useState } from 'react'
+import { Pipe, type Entry } from './lib/pipe'
+import { iceConfiguration, applyIceConfiguration } from './lib/webrtc'
+
+export type Invite = { code: string; create: boolean }
+type Member = { id: string; name: string; route: string }
+type Link = { pc: RTCPeerConnection; pipe?: Pipe; timer: ReturnType<typeof setTimeout> }
+type Signal = {
+  expiresInMs: number
+  type: string
+  id: string
+  peers: string[]
+  sdp: string
+  from: string
+}
+export function makeRoom() {
+  return Array.from(crypto.getRandomValues(new Uint8Array(10)), (b) =>
+    b.toString(16).padStart(2, '0'),
+  ).join('')
+}
+export function parseInvite(input: string, chat: boolean) {
+  const code = input.trim().replace(chat ? /^jend\s+chat\s+/i : /^jend\s+tunnel\s+/i, '')
+  const valid = (s: string) => (/^[a-f0-9]{20}$/i.test(s) ? s.toLowerCase() : '')
+  if (valid(code)) return valid(code)
+  try {
+    const url = new URL(code)
+    if (
+      url.origin !== location.origin ||
+      url.pathname !== (chat ? '/connect' : '/tunnel') ||
+      url.search ||
+      url.username ||
+      url.password
+    )
+      return ''
+    const values = new URLSearchParams(url.hash.slice(1)).getAll('code')
+    return values.length === 1 ? valid(values[0]) : ''
+  } catch {
+    return ''
+  }
+}
+
+function endpoint() {
+  const local = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname)
+  const signal =
+    import.meta.env.VITE_TUNNEL_URL ||
+    (local ? 'ws://127.0.0.1:8789/api/ws' : 'wss://' + location.host + '/api/ws')
+  const turn =
+    import.meta.env.VITE_TURN_AUTH_URL ||
+    (local || import.meta.env.VITE_TUNNEL_URL ? '' : '/api/turn')
+  return { signal, turn }
+}
+
+async function gather(pc: RTCPeerConnection, offer: boolean) {
+  await pc.setLocalDescription(offer ? await pc.createOffer() : await pc.createAnswer())
+  if (pc.iceGatheringState !== 'complete')
+    await new Promise<void>((resolve) => {
+      const finish = () => {
+        clearTimeout(timer)
+        pc.onicegatheringstatechange = null
+        resolve()
+      }
+      const timer = setTimeout(finish, 7000)
+      pc.onicegatheringstatechange = () => {
+        if (pc.iceGatheringState === 'complete') finish()
+      }
+    })
+  return pc.localDescription?.sdp || ''
+}
+async function route(pc: RTCPeerConnection) {
+  const stats = await pc.getStats()
+  const pair = [...stats.values()].find(
+    (r) => r.type === 'candidate-pair' && r.state === 'succeeded' && r.nominated,
+  )
+  if (!pair) return 'Connected'
+  const types = [pair.localCandidateId, pair.remoteCandidateId].map(
+    (id) => stats.get(id)?.candidateType,
+  )
+  return types.includes('relay')
+    ? 'Relayed'
+    : types.every((t) => ['host', 'srflx', 'prflx'].includes(t))
+      ? 'Direct'
+      : 'Connected'
+}
+
+export function useRoom(invite: Invite | undefined, chat: boolean) {
+  const [expiresAt, setExpiresAt] = useState(0)
+  const [alias, setAlias] = useState('')
+  const [peers, setPeers] = useState<Member[]>([])
+  const [entries, setEntries] = useState<Entry[]>([])
+  const [status, setStatus] = useState('Opening room…')
+  const [error, setError] = useState('')
+  const [open, setOpen] = useState(false)
+  const generation = useRef({ number: 0 })
+  const pipes = useRef(new Map<string, Pipe>())
+  const code = invite?.code,
+    create = invite?.create
+  function update(entry: Entry) {
+    const row = { ...entry }
+    setEntries((prev) => {
+      const index = prev.findIndex(
+        (item) => item.id === row.id && item.peer === row.peer && item.mine === row.mine,
+      )
+      if (index !== -1) {
+        const copy = prev.slice()
+        copy[index] = row
+        return copy
+      }
+      // Discard old completed events, never an active offer or pending download.
+      const next = [...prev, row]
+      if (next.length > 800) {
+        const i = next.findIndex(
+          (e) =>
+            !e.url &&
+            !e.accept &&
+            !['Queued', 'Transferring', 'Waiting for approval', 'Sending'].includes(e.state || ''),
+        )
+        if (i >= 0) next.splice(i, 1)
+      }
+      return next
+    })
+  }
+  useEffect(() => {
+    if (!code) {
+      let current = true
+      queueMicrotask(() => {
+        if (current) {
+          setEntries([])
+          setPeers([])
+          setAlias('')
+          setError('')
+          setOpen(false)
+          setExpiresAt(0)
+          setStatus('Opening room…')
+        }
+      })
+      return () => {
+        current = false
+      }
+    }
+    let live = true
+    let socket: WebSocket | undefined
+    let admitted = false
+    let self = ''
+    const links = new Map<string, Link>()
+    const saved = new Set<Pipe>()
+    const currentRoom = generation.current
+    const active = pipes.current
+    const only = chat || import.meta.env.VITE_RELAY_ONLY === 'true'
+    const { turn, signal } = endpoint()
+    const controller = new AbortController()
+    const fail = (reason: string) => {
+      if (!live) return
+      if (!active.size) setError(reason)
+      setStatus(reason)
+    }
+    const start = async () => {
+      setExpiresAt(0)
+      setAlias('')
+      setPeers([])
+      setEntries([])
+      setOpen(false)
+      setError('')
+      setStatus('Opening room…')
+      if (!window.RTCPeerConnection) {
+        fail('WebRTC is unavailable in this browser.')
+        return
+      }
+      if (only && !turn)
+        throw Error('Private relay unavailable. No direct connection was attempted.')
+      const config: RTCConfiguration = turn
+        ? await iceConfiguration(turn, only, controller)
+        : { iceServers: [] }
+      if (!live) return
+      const ws = (socket = new WebSocket(signal))
+      const deadline = setTimeout(() => {
+        if (!admitted) ws.close()
+      }, 12000)
+      ws.onopen = () =>
+        ws.send(
+          JSON.stringify({
+            type: 'join',
+            mode: chat ? 'group-chat' : 'tunnel',
+            intent: create ? 'create' : 'join',
+            room: code,
+          }),
+        )
+      ws.onclose = (e) => {
+        clearTimeout(deadline)
+        if (!live) return
+        setOpen(false)
+        if (!admitted)
+          return fail(
+            e.code === 4004
+              ? 'Invite expired or incorrect. Check the room type and code.'
+              : e.code === 4008
+                ? 'Room full. Up to eight people can join.'
+                : e.code === 4009
+                  ? 'Code already in use. Open a fresh room.'
+                  : 'Could not reach the room. Try again.',
+          )
+        setStatus('Invites closed')
+        if (!links.size) fail('Invite closed. Open a new room to invite people.')
+      }
+      const pair = async (id: string, offer?: string, retry = true): Promise<void> => {
+        if (!live || links.has(id) || id === self || links.size >= 7 || !/^[a-f0-9-]{36}$/.test(id))
+          return
+        let pc: RTCPeerConnection
+        try {
+          pc = new RTCPeerConnection({
+            iceTransportPolicy: only ? 'relay' : 'all',
+            iceServers: [],
+          })
+        } catch {
+          fail('WebRTC is unavailable in this browser.')
+          return
+        }
+        const drop = (failed = false) => {
+          if (links.get(id)?.pc !== pc) return
+          links.delete(id)
+          active.delete(id)
+          clearTimeout(link.timer)
+          link.pipe?.close()
+          pc.close()
+          if (!live) return
+          setPeers((list) => list.filter((member) => member.id !== id))
+          if (failed)
+            fail(
+              only
+                ? 'Relay connection failed. Try a new room.'
+                : 'Could not connect to a peer. Check both networks.',
+            )
+          else if (!active.size)
+            setStatus(ws.readyState === 1 ? 'Waiting for people…' : 'Room ended')
+        }
+        const link: Link = { pc, timer: setTimeout(() => drop(true), 30000) }
+        links.set(id, link)
+        pc.onconnectionstatechange = () => {
+          if (pc.connectionState === 'failed' || pc.connectionState === 'closed') drop(true)
+        }
+        function attach(dc: RTCDataChannel) {
+          if (
+            dc.label !== 'jend-tunnel' ||
+            link.pipe ||
+            !dc.ordered ||
+            dc.maxPacketLifeTime !== null ||
+            dc.maxRetransmits !== null
+          ) {
+            dc.close()
+            return
+          }
+          dc.onopen = () => {
+            dc.onopen = null
+            if (link.pipe || !live || links.get(id) !== link) {
+              dc.close()
+              return
+            }
+            const pipe = (link.pipe = new Pipe(
+              dc,
+              id,
+              'Guest-' + self.slice(0, 6),
+              (e) => {
+                if (live) update(e)
+              },
+              (name) => {
+                clearTimeout(link.timer)
+                active.set(id, pipe)
+                setError('')
+                setStatus(ws.readyState === 1 ? 'Connected' : 'Invites closed')
+                setPeers((list) => [...list, { id, name, route: only ? 'Relayed' : 'Connected' }])
+                if (!only)
+                  void route(pc)
+                    .then((value) => {
+                      if (live)
+                        setPeers((list) =>
+                          list.map((p) => (p.id === id ? { ...p, route: value } : p)),
+                        )
+                    })
+                    .catch(() => {})
+              },
+              () => drop(),
+            ))
+            saved.add(pipe)
+          }
+          if (dc.readyState === 'open') dc.onopen(new Event('open'))
+        }
+        try {
+          applyIceConfiguration(pc, config)
+          if (offer) {
+            pc.ondatachannel = (e) => attach(e.channel)
+            await pc.setRemoteDescription({ type: 'offer', sdp: offer })
+          } else attach(pc.createDataChannel('jend-tunnel', { ordered: true }))
+          const sdp = await gather(pc, !offer)
+          if (!live || links.get(id) !== link) return
+          // No SDP has left this link. A simultaneous burst can briefly exhaust
+          // a relay allocation. Retry once and preserve the relay-only policy.
+          if (only && !sdp.includes('a=candidate:') && retry && ws.readyState === WebSocket.OPEN) {
+            clearTimeout(link.timer)
+            links.delete(id)
+            pc.close()
+            await new Promise((resolve) => setTimeout(resolve, 600))
+            if (live && ws.readyState === WebSocket.OPEN) await pair(id, offer, false)
+            else if (live) fail('Invites closed before the relay connected.')
+            return
+          }
+          if (
+            !sdp.includes('a=candidate:') ||
+            (only && (!/ typ relay\b/.test(sdp) || / typ (host|srflx|prflx)\b/.test(sdp)))
+          )
+            throw Error()
+          ws.send(JSON.stringify({ type: offer ? 'answer' : 'offer', to: id, room: code, sdp }))
+        } catch {
+          drop(true)
+        }
+      }
+      ws.onmessage = ({ data }) => {
+        if (!live) return
+        try {
+          const m = JSON.parse(data) as Signal
+          if (m.type === 'members' && !admitted) {
+            admitted = true
+            setExpiresAt(Date.now() + m.expiresInMs)
+            clearTimeout(deadline)
+            self = m.id
+            setOpen(true)
+            setAlias('Guest-' + self.slice(0, 6))
+            setStatus(m.peers.length ? 'Connecting…' : 'Waiting for people…')
+            for (const id of m.peers) void pair(id)
+          } else if (admitted && (m.type === 'offer' || m.type === 'answer')) {
+            if (only && (!/ typ relay\b/.test(m.sdp) || / typ (host|srflx|prflx)\b/.test(m.sdp)))
+              return
+            if (m.type === 'offer') void pair(m.from, m.sdp)
+            else {
+              const pc = links.get(m.from)?.pc
+              if (pc?.signalingState === 'have-local-offer')
+                void pc.setRemoteDescription({ type: 'answer', sdp: m.sdp }).catch(() => pc.close())
+            }
+          }
+        } catch {
+          ws.close()
+        }
+      }
+    }
+    queueMicrotask(() => {
+      if (live)
+        void start().catch(() =>
+          fail(
+            only
+              ? 'Private relay unavailable. No direct connection was attempted.'
+              : 'Unable to open this room.',
+          ),
+        )
+    })
+    return () => {
+      live = false
+      currentRoom.number++
+      controller.abort()
+      socket?.close()
+      for (const link of links.values()) {
+        clearTimeout(link.timer)
+        link.pc.close()
+      }
+      links.clear()
+      active.clear()
+      for (const pipe of saved) pipe.dispose()
+    }
+  }, [code, create, chat])
+  function targets(target: string) {
+    return [...pipes.current.values()].filter((p) => target === 'all' || p.id === target)
+  }
+  function send(text: string, target: string) {
+    const list = targets(target)
+    if (!list.length || !text.trim()) return false
+    const row: Entry = {
+      id: makeRoom(),
+      peer: target,
+      who: target === 'all' ? 'Everyone' : list[0].name,
+      text,
+      mine: true,
+      state: 'Sending',
+      private: target !== 'all',
+    }
+    let pending = list.length,
+      delivered = 0
+    const ticket = generation.current.number
+    const receipt = (ok: boolean) => {
+      if (ticket !== generation.current.number) return
+      if (ok) delivered++
+      if (--pending === 0) {
+        row.state =
+          delivered === list.length
+            ? 'Delivered'
+            : delivered
+              ? 'Delivered to ' + delivered + ' of ' + list.length
+              : 'Unconfirmed'
+        update(row)
+      }
+    }
+    const accepted = list.filter((p) => p.text(text, target !== 'all', receipt)).length
+    if (!accepted) return false
+    pending = accepted
+    update(row)
+    return true
+  }
+  function offer(files: File[], target: string) {
+    const list = targets(target)
+    if (!list.length || !files.length) return false
+    let ok = true
+    for (const file of files)
+      for (const pipe of list) if (!pipe.offer(file, target !== 'all')) ok = false
+    return ok
+  }
+  return { expiresAt, alias, peers, entries, status, error, open, send, offer }
+}

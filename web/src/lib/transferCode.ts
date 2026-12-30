@@ -34,6 +34,7 @@ export function makeWordRoom(): string {
 
 // Accept links to the current app only. Keep chat and transfer rooms separate.
 export function roomInput(input: string, path: '/receive' | '/connect', origin: string) {
+  if (path === '/connect' && /^[0-9a-f]{20}$/i.test(input.trim())) return input.trim().toLowerCase()
   const plain = receiveArgument(input)
   if (plain) return plain
   try {
@@ -45,6 +46,7 @@ export function roomInput(input: string, path: '/receive' | '/connect', origin: 
     ]
     if (values.length !== 1) return ''
     const code = values[0]
+    if (path === '/connect' && /^[0-9a-f]{20}$/i.test(code)) return code.toLowerCase()
     if (isWebCode(code)) return code
     if (path === '/connect' && /^[a-z]+-[a-z]+-[a-z]+$/i.test(code)) return code.toLowerCase()
   } catch {

@@ -17,6 +17,8 @@ type Outbox = {
   sendText: (content: string) => boolean
   sendFile: (file: File) => Promise<void>
 }
+// Compatibility only for /c/ links from legacy CLI builds. Their receiver
+// buffers the entire payload. Chat and Tunnel use the streaming Pipe instead.
 const limit = 64 * 1024 * 1024
 const maxItems = 1024
 const maxText = 48000
@@ -230,7 +232,7 @@ export function useWebRTCConnect(token: string, isInitiator = false, mode?: 'cha
         if (sent + file.size > limit) {
           add({
             sender: 'System',
-            content: 'Up to 64 MiB of attachments per chat. Start another chat for more.',
+            content: 'Legacy QR sessions hold 64 MiB. Use a new Chat or Tunnel room for larger transfers.',
           })
           return
         }

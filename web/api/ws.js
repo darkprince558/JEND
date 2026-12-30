@@ -3,8 +3,10 @@
 import { createServer } from 'node:http'
 import { WebSocketServer, WebSocket } from 'ws'
 
+import { attachTunnel, chatDescription } from '../server/tunnel.js'
 import { sharedRooms } from '../server/sharedRooms.js'
 const rooms = new Map()
+const groups = new Map()
 let shared
 const server = createServer((_req, res) => {
   res.writeHead(426, { 'Cache-Control': 'no-store', Upgrade: 'websocket' })
@@ -31,7 +33,7 @@ server.on('close', () => {
   shared = undefined
 })
 ws.on('connection', (socket) => {
-  let sendShared
+  let sendShared, tunnel, privateChat
   let pending = Promise.resolve()
   let room,
     peers,
@@ -60,7 +62,40 @@ ws.on('connection', (socket) => {
           return socket.close(1008)
         }
         if (!msg || typeof msg !== 'object') return socket.close(1008)
+        if (tunnel) {
+          if (
+            msg.room !== room ||
+            typeof msg.to !== 'string' ||
+            !/^[0-9a-f-]{36}$/.test(msg.to) ||
+            !['offer', 'answer'].includes(msg.type) ||
+            typeof msg.sdp !== 'string' ||
+            !msg.sdp.startsWith('v=0')
+          )
+            return socket.close(1008)
+          const sdp = privateChat ? chatDescription(msg.sdp) : msg.sdp
+          if (!sdp) return socket.close(1008)
+          return tunnel(msg.to, { type: msg.type, sdp })
+        }
         if (!peers && !sendShared) {
+          if (msg.mode === 'tunnel' || msg.mode === 'group-chat') {
+            privateChat = msg.mode === 'group-chat'
+            if (
+              msg.type !== 'join' ||
+              !['create', 'join'].includes(msg.intent) ||
+              typeof msg.room !== 'string' ||
+              !/^[0-9a-f]{20}$/.test(msg.room)
+            )
+              return socket.close(1008)
+            room = msg.room
+            if (process.env.JEND_REDIS_URL) {
+              if (process.env.VERCEL && !process.env.JEND_REDIS_URL.startsWith('rediss://'))
+                return socket.close(1011)
+              shared ??= sharedRooms(process.env.JEND_REDIS_URL)
+              tunnel = await shared.connect(socket, msg)
+            } else tunnel = attachTunnel(groups, socket, msg)
+            clearTimeout(timeout)
+            return
+          }
           if (
             msg.type !== 'join' ||
             typeof msg.room !== 'string' ||

@@ -736,3 +736,24 @@
     font-size: 13px;
   }
 }
+
+/* Keep four workspaces reachable without horizontal scrolling. */
+@media(min-width:781px) and (max-width:1060px){
+ .skybar{padding-inline:15px}
+ .skybar nav a{padding-inline:10px}
+ .skybar .utilities>:is(a,details>summary){padding-inline:7px}
+ .skybar .cli-tag{display:none}
+}
+@media(max-width:780px){
+ .skybar nav{max-width:100%}
+ .skybar nav a{padding-inline:clamp(6px,2vw,14px)}
+ .skybar .cli-tag{display:none}
+}
+@media(max-width:480px){
+ .skybar nav{width:100%;font-size:clamp(12px,3.3vw,14px)}
+ .skybar nav a{flex:1;padding-inline:4px;gap:4px}
+ .skybar nav a svg.lucide{width:16px;height:16px}
+}
+@media(max-width:399px){
+ .skybar nav a svg.lucide{display:none}
+}

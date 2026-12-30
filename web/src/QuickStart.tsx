@@ -10,6 +10,25 @@ export function QuickStart() {
         <h1>Help</h1>
         <details>
           <summary>
+            Chat or Tunnel
+            <ChevronDown />
+          </summary>
+          <p>
+            Use <a href="/connect">Chat</a> for relay-only conversations or{' '}
+            <a href="/tunnel">Tunnel</a> for file sharing with direct connections. Tunnel can reveal
+            your IP to peers. Messages, filenames and file contents can identify you in either room.
+          </p>
+          <p>
+            Invite up to seven others within 4½ minutes. Choose Everyone or a guest, then type or
+            drop files. Keep the room open and download temporary files before leaving.
+          </p>
+          <p>
+            In a compatible terminal, use the copied CLI command. Type /help inside the room for
+            file and recipient controls.
+          </p>
+        </details>
+        <details>
+          <summary>
             Phone to laptop
             <ChevronDown />
           </summary>

@@ -8,9 +8,7 @@ import { downloadBlob } from '../../downloadBlob'
 import { saveIncoming } from '../../lib/incomingTransfer'
 import './direct.css'
 
-const Conversation = lazy(() =>
-  import('../../Chat').then((module) => ({ default: module.Conversation })),
-)
+const Conversation = lazy(() => import('../../LegacyConnect'))
 
 interface FileInfo {
   name: string
@@ -309,7 +307,10 @@ function DirectDownload({ base, file, target }: { base: string; file: FileInfo; 
               <CopyButton value={note} label="Copy text" />
             </>
           )}
-          <button className="secondary" onClick={() => saveIncoming({ name: file.name, blob: saved })}>
+          <button
+            className="secondary"
+            onClick={() => saveIncoming({ name: file.name, blob: saved })}
+          >
             <Download /> Save again
           </button>
           <ShareFile blob={saved} name={file.name} />
@@ -345,7 +346,8 @@ function LocalTransfer({ base, receive }: { base: string; receive: boolean }) {
       })
       .then((data) => {
         if (request.signal.aborted) return
-        const target = typeof data?.target === 'string' && data.target ? data.target : 'the computer'
+        const target =
+          typeof data?.target === 'string' && data.target ? data.target : 'the computer'
         if (receive) {
           if (
             typeof data.name !== 'string' ||
@@ -396,6 +398,7 @@ function LocalTransfer({ base, receive }: { base: string; receive: boolean }) {
 }
 
 export function CleanMobileApp() {
+  const [consent, setConsent] = useState(false)
   const [, direction, token] = location.pathname.split('/')
   return (
     <Shell direct>
@@ -404,7 +407,21 @@ export function CleanMobileApp() {
           <p role="alert">Scan a fresh JEND QR code.</p>
         </section>
       ) : direction === 'c' ? (
-        <Conversation code={token} initiator={false} />
+        consent ? (
+          <Conversation code={token} initiator={false} />
+        ) : (
+          <section className="window">
+            <h1>Legacy CLI connection</h1>
+            <p>
+              This older link may expose your IP address to the other device. Only continue with
+              someone you trust. For relay-only group chat, create a new invite in Chat.
+            </p>
+            <a href="/connect">Open Chat</a>
+            <button className="secondary" onClick={() => setConsent(true)}>
+              Continue with legacy connection
+            </button>
+          </section>
+        )
       ) : (
         <LocalTransfer base={'/' + direction + '/' + token} receive={direction === 'd'} />
       )}

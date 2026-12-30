@@ -1,6 +1,7 @@
 // Only the random socket IDs, room mode and expiration are held by the store.
 // SDP and candidates use transient Pub/Sub and never enter the keyspace.
 import { randomUUID, createHash } from 'node:crypto'
+import { sharedTunnel } from './tunnel.js'
 import { Redis } from 'ioredis'
 
 const join = `
@@ -70,8 +71,11 @@ export function sharedRooms(url) {
       redis.disconnect()
     },
     async connect(socket, msg) {
+      const digest = createHash('sha256').update(msg.room).digest('hex')
+      if (msg.mode === 'tunnel' || msg.mode === 'group-chat')
+        return sharedTunnel(socket, msg, 'jend:' + msg.mode + ':' + digest, redis, sub, clients)
       const id = 'jend:socket:' + randomUUID()
-      const key = 'jend:pair:' + createHash('sha256').update(msg.room).digest('hex')
+      const key = 'jend:pair:' + digest
       clients.set(id, socket)
       const leave = () => {
         clients.delete(id)

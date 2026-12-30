@@ -21,6 +21,7 @@ import {
   MessageCircle,
   Moon,
   Radar,
+  Orbit,
   Sun,
   TerminalSquare,
 } from 'lucide-react'
@@ -31,6 +32,7 @@ import './motion.css'
 
 const pages = [
   { name: 'Transfer', path: '/', Icon: ArrowLeftRight },
+  { name: 'Tunnel', path: '/tunnel', Icon: Orbit },
   { name: 'Chat', path: '/connect', Icon: MessageCircle },
   { name: 'Nearby', path: '/nearby', Icon: Radar },
 ]

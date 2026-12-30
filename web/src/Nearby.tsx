@@ -75,12 +75,15 @@ export default function Nearby() {
           Connect to the same Wi-Fi and run the CLI on <b>both computers</b>.
         </p>
         <Command value="jend nearby" />
-        <p>Open each computer’s private link and leave both terminals running.</p>
+        <p>
+          The CLI finds devices on your network. Open each computer’s private link and leave both
+          terminals running.
+        </p>
         <a className="primary" href="/install?for=nearby">
           Install or update the CLI <ArrowRight />
         </a>
-        <a className="plain" href="/">
-          Share without installing
+        <a className="plain" href="/tunnel">
+          Invite people to a Tunnel without installing
         </a>
       </section>
     </Shell>
@@ -255,7 +258,9 @@ function LocalInbox() {
       <section className="window nearby">
         <header className="row">
           <h1>
-            <Radar className={!data.local && !peers.some((p) => p.Online) ? 'searching' : undefined} />
+            <Radar
+              className={!data.local && !peers.some((p) => p.Online) ? 'searching' : undefined}
+            />
             Nearby
           </h1>
           <div className="identity">
