@@ -2,6 +2,7 @@
 const { test } = require('node:test')
 const assert = require('node:assert/strict')
 const { chromium } = require('playwright')
+const cameraFixture = require('./camera-fixture.js')
 const base = process.env.JEND_TEST_URL
 
 test(
@@ -25,31 +26,7 @@ test(
     const errors = []
     for (const page of [laptop, phone]) {
       page.setDefaultTimeout(18000)
-      await page.addInitScript(() => {
-        // A known two-tone scene lets us detect blank or mirrored captures
-        // through the actual video, JPEG, WebRTC and clipboard pipeline.
-        window.cameraCount = 0
-        MediaDevices.prototype.getUserMedia = async function ({ video, audio }) {
-          window.cameraCount++
-          if (!video || audio) throw Error('Expected a camera-only request')
-          const canvas = document.createElement('canvas')
-          canvas.width = 640
-          canvas.height = 480
-          const ctx = canvas.getContext('2d')
-          const stream = canvas.captureStream(15)
-          const [track] = stream.getVideoTracks()
-          function draw() {
-            if (track.readyState === 'ended') return
-            ctx.fillStyle = 'red'
-            ctx.fillRect(0, 0, 320, 480)
-            ctx.fillStyle = 'blue'
-            ctx.fillRect(320, 0, 320, 480)
-            requestAnimationFrame(draw)
-          }
-          draw()
-          return stream
-        }
-      })
+      await page.addInitScript(cameraFixture)
       page.on('pageerror', (e) => errors.push(e.message))
     }
     const click = (page, name) => page.getByRole('button', { name, exact: true }).click()

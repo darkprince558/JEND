@@ -32,7 +32,6 @@ async function copy(device, name) {
 async function pages(t, mobile) {
   const browser = await chromium.launch({
     executablePath: process.env.CHROMIUM_PATH || undefined,
-    args: ['--use-fake-device-for-media-stream'],
   })
   const errors = []
   t.after(async () => {
@@ -148,7 +147,8 @@ test('leaving Send releases the camera until the user resumes', {
   timeout: 45000,
 }, async (t) => {
   const { device } = await pages(t, true)
-  await device.context().grantPermissions(['camera'], { origin: base })
+  await device.bringToFront()
+  await device.evaluate(require('./camera-fixture.js'))
   await openTab(device, 'Send', true)
   await button(pane(device), 'Camera').tap()
   const liveTrack = () => device.waitForFunction(() => {
@@ -157,11 +157,16 @@ test('leaving Send releases the camera until the user resumes', {
     return video?.videoWidth && track?.readyState === 'live' && track
   })
   const track = await liveTrack()
+  assert.equal(await device.evaluate(() => window.cameraCount), 1)
   await openTab(device, 'Guide', true)
   await device.waitForFunction((track) => track.readyState === 'ended', track)
   await openTab(device, 'Send', true)
-  await button(pane(device), 'Resume camera').tap()
+  const resume = button(pane(device), 'Resume camera')
+  await resume.waitFor()
+  assert.equal(await device.evaluate(() => window.cameraCount), 1)
+  await resume.tap()
   const resumed = await liveTrack()
+  assert.equal(await device.evaluate(() => window.cameraCount), 2)
   await button(pane(device), 'Close camera').tap()
   await device.waitForFunction((track) => track.readyState === 'ended', resumed)
 })
