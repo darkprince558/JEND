@@ -1,0 +1,111 @@
+.jend .jend-link {
+  display: flex;
+  min-width: 0;
+  gap: 10px;
+  padding: 10px 12px;
+  text-align: left;
+  text-decoration: none;
+  background: var(--tint);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  color: var(--ink);
+}
+.jend .jend-link:hover {
+  background: var(--hover);
+}
+.jend-link-mark {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 38px;
+  height: 38px;
+  border-radius: 12px;
+  background: linear-gradient(145deg, var(--from, #f4edff), var(--to, #ccb4ff));
+  box-shadow: inset 0 0 0 1px #6036a01c;
+}
+.jend-link-mark[data-route='/receive'] {
+  --from: #edf6ff;
+  --to: #a8cfff;
+  color: #1551b5;
+}
+.jend-link-mark[data-route='/connect'] {
+  --from: #e3fcf3;
+  --to: #86e4c6;
+  color: #006953;
+}
+.jend-link-mark[data-route='/tunnel'] {
+  --from: #eeeaff;
+  --to: #c5b5ff;
+  color: #4924ae;
+}
+.jend-link-mark[data-route='/phone'] {
+  --from: #fff3e7;
+  --to: #ffbe9f;
+  color: #ac3b23;
+}
+.jend-link-mark[data-route='/nearby'] {
+  --from: #e6faff;
+  --to: #94dcea;
+  color: #03627e;
+}
+.jend-link-mark[data-route='/install'] {
+  --from: #f0f2fc;
+  --to: #c1c9f3;
+  color: #344991;
+}
+.jend-link-mark[data-route='/console'] {
+  --from: #f9edff;
+  --to: #e6bfff;
+  color: #752ca3;
+}
+.jend-link-mark[data-route='/qr-help'] {
+  --from: #fff9da;
+  --to: #ffda85;
+  color: #924905;
+}
+.jend-link-label {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.jend-link strong,
+.jend-link small {
+  display: block;
+  line-height: 1.3;
+}
+.jend-link strong {
+  font-size: 15px;
+  font-weight: 640;
+}
+.jend-link small {
+  color: var(--muted);
+  font-size: 13px;
+  margin-top: 2px;
+}
+.jend-link > svg {
+  color: var(--accent);
+}
+.jend-link-row {
+  display: grid;
+  width: min(100%, 320px);
+  grid-template-columns: minmax(0, 1fr) 44px;
+  align-items: center;
+  gap: 6px;
+}
+.jend-link-row .copy-action {
+  display: contents;
+}
+.jend-link-row .copy-action input {
+  grid-column: 1 / -1;
+}
+.jend .jend-link-row button {
+  padding: 0;
+  border-radius: 50%;
+}
+.tn-own .jend-link {
+  border-color: var(--dash);
+}
+.mini .jend-link,
+.mini .jend-link-mark {
+  border-radius: 3px;
+}

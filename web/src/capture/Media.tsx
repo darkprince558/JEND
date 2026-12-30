@@ -3,6 +3,8 @@ import { Download, X } from 'lucide-react'
 import { Photo, isPhoto } from './Photo'
 import { ShareFile } from '../ShareFile'
 import { CopyButton } from '../Shell'
+import { JendLink } from '../JendLink'
+import { jendLink } from '../lib/jendLink'
 import { type Incoming, saveIncoming } from '../lib/incomingTransfer'
 
 const Scanner = lazy(() => import('./Scanner').then((m) => ({ default: m.Scanner })))
@@ -50,17 +52,18 @@ export function ReceivedItem({
   const file = useMemo(() => new File([item.blob], item.name, { type: item.blob.type }), [item])
   const [extracted, setExtracted] = useState('')
   const photo = preview && isPhoto(file)
-  // Classify locally. Never fetch, preview or automatically visit a received URL.
+  // Never fetch a remote preview or automatically visit a received URL.
+  const card = item.text && jendLink(item.text)
   const link = !!item.text && /^https?:\/\/[^\s]+$/i.test(item.text) && URL.canParse?.(item.text)
   return (
     <div className={photo ? 'received-media' : 'received-basic'}>
       {item.text !== undefined ? (
         <>
-          <pre>{item.text}</pre>
+          {card ? <JendLink link={card} /> : <pre>{item.text}</pre>}
           <CopyButton
             value={item.text}
-            link={link}
-            label={link ? 'Copy link' : 'Copy text'}
+            link={!!card || link}
+            label={card || link ? 'Copy link' : 'Copy text'}
             onCopied={onSaved}
           />
         </>

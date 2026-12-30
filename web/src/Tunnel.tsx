@@ -16,6 +16,7 @@ import {
 import { QRCodeSVG } from 'qrcode.react'
 import { CodeField, CopyButton, Shell } from './Shell'
 import { Attachment } from './Attachment'
+import { RoomMessage } from './JendLink'
 import { useRoom, makeRoom, parseInvite, type Invite } from './useRoom'
 import { forgetRoom, readRoom, rememberRoom } from './roomReload'
 import type { Entry } from './lib/pipe'
@@ -200,9 +201,7 @@ function Timeline({ entries, files = false }: { entries: Entry[]; files?: boolea
               <Attachment entry={e} />
             ) : (
               <>
-                <div className="tn-bubble" dir="auto">
-                  {e.text}
-                </div>
+                <RoomMessage text={e.text} />
                 {e.state && <small>{e.state}</small>}
               </>
             )}

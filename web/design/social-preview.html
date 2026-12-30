@@ -1,22 +1,131 @@
-<!doctype html><html><meta charset="utf-8"><style>*{box-sizing:border-box}html,body{margin:0;width:1200px;height:630px;overflow:hidden}svg{display:block;width:1200px;height:630px;font-family:Arial,Helvetica,sans-serif}</style><body><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 630">
-<defs><linearGradient id="case" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#c5acee"/><stop offset="1" stop-color="#8260b1"/></linearGradient><filter id="shadow"><feDropShadow dx="0" dy="16" stdDeviation="15" flood-color="#604183" flood-opacity=".2"/></filter></defs>
-<rect width="1200" height="630" fill="#f1eafb"/>
-<image href="../src/assets/FullLogoLight.png" x="58" y="36" width="230" height="112"/>
-<rect x="60" y="158" width="163" height="30" rx="15" fill="#e0d3f1"/><text x="141" y="179" text-anchor="middle" font-family="monospace" font-size="14" fill="#633b91" letter-spacing="1">BROWSER + CLI</text>
-<text x="58" y="282" font-size="74" font-weight="700" letter-spacing="-3" fill="#2a1745">Move files.</text>
-<text x="58" y="365" font-size="70" font-weight="700" letter-spacing="-3" fill="#8450b1">Keep it simple.</text>
-<text x="62" y="428" font-size="25" fill="#756080">File and text transfer.</text>
-<text x="62" y="463" font-size="25" fill="#756080">From your browser or terminal.</text>
-<g filter="url(#shadow)"><rect x="690" y="156" width="452" height="338" rx="30" fill="url(#case)" stroke="#d2beec" stroke-width="3"/>
-<rect x="713" y="185" width="406" height="249" rx="14" fill="#2b2340"/><rect x="723" y="195" width="386" height="229" rx="8" fill="#111e17" stroke="#465643"/>
-<circle cx="725" cy="461" r="5" fill="#c6edb2"/><rect x="756" y="451" width="60" height="18" rx="9" fill="#644887"/>
-<g stroke="#5b417d" stroke-width="3"><path d="M1057 452 H1104 M1057 460 H1104 M1057 468 H1104"/></g></g>
-<text x="744" y="223" font-family="monospace" font-size="15" fill="#a1c89b" letter-spacing="2">JEND / FILE TRANSFER</text>
-<g fill="none" stroke="#b4d7a5" stroke-width="2"><path d="M780 256 H816 L829 269 V317 H780 Z"/><path d="M815 257 V271 H828"/><path d="M1003 256 H1039 L1052 269 V317 H1003 Z"/><path d="M1038 257 V271 H1051"/></g>
-<path d="M855 286 H971 M959 274 L973 286 L959 298" stroke="#bf92e5" stroke-width="4" fill="none"/>
-<g fill="#a8c8a0"><rect x="781" y="346" width="7" height="7"/><rect x="796" y="346" width="7" height="7"/><rect x="811" y="346" width="7" height="7"/></g>
-<text x="916" y="390" text-anchor="middle" font-family="monospace" font-size="17" fill="#a1c89b" letter-spacing="2">SEND → RECEIVE</text>
-<path d="M60 532 H1140" stroke="#d6c8e8"/>
-<text x="60" y="577" font-size="23" fill="#2a1745">Open JEND <tspan fill="#8450b1">↗</tspan></text>
-<text x="1140" y="577" text-anchor="end" font-size="23" fill="#756080">jend.app</text>
-</svg></body></html>
+<!doctype html>
+<meta charset="utf-8" />
+<title>JEND sharing artwork</title>
+<style>
+  @font-face {
+    font-family: Geist;
+    src: url('../node_modules/geist/dist/fonts/geist-sans/Geist-Variable.woff2');
+  }
+  * {
+    box-sizing: border-box;
+  }
+  body {
+    margin: 0;
+    width: 1200px;
+    height: 630px;
+    overflow: hidden;
+    font-family: Geist, sans-serif;
+    color: #17122b;
+    background: linear-gradient(120deg, var(--paper) 12%, var(--tint) 118%);
+  }
+  header {
+    display: flex;
+    align-items: center;
+    gap: 20px;
+    position: absolute;
+    left: 80px;
+    top: 77px;
+    font-size: 48px;
+    font-weight: 820;
+    letter-spacing: -3px;
+  }
+  header img {
+    width: 88px;
+    transform: rotate(-13deg);
+  }
+  h1 {
+    position: absolute;
+    top: 224px;
+    left: 75px;
+    font-size: 110px;
+    font-weight: 690;
+    line-height: 1.02;
+    letter-spacing: -7px;
+    margin: 0;
+  }
+  h1 span {
+    display: block;
+    color: var(--ink);
+  }
+  aside {
+    position: absolute;
+    left: 665px;
+    top: 66px;
+    width: 500px;
+    height: 500px;
+    display: grid;
+    place-items: center;
+  }
+  aside:before,
+  aside:after {
+    content: '';
+    position: absolute;
+    width: 590px;
+    height: 590px;
+    border-radius: 50%;
+    border: 2px solid #ffffff80;
+    box-shadow: 0 0 0 55px #ffffff20;
+  }
+  aside:after {
+    width: 474px;
+    height: 474px;
+    background: #ffffff34;
+  }
+  .art {
+    position: relative;
+    width: 100%;
+    height: 100%;
+    z-index: 1;
+    filter: drop-shadow(0 26px 17px #2c194928);
+  }
+  .art svg {
+    width: 100%;
+    height: 100%;
+    overflow: visible;
+  }
+</style>
+<header><img src="../public/logo-arrow.png" />JEND</header>
+<h1></h1>
+<aside><div class="art"></div></aside>
+<script>
+  const plane = (x, y, w, angle = 0) =>
+    `<image href="../public/logo-arrow.png" x="${x}" y="${y}" width="${w}" height="${(w * 2) / 3}" transform="rotate(${angle} ${x + w / 2} ${y + w / 3})"/>`
+  const arrow =
+    '<path d="M0 -72V72M-57 16 0 73 57 16" stroke="white" stroke-width="33" stroke-linecap="round" stroke-linejoin="round" fill="none"/>'
+  const sheet = `<path d="M120 53H295L389 147V412Q389 456 345 456H120Q76 456 76 412V97Q76 53 120 53" fill="url(#paper)"/>
+<path d="M295 53V119Q295 147 323 147H389" fill="var(--tint)"/>
+<path d="M144 209H301M144 264H249M144 319H211" stroke="var(--tint)" stroke-linecap="round" stroke-width="21"/>`
+  const file = (up) =>
+    `<g transform="rotate(-10 250 250)">${sheet}</g><g transform="translate(352 343) rotate(${up ? 180 : 0})"><circle r="121" fill="url(#ink)" stroke="white" stroke-width="10"/>${arrow}</g>`
+  const chat = `<g transform="rotate(-10 227 201)"><rect x="25" y="74" width="332" height="224" rx="84" fill="url(#paper)"/><path d="M107 269Q104 315 66 338Q121 350 176 277" fill="white"/><path d="M102 161H269M102 210H186" stroke="var(--tint)" stroke-width="21" stroke-linecap="round"/></g>
+<g transform="rotate(7 300 300)"><path d="M394 352Q391 393 446 433Q370 433 327 383" fill="var(--ink)"/><rect x="156" y="182" width="322" height="222" rx="89" fill="url(#ink)"/><g fill="white"><circle cx="246" cy="294" r="17"/><circle cx="317" cy="294" r="17"/><circle cx="388" cy="294" r="17"/></g></g>`
+  const screen = `<rect x="35" y="89" width="430" height="326" rx="50" fill="url(#paper)"/><rect x="51" y="105" width="398" height="294" rx="37" fill="#19192f"/><g fill="#93eed5"><circle cx="96" cy="148" r="10"/><circle cx="132" cy="148" r="10" opacity=".67"/><circle cx="168" cy="148" r="10" opacity=".4"/></g><path d="M135 218L199 272L135 326M247 326H333" fill="none" stroke="#93eed5" stroke-linecap="round" stroke-linejoin="round" stroke-width="24"/>`
+  const art = {
+    home: `<path d="M-115 464C154 514 227 367 166 347C96 326 85 499 320 306" stroke="#8c5acf" stroke-width="9" stroke-dasharray="16 21" stroke-linecap="round" fill="none"/>${plane(36, 82, 425, -18)}`,
+    receive: file(false),
+    upload: file(true),
+    download: `<g transform="rotate(-7 250 250)"><rect x="52" y="278" width="396" height="152" rx="53" fill="url(#paper)"/><rect x="103" y="331" width="294" height="36" rx="18" fill="var(--ink)"/><circle cx="250" cy="179" r="132" fill="url(#ink)"/><g transform="translate(250 179)">${arrow}</g></g>`,
+    connect: chat,
+    legacy: `<g transform="translate(0 25) scale(.91)">${screen}</g><g transform="translate(244 242) scale(.5)">${chat}</g>`,
+    tunnel: `<g transform="rotate(-21 250 250)">${[0, 1, 2, 3].map((i) => `<ellipse cx="${142 + i * 67}" cy="240" rx="${89 + i * 12}" ry="${126 + i * 23}" fill="url(#ink)" stroke="white" stroke-opacity=".79" stroke-width="9"/>`).join('')}<ellipse cx="343" cy="240" rx="88" ry="150" fill="#2c116c"/><path d="M311 240H482M416 174L482 240L416 306" stroke="#fff" stroke-width="32" stroke-linecap="round" stroke-linejoin="round" fill="none"/></g>`,
+    phone: `<g transform="rotate(11 250 250)"><rect x="117" y="22" width="266" height="456" rx="56" fill="#21182b"/><rect x="132" y="38" width="236" height="424" rx="42" fill="url(#paper)"/><rect x="203" y="53" width="94" height="24" rx="12" fill="#21182b"/><circle cx="250" cy="408" r="29" fill="var(--tint)" stroke="var(--ink)" stroke-width="7"/></g>
+ <g transform="rotate(-11 226 246)"><rect x="26" y="125" width="319" height="245" rx="32" fill="white" stroke="#ffe0cc" stroke-width="4"/><rect x="42" y="141" width="287" height="212" rx="20" fill="#ffb889"/><circle cx="239" cy="210" r="41" fill="#fff4be"/><path d="M42 267L123 200L201 279L260 241L329 310V333Q329 353 309 353H62Q42 353 42 333" fill="#974a59"/><path d="M42 304L181 248L329 331Q329 353 309 353H62Q42 353 42 333" fill="#e26a47"/></g>`,
+    nearby: `<g fill="none" stroke="var(--ink)" stroke-width="18"><circle cx="250" cy="250" r="199" opacity=".26"/><circle cx="250" cy="250" r="134" opacity=".54"/><circle cx="250" cy="250" r="73"/></g><circle cx="250" cy="250" r="36" fill="var(--ink)"/><g fill="white" stroke="var(--ink)" stroke-width="15"><circle cx="103" cy="116" r="35"/><circle cx="370" cy="190" r="29"/><circle cx="172" cy="432" r="31"/></g>`,
+    install: `<g transform="rotate(-7 250 250)">${screen}</g>`,
+    console: `<g transform="rotate(-7 250 250)"><rect x="45" y="49" width="410" height="421" rx="54" fill="#8653b4"/><rect x="45" y="34" width="410" height="416" rx="54" fill="url(#case)"/><rect x="68" y="59" width="364" height="247" rx="32" fill="#36244c"/><rect x="86" y="77" width="328" height="211" rx="19" fill="#182923"/><text x="250" y="208" font-family="monospace" font-size="88" font-weight="bold" text-anchor="middle" fill="#bbefac">JEND</text><path d="M101 373H191M146 328V418" stroke="#342246" stroke-width="36"/><circle cx="306" cy="392" r="28" fill="#4f2c7e"/><circle cx="382" cy="355" r="28" fill="#4f2c7e"/></g>`,
+    'qr-help': `<g transform="rotate(-10 250 250)"><rect x="92" y="54" width="338" height="413" rx="42" fill="var(--ink)"/><rect x="72" y="39" width="339" height="406" rx="42" fill="url(#paper)"/><path d="M139 42V442" stroke="var(--tint)" stroke-width="16"/><text x="268" y="335" font-family="Geist" font-size="267" font-weight="760" text-anchor="middle" fill="var(--ink)">?</text></g>`,
+  }
+  window.draw = (name, { heading, colors }) => {
+    const h = document.querySelector('h1')
+    h.replaceChildren(
+      heading[0],
+      Object.assign(document.createElement('span'), { textContent: heading[1] }),
+    )
+    ;['--paper', '--tint', '--ink'].forEach((k, i) => document.body.style.setProperty(k, colors[i]))
+    document.querySelector('.art').innerHTML = `<svg viewBox="0 0 500 500">
+    <defs><linearGradient id="ink" x2=".3" y2="1"><stop stop-color="var(--ink)" stop-opacity=".72"/><stop offset="1" stop-color="var(--ink)"/></linearGradient>
+    <linearGradient id="case" x2=".3" y2="1"><stop stop-color="#c9aaec"/><stop offset="1" stop-color="#996ac9"/></linearGradient>
+    <linearGradient id="paper" x2=".4" y2="1"><stop stop-color="#fff"/><stop offset="1" stop-color="#f8f7ff"/></linearGradient></defs>
+    ${art[name]}</svg>`
+  }
+</script>

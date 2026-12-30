@@ -203,14 +203,17 @@ export function CopyButton({
   value,
   label,
   link = false,
+  compact = false,
   onCopied,
 }: {
   value: string
   label: string
   link?: boolean
+  compact?: boolean
   onCopied?: () => void
 }) {
   const [status, set] = useState('')
+  const text = status === 'Copied' ? 'Copied' : label
   useEffect(() => {
     if (status !== 'Copied') return
     const t = setTimeout(() => set(''), 3500)
@@ -222,6 +225,8 @@ export function CopyButton({
         type="button"
         className="secondary"
         aria-live="polite"
+        aria-label={compact ? text : undefined}
+        title={compact ? text : undefined}
         onClick={async () => {
           try {
             await navigator.clipboard.writeText(value)
@@ -232,17 +237,8 @@ export function CopyButton({
           }
         }}
       >
-        {status === 'Copied' ? (
-          <>
-            <Check />
-            Copied
-          </>
-        ) : (
-          <>
-            {link ? <Link2 /> : <Copy />}
-            {label}
-          </>
-        )}
+        {status === 'Copied' ? <Check /> : link ? <Link2 /> : <Copy />}
+        {!compact && text}
       </button>
       {status === 'manual' && (
         <input

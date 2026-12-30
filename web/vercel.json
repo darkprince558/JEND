@@ -1,16 +1,18 @@
 {
-  "buildCommand": "npm run build && cp src/media/jend-demo.mp4 dist/",
+  "buildCommand": "npm run build:site && cp src/media/jend-demo.mp4 dist/",
   "functions": { "api/ws.js": { "maxDuration": 300 } },
   "rewrites": [
-    { "source": "/phone", "destination": "/index.html" },
-    { "source": "/install", "destination": "/index.html" },
-    { "source": "/receive", "destination": "/index.html" },
-    { "source": "/nearby", "destination": "/index.html" },
-    { "source": "/tunnel", "destination": "/index.html" },
-    { "source": "/connect", "destination": "/index.html" },
-    { "source": "/console", "destination": "/index.html" },
-    { "source": "/qr-help", "destination": "/index.html" },
-    { "source": "/(u|c|d)/:token", "destination": "/index.html" }
+    { "source": "/phone", "destination": "/share/phone.html" },
+    { "source": "/install", "destination": "/share/install.html" },
+    { "source": "/receive", "destination": "/share/receive.html" },
+    { "source": "/nearby", "destination": "/share/nearby.html" },
+    { "source": "/tunnel", "destination": "/share/tunnel.html" },
+    { "source": "/connect", "destination": "/share/connect.html" },
+    { "source": "/console", "destination": "/share/console.html" },
+    { "source": "/qr-help", "destination": "/share/qr-help.html" },
+    { "source": "/u/:token", "destination": "/share/upload.html" },
+    { "source": "/d/:token", "destination": "/share/download.html" },
+    { "source": "/c/:token", "destination": "/share/legacy.html" }
   ],
   "headers": [
     {
