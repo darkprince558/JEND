@@ -23,7 +23,7 @@ const (
 func TestRoomRelayConfiguration(t *testing.T) {
 	t.Setenv("JEND_RELAY_ONLY", "")
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		fmt.Fprint(w, `{"username":"fixture","password":"fixture","ttl":600,"uris":["turn:127.0.0.1:1234"]}`)
+		_, _ = fmt.Fprint(w, `{"username":"fixture","password":"fixture","ttl":600,"uris":["turn:127.0.0.1:1234"]}`)
 	}))
 	defer server.Close()
 	t.Setenv("JEND_TURN_AUTH_URL", server.URL)
@@ -53,7 +53,7 @@ func fixtureRoom(t *testing.T, host bool, out io.Writer) (*room, *websocket.Conn
 		t.Fatal(err)
 	}
 	s := <-sockets
-	t.Cleanup(func() { ws.Close(); s.Close() })
+	t.Cleanup(func() { _ = ws.Close(); _ = s.Close() })
 	_ = s.SetReadDeadline(time.Now().Add(3 * time.Second))
 	return &room{ctx: t.Context(), socket: ws, out: out, code: "0123456789abcdef0123", host: host, inviting: true, requests: map[string]string{}, peers: map[string]*peer{}}, s
 }
