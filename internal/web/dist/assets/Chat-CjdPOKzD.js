@@ -1,1 +1,0 @@
-import{j as r}from"./index-qpN_63aU.js";import{T as o}from"./Tunnel-CqRyLU-r.js";import"./paperclip-mU0toxX8.js";import"./file-up-Cgi5-1MW.js";function n(t){return r.jsx(o,{chat:!0,...t})}export{n as default};
