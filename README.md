@@ -1,5 +1,8 @@
 <p align="center">
-  <img src="FullLogoLight.png" alt="JEND" width="240">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="FullLogoDark.png">
+    <img src="FullLogoLight.png" alt="JEND" width="240">
+  </picture>
 </p>
 
 # JEND
@@ -25,6 +28,12 @@ JEND tries to connect directly. When school or work Wi-Fi blocks that route, the
 **Camera** captures a photo and **Scan document** creates a JPEG or a multi-page PDF. Supported browsers can also extract text or read a QR code from a photo. For folders, choose ZIP compression and rename the archive before sharing.
 
 For a conversation, choose **Chat → Start chat**. Share the invite link, QR or chat code with the other person. You can both send messages and files.
+
+Switch between **Transfer**, **Chat** and **Nearby** without losing a draft or interrupting an open transfer or chat. Keep the browser tab open. Switching away from the camera stops it until you resume.
+
+### Retro console
+
+Open the [retro console](https://www.jend.app/console) from the **…** menu. Press **A** to send, **B** to receive, or **Phone** to pair a camera. You can also paste a transfer code at the prompt. Use the arrow keys on the tab bar to switch screens. The expand icon gives the screen more space, and **Esc** brings the controls back.
 
 ### Send photos from a phone to a laptop
 

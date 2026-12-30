@@ -19,6 +19,7 @@ import {
 import { bundle, chooseFolder } from './lib/bundle'
 import { Command } from './Install'
 import { Shell } from './Shell'
+import { DeviceLink } from './DeviceLink'
 import './nearby.css'
 
 type Peer = { ID: string; Name: string; Online: boolean; Favorite: boolean; Auto: boolean }
@@ -93,6 +94,8 @@ function LocalInbox() {
   const [selected, pick] = useState<string[]>([])
   const [file, setFile] = useState<File>()
   const [busy, setBusy] = useState(false)
+  const [dragging, setDragging] = useState(false)
+  const [waiting, setWaiting] = useState(false)
   const [pin, setPin] = useState('')
   const [note, setNote] = useState('')
   const [textMode, mode] = useState(false)
@@ -194,6 +197,7 @@ function LocalInbox() {
     let completed = 0
     for (const p of targets) {
       if (stop.signal.aborted) break
+      setWaiting(p.Online)
       setMessage('Waiting for ' + p.Name + '…')
       try {
         await post(
@@ -218,6 +222,7 @@ function LocalInbox() {
         )
       }
     }
+    setWaiting(false)
     setMessage(results.join(' • '))
     setBusy(false)
     setPin('')
@@ -250,7 +255,8 @@ function LocalInbox() {
       <section className="window nearby">
         <header className="row">
           <h1>
-            <Radar /> Nearby
+            <Radar className={!data.local && !peers.some((p) => p.Online) ? 'searching' : undefined} />
+            Nearby
           </h1>
           <div className="identity">
             <span>{data.name}</span>
@@ -326,7 +332,7 @@ function LocalInbox() {
                       setMessage('')
                     }}
                   >
-                    <Laptop />
+                    <Laptop className={p.Online ? 'online' : undefined} />
                     <span>
                       {p.Name}
                       {p.Favorite && <Star size={16} fill="currentColor" />}
@@ -517,12 +523,17 @@ function LocalInbox() {
                     }}
                   />
                   <button
-                    className="drop"
+                    className={dragging ? 'drop over' : 'drop'}
                     disabled={busy}
                     onClick={() => picker.current?.click()}
-                    onDragOver={(e) => e.preventDefault()}
+                    onDragOver={(e) => {
+                      e.preventDefault()
+                      if (!busy && e.dataTransfer.types.includes('Files')) setDragging(true)
+                    }}
+                    onDragLeave={() => setDragging(false)}
                     onDrop={(e) => {
                       e.preventDefault()
+                      setDragging(false)
                       if (
                         [...e.dataTransfer.items].some(
                           (item) => item.webkitGetAsEntry?.()?.isDirectory,
@@ -608,6 +619,7 @@ function LocalInbox() {
               {busy && message.startsWith('Waiting') && (
                 <button onClick={() => controller.current?.abort()}>Cancel transfer</button>
               )}
+              {waiting && <DeviceLink state="pairing" remote="laptop" />}
               <div role="status">{message}</div>
             </section>
             {!!data.queue.length && (

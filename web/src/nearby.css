@@ -218,3 +218,40 @@
 .jend .stage:has(> .nearby) {
   padding-block: 28px;
 }
+.nearby .drop > * {
+  pointer-events: none;
+}
+.jend .nearby .drop.over {
+  color: var(--accent);
+  border-color: var(--accent);
+  background: var(--hover);
+}
+.nearby .pick .online {
+  color: var(--accent);
+}
+.nearby .device-link {
+  margin-top: 12px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .nearby .searching {
+    animation: nearby-sweep 3s linear infinite;
+  }
+  .nearby-setup h1 svg {
+    animation: nearby-sweep 670ms ease-out;
+  }
+  .nearby .pick .online,
+  .nearby .invite,
+  .nearby .drop.over svg {
+    animation: jend-pop 320ms var(--spring);
+  }
+  .nearby .pick[aria-pressed='true'] > .lucide-laptop {
+    animation: nearby-picked 360ms ease-in-out;
+  }
+}
+@keyframes nearby-sweep {
+  from { transform: rotate(-1turn); }
+}
+@keyframes nearby-picked {
+  45% { transform: translateY(-3px) rotate(-8deg); }
+  80% { transform: rotate(3deg); }
+}

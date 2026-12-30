@@ -1,154 +1,146 @@
-import { useRef, useEffect, useState } from 'react';
-import type { TerminalEntry } from '../../hooks/useTerminal';
+import { useEffect, useRef } from 'react'
+import { useTerminal, type Navigate } from '../../hooks/useTerminal'
 
-interface TerminalScreenProps {
-  history: TerminalEntry[];
-  command: string;
-  setCommand: (cmd: string) => void;
-  selectionStart: number;
-  selectionEnd: number;
-  setSelectionStart: (pos: number) => void;
-  setSelectionEnd: (pos: number) => void;
-  onExecute: (cmd: string, mode: 'WEB' | 'CLI') => void;
-  isExpanded?: boolean;
-  onToggleExpand?: () => void;
-}
+const banner = [
+  '  ███ ████ █  █ ███ ',
+  '   █  █    ██ █ █  █',
+  '   █  ███  █ ██ █  █',
+  '█  █  █    █  █ █  █',
+  ' ██   ████ █  █ ███ ',
+].join('\n')
 
+const shortcuts = ['send', 'receive', 'chat']
+const desktop = () => matchMedia('(hover: hover) and (pointer: fine)').matches
 
+export default function TerminalScreen({ onNavigate }: { onNavigate: Navigate }) {
+  const { command, edit, execute, history, recall } = useTerminal(onNavigate)
+  const scroll = useRef<HTMLDivElement>(null)
+  const input = useRef<HTMLInputElement>(null)
 
-export default function TerminalScreen({
-  history,
-  command,
-  setCommand,
-  selectionStart,
-  selectionEnd,
-  setSelectionStart,
-  setSelectionEnd,
-  onExecute,
-}: TerminalScreenProps) {
-  const scrollRef = useRef<HTMLDivElement>(null);
-  const inputRef = useRef<HTMLInputElement>(null);
-
-  // Toggle between 6-Digit Web Mode and 3-Word Secure Mode
-  const [codeMode, setCodeMode] = useState<'WEB' | 'CLI'>('WEB');
-
-  // Auto-scroll to bottom whenever history changes
   useEffect(() => {
-    if (scrollRef.current) {
-      scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+    // Start typing immediately on desktop without opening a mobile keyboard.
+    if (document.activeElement === document.body && desktop()) {
+      input.current?.focus({ preventScroll: true })
     }
-  }, [history]);
+  }, [])
 
-  // Keep focus on input if they click anywhere in the terminal
-  const handleTerminalClick = () => {
-    inputRef.current?.focus();
-  };
+  useEffect(() => {
+    const log = scroll.current
+    if (log) log.scrollTop = log.scrollHeight
+  }, [history])
 
   return (
-    <div
-      className="flex flex-col h-full w-full pt-6 px-6 pb-2 font-pixel text-xl"
-      onClick={handleTerminalClick}
-    >
+    <div className="flex h-full min-h-0 w-full flex-col gap-2 px-3 py-2 sm:px-5 sm:py-3 font-pixel text-base min-[365px]:text-lg text-jend-fg leading-tight">
       <div
-        ref={scrollRef}
-        className="overflow-y-auto screen-scroll pr-4 flex-1 pb-4"
-        style={{ scrollBehavior: 'smooth' }}
+        ref={scroll}
+        className="min-h-0 flex-1 overflow-y-auto screen-scroll"
+        onClick={(event) => {
+          if (event.target === event.currentTarget && !window.getSelection()?.toString())
+            input.current?.focus()
+        }}
       >
-        <p className="mb-4 leading-relaxed">
-          &gt; INITIALIZING SYSTEM...<br />
-          &gt; LOADING P2P MODULES... [OK]<br />
-          &gt; JEND IS READY.<br />
-          <br />
-          Welcome to JEND. The modern P2P file transfer tool.
-        </p>
-
-        {history.length > 0 && (
-          <div className="flex flex-col gap-1 mt-4">
-            {history.map((entry, i) => (
-              <div key={i} className="flex flex-col">
-                {entry.command && (
-                  <div className="flex text-current/80">
-                    <span className="mr-3">&gt;</span>
-                    <span>{entry.command}</span>
-                  </div>
-                )}
-                {entry.output && (
-                  <div className="text-current whitespace-pre-wrap pl-6 mb-2">
-                    {entry.output}
-                  </div>
-                )}
-              </div>
-            ))}
-          </div>
+        <pre
+          aria-label="JEND"
+          role="img"
+          className="my-3 font-mono text-[clamp(12px,3.6vw,18px)] leading-none"
+        >
+          {banner}
+        </pre>
+        <div
+          className="flex flex-wrap gap-x-3 min-[365px]:gap-x-4"
+          role="group"
+          aria-label="Quick commands"
+        >
+          {shortcuts.map((name) => (
+            <button
+              key={name}
+              type="button"
+              className="min-h-10 cursor-pointer underline underline-offset-4 hover:bg-jend-fg/15"
+              onClick={() => execute(name)}
+            >
+              <span aria-hidden="true">&gt; </span>
+              {name}
+            </button>
+          ))}
+        </div>
+        <div role="log" aria-label="Command history" className="mt-3 space-y-2">
+          {history.map(({ command: name, feedback }, index) => (
+            <div key={index}>
+              {name && <div className="opacity-80">&gt; {name}</div>}
+              {feedback && (
+                <div className="whitespace-pre-wrap [overflow-wrap:anywhere]">{feedback}</div>
+              )}
+              {name === 'exit' && (
+                <a href="/" className="underline">
+                  Open JEND home
+                </a>
+              )}
+            </div>
+          ))}
+        </div>
+      </div>
+      <form
+        className="flex min-w-0 shrink-0 items-center gap-1 border-t border-jend-fg/40 pt-1 focus-within:border-jend-fg"
+        onSubmit={(event) => {
+          event.preventDefault()
+          execute(command)
+        }}
+      >
+        <span className="text-2xl" aria-hidden="true">
+          &gt;
+        </span>
+        <input
+          ref={input}
+          type="text"
+          aria-label="Terminal command or code"
+          aria-description="Type help for commands, or paste a transfer code or JEND invite link."
+          autoComplete="off"
+          autoCorrect="off"
+          autoCapitalize="off"
+          spellCheck={false}
+          enterKeyHint="go"
+          placeholder="Command or code"
+          value={command}
+          className="h-11 min-w-0 flex-1 bg-transparent px-2 text-base min-[365px]:text-lg outline-none placeholder:text-jend-fg/75 focus-visible:outline-1 focus-visible:-outline-offset-1"
+          onChange={(event) => edit(event.currentTarget.value)}
+          onKeyDown={(event) => {
+            if (event.nativeEvent.isComposing) return
+            if (event.key === 'l' && event.ctrlKey) {
+              event.preventDefault()
+              execute('clear')
+            } else if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+              event.preventDefault()
+              event.stopPropagation()
+              recall(event.key === 'ArrowUp' ? -1 : 1)
+            } else if (event.key === 'Escape' && command) {
+              event.preventDefault()
+              event.stopPropagation()
+              edit('')
+            }
+          }}
+        />
+        {command.trim() ? (
+          <button
+            type="submit"
+            aria-label="Run"
+            className="h-11 cursor-pointer px-2 hover:bg-jend-fg/15"
+          >
+            [Run]
+          </button>
+        ) : (
+          <button
+            type="button"
+            aria-label="Help"
+            className="h-11 cursor-pointer px-2 hover:bg-jend-fg/15"
+            onClick={() => {
+              execute('help')
+              if (desktop()) input.current?.focus()
+            }}
+          >
+            [Help]
+          </button>
         )}
-      </div>
-
-      {/* Static Terminal Input */}
-      <div className="shrink-0 flex items-center pt-3 pb-1 border-t-2 border-current/20 font-pixel text-xl z-10 text-[var(--color-screen-text)] relative flex-col items-start gap-2">
-        <div className="flex gap-4 text-sm opacity-80 cursor-pointer mb-2" onClick={(e) => e.stopPropagation()}>
-          <span className="opacity-50">CODE MODE:</span>
-          <span
-            className={`transition-opacity ${codeMode === 'WEB' ? 'font-bold opacity-100 underline decoration-2 underline-offset-4' : 'opacity-40 hover:opacity-100'}`}
-            onClick={() => setCodeMode('WEB')}
-          >
-            [WEB: 6-DIGIT]
-          </span>
-          <span
-            className={`transition-opacity ${codeMode === 'CLI' ? 'font-bold opacity-100 underline decoration-2 underline-offset-4' : 'opacity-40 hover:opacity-100'}`}
-            onClick={() => setCodeMode('CLI')}
-          >
-            [CLI: 3-WORD]
-          </span>
-        </div>
-
-        <div className="flex items-center w-full">
-          <span className="mr-3 text-[var(--color-screen-text)]">&gt;</span>
-        <div className="relative flex-1 flex items-center h-full overflow-hidden">
-          <input
-            ref={inputRef}
-            type="text"
-            value={command}
-            onChange={(e) => {
-              setCommand(e.target.value);
-              setSelectionStart(e.target.selectionStart || 0);
-              setSelectionEnd(e.target.selectionEnd || 0);
-            }}
-            onSelect={(e) => {
-              const target = e.target as HTMLInputElement;
-              setSelectionStart(target.selectionStart || 0);
-              setSelectionEnd(target.selectionEnd || 0);
-            }}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' && command.trim()) {
-                onExecute(command, codeMode);
-              }
-            }}
-            className="absolute inset-0 w-full h-full opacity-0 z-20 cursor-text"
-            spellCheck={false}
-            autoFocus
-          />
-          <div className="pointer-events-none flex items-center whitespace-pre text-current">
-            {selectionStart !== selectionEnd ? (
-              <>
-                {command.slice(0, Math.min(selectionStart, selectionEnd))}
-                <span className="terminal-selection">
-                  {command.slice(Math.min(selectionStart, selectionEnd), Math.max(selectionStart, selectionEnd))}
-                </span>
-                {command.slice(Math.max(selectionStart, selectionEnd))}
-              </>
-            ) : (
-              <>
-                {command.slice(0, selectionStart)}
-                <span className="terminal-cursor">
-                  {command.slice(selectionStart, selectionStart + 1) || ' '}
-                </span>
-                {command.slice(selectionStart + 1)}
-              </>
-            )}
-          </div>
-        </div>
-      </div>
-      </div>
+      </form>
     </div>
-  );
+  )
 }

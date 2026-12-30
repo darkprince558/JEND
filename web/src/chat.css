@@ -58,6 +58,7 @@
   padding-left: 10px;
 }
 .feed {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -123,5 +124,140 @@
   .start select {
     width: 100%;
     height: 44px;
+  }
+}
+
+.feed .mine small {
+  display: block;
+  color: inherit;
+}
+.feed a {
+  max-width: 100%;
+}
+.feed bdi {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.retro-chat {
+  height: 100%;
+  container-type: inline-size;
+}
+.retro-chat .jend.mini .stage:has(> .window) {
+  padding: 0;
+  min-height: 0;
+  overflow: auto;
+}
+.retro-chat .mini .window {
+  gap: 12px;
+  margin-block: auto;
+  flex: none;
+}
+.retro-chat .mini :is(.lobby, .window.center) {
+  max-width: 532px;
+}
+.retro-chat .window h1 {
+  font-size: 20px;
+}
+.retro-chat .window :is(.primary, .secondary, select) {
+  min-height: 44px;
+  border: 1px solid var(--line);
+}
+.retro-chat .window select {
+  border-radius: 3px;
+  font: inherit;
+}
+.retro-chat .window .mine {
+  color: var(--paper);
+  background: var(--ink);
+}
+.retro-chat .window .codefield input {
+  padding-block: 8px;
+  padding-left: 10px;
+  font-size: 16px;
+  height: 46px;
+}
+.retro-chat .join button.primary {
+  min-width: 59px;
+  padding-inline: 9px;
+  height: 46px;
+}
+.retro-chat .window .pair {
+  gap: 6%;
+}
+.retro-chat .pair svg {
+  border-radius: 3px;
+  width: 128px;
+}
+.retro-chat .pair strong {
+  font-size: 32px;
+}
+.retro-chat .pair strong.words {
+  font-size: 21px;
+}
+.retro-chat .mini .window.conversation {
+  height: 100%;
+  min-height: 188px;
+  gap: 5px;
+}
+.retro-chat .conversation .feed {
+  flex: 1;
+  min-height: 64px;
+  max-height: none;
+  padding: 2px;
+}
+.retro-chat .feed > div {
+  padding: 6px 10px;
+  border-radius: 3px;
+}
+.retro-chat .conversation form {
+  padding-top: 6px;
+}
+.retro-chat .conversation textarea {
+  font-size: 16px;
+  line-height: 1.3;
+}
+@container (max-width: 350px) {
+  .retro-chat .window h1 {
+    font-size: 17px;
+  }
+  .retro-chat .window .pair {
+    gap: 4%;
+  }
+  .retro-chat .pair strong {
+    font-size: 26px;
+  }
+  .retro-chat .pair strong.words {
+    font-size: 18px;
+  }
+  .retro-chat .start {
+    flex-direction: column;
+  }
+  .retro-chat .start select {
+    width: 100%;
+    height: 44px;
+  }
+  .retro-chat .window .secondary {
+    padding-inline: 6px;
+  }
+}
+
+@media (max-height: 470px) {
+  @container (min-width: 430px) {
+    .retro-chat .mini .window.center:has(.pair) {
+      display: grid;
+      grid-template-columns: 116px minmax(0, 1fr);
+      gap: 4px 12px;
+      padding-block: 5px;
+    }
+    .retro-chat .window .pair {
+      display: contents;
+    }
+    .retro-chat .pair svg {
+      grid-column: 1;
+      grid-row: 1 / 4;
+      align-self: center;
+      max-width: 100%;
+    }
   }
 }

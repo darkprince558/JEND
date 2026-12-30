@@ -1,0 +1,19 @@
+.jend-wordmark {
+  display: block;
+  position: relative;
+  width: var(--logo-width, 140px);
+  aspect-ratio: 2.62;
+  flex: none;
+  overflow: hidden;
+  pointer-events: none;
+  user-select: none;
+}
+.jend-wordmark img {
+  display: block;
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 101.5%;
+  max-width: none;
+  height: auto;
+}

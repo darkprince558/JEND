@@ -101,18 +101,16 @@
   gap: 10px;
 }
 .skybar .brand {
-  font:
-    40px/1 JendPixel,
-    monospace;
-  letter-spacing: -0.055em;
   justify-self: start;
-  gap: 4px;
-  -webkit-text-stroke: 1px;
+  --logo-width: clamp(116px, 12vw, 146px);
+  filter: drop-shadow(0 2px 3px #31194c1c);
 }
-.brand svg {
-  width: 19px;
-  color: var(--accent);
-  margin-bottom: 12px;
+.direct-brand {
+  --logo-width: 108px;
+  margin: 0 auto 14px;
+}
+.stage:has(.camera-view, .scan-preview, .photo-preview) .direct-brand {
+  display: none;
 }
 .skybar nav {
   display: flex;
@@ -468,7 +466,7 @@
     row-gap: 18px;
   }
   .skybar .brand {
-    font-size: 34px;
+    --logo-width: clamp(92px, 27vw, 114px);
   }
   .skybar nav {
     grid-column: 1/-1;

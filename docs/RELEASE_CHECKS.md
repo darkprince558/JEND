@@ -18,7 +18,7 @@ Run these in separate terminals. CHROMIUM_PATH can point to a system browser.
 ```sh
 JEND_BIND=127.0.0.1 PORT=8080 go run ./cmd/signaler
 (cd web && npm run dev -- --host 127.0.0.1 --port 5173 --strictPort)
-JEND_TEST_URL=http://127.0.0.1:5173 node --test e2e/offline/browser.test.cjs
+JEND_TEST_URL=http://127.0.0.1:5173 node --test e2e/offline/browser.test.cjs e2e/offline/console.test.cjs e2e/offline/navigation.test.cjs e2e/offline/drop.test.cjs
 JEND_SIGNAL_URL=ws://127.0.0.1:8080/ws go run ./cmd/jend send --web --text 'Sample'
 ```
 
@@ -33,7 +33,7 @@ For a repeatable relay test, run these commands in three terminals. The fixture 
 ```sh
 go run e2e/offline/turn-loopback.go
 (cd web && VITE_SIGNAL_URL=ws://127.0.0.1:18747/ws VITE_TURN_AUTH_URL=http://127.0.0.1:18747/turn-auth VITE_RELAY_ONLY=true npm run dev -- --host 127.0.0.1 --port 18745 --strictPort)
-JEND_EXPECT_RELAY=1 JEND_TEST_URL=http://127.0.0.1:18745 node --test e2e/offline/browser.test.cjs e2e/offline/phone-link.test.cjs
+JEND_EXPECT_RELAY=1 JEND_TEST_URL=http://127.0.0.1:18745 node --test e2e/offline/browser.test.cjs e2e/offline/console.test.cjs e2e/offline/navigation.test.cjs e2e/offline/drop.test.cjs e2e/offline/phone-link.test.cjs
 ```
 
 For a hosted test, point `VITE_TURN_AUTH_URL` at an approved HTTPS endpoint issuing short-lived credentials. Keep provider keys and TURN secrets on the server. The browser accepts JEND's `uris`, `username`, `password` response or an `iceServers` array with per-server credentials. Hosted HTTPS builds using the built-in signaler default to the same-origin `/api/turn` endpoint. Local builds and custom signalers use direct candidates unless configured. Relay-only builds fail closed.

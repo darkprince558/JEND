@@ -1,0 +1,84 @@
+/* Match the entire live drop area, without moving a button under the pointer. */
+.jend .window.dragging .drop-target {
+  inset: 8px;
+  border-radius: 21px;
+  border-color: var(--accent);
+  background: radial-gradient(ellipse at center, var(--paper), var(--tint) 78%);
+  color: var(--accent);
+  gap: 6px;
+}
+.jend .drop-target .parcel {
+  width: min(48%, 184px);
+  max-height: 60%;
+  overflow: visible;
+}
+.jend.mini .drop-target .parcel {
+  width: 106px;
+}
+.jend.mini .window.dragging .drop-target {
+  border-radius: 0;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .jend .drop-target {
+    animation: drop-arrive 190ms var(--settle);
+  }
+  .jend .drop-target .parcel {
+    animation: jend-land 400ms var(--settle);
+  }
+  .jend .drop-target .parcel-pages {
+    animation: drop-pages 1.35s 220ms ease-in-out infinite;
+  }
+  .jend .drop-target .parcel-stars {
+    transform-origin: center;
+    animation: drop-sparkle 1.35s 220ms ease-in-out infinite;
+  }
+  .jend .drop-target .parcel-eye {
+    animation: jend-wink 340ms 300ms;
+  }
+  /* Limit the landing animation to a few icons, even for a large folder. */
+  .jend .archive-editor .queue li:nth-child(-n + 6) > svg,
+  .jend .archive-editor .queue li:nth-child(-n + 6) .folder-expander > svg:last-child {
+    animation: drop-file 410ms var(--settle);
+  }
+}
+
+@keyframes drop-arrive {
+  from {
+    opacity: 0.6;
+    transform: scale(0.97);
+  }
+}
+@keyframes drop-pages {
+  42% {
+    transform: translateY(-5px) rotate(-5deg);
+  }
+  66% {
+    transform: translateY(2px);
+  }
+  80% {
+    transform: translateY(-1px);
+  }
+}
+@keyframes drop-sparkle {
+  45% {
+    opacity: 0.35;
+    transform: scale(0.94);
+  }
+  70% {
+    transform: scale(1.09);
+  }
+}
+@keyframes drop-file {
+  from {
+    color: var(--accent);
+    transform: translateY(-9px) rotate(-12deg) scale(0.8);
+  }
+  48% {
+    color: var(--accent);
+    transform: translateY(2px) rotate(5deg);
+  }
+  78% {
+    transform: translateY(-1px);
+  }
+}

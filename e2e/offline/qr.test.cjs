@@ -41,7 +41,7 @@ async function qrPage(t, host, mode, handler, mobile = false) {
     try {
       assert.ok(url.startsWith(base), `unexpected origin or token: ${url}`);
       const resource = url.slice(base.length);
-      if (resource === 'logo-arrow.png') {
+      if (resource === 'logo-arrow.png' || /^assets\/FullLogo(Light|Dark)-[\w-]+\.png$/.test(resource)) {
         assert.equal(req.method(), 'GET');
         return await route.fulfill({ path: path.join(dist, resource) });
       }
@@ -86,6 +86,11 @@ for (const [label, host, mobile] of routes) {
     const downloads = [];
     page.on('download', d => downloads.push(d));
     await page.getByText(name, { exact: true }).waitFor();
+    const logo = page.getByRole('img', { name: 'JEND', exact: true });
+    assert.ok(await logo.evaluate(async el => {
+      await el.decode();
+      return el.naturalWidth > 0 && el.src.startsWith(location.href + 'assets/FullLogoLight-');
+    }));
     // On touch layouts break the stream after a chunk. A retry must start empty.
     if (mobile) await page.evaluate(() => {
       const fetch = window.fetch;

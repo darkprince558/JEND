@@ -122,14 +122,14 @@
     animation: jend-wink 350ms ease-in-out;
   }
   .jend .shortcuts svg,
-  .jend .brand svg,
+  .jend .brand .jend-wordmark,
   .jend .primary .lucide-arrow-right {
     transition: transform 220ms var(--spring);
   }
   .jend .shortcuts button:hover svg {
     transform: translateY(-2px) rotate(-6deg);
   }
-  .jend .brand:hover svg {
+  .jend .brand:hover .jend-wordmark {
     transform: translate(2px, -2px);
   }
   .jend .primary:enabled:hover .lucide-arrow-right {
@@ -149,15 +149,18 @@
   }
 }
 @keyframes jend-wink {
-  35%, 54% {
+  35%,
+  54% {
     transform: scaleY(0.2);
   }
 }
 @keyframes jend-twinkle {
-  from, 56% {
+  from,
+  56% {
     opacity: 0.25;
   }
-  33%, to {
+  33%,
+  to {
     opacity: 1;
   }
 }
@@ -192,5 +195,86 @@
   }
   to {
     stroke-dashoffset: 0;
+  }
+}
+
+.jend-opening {
+  display: grid;
+  place-items: center;
+  height: 100svh;
+  background: #d1c4ff;
+}
+.jend .conversation h1:has(.device-link) {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+.jend .conversation h1 .device-link {
+  width: clamp(54px, 17vw, 82px);
+  margin: 0;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .jend-opening img {
+    animation: jend-launch 600ms ease-out both;
+  }
+  .jend .stage[data-jend-page]:not([hidden]) > .window {
+    animation: jend-reveal 210ms var(--settle);
+  }
+  .jend .skybar nav {
+    position: relative;
+    isolation: isolate;
+  }
+  .jend .skybar nav:has([aria-current])[style]::before {
+    content: '';
+    position: absolute;
+    z-index: -1;
+    pointer-events: none;
+    inset: 4px auto 4px 0;
+    width: var(--pill-width);
+    border-radius: inherit;
+    background: var(--paper);
+    box-shadow: 0 1px 4px #3018531f;
+    transform: translateX(var(--pill-x));
+    transition:
+      transform 270ms var(--settle),
+      width 240ms var(--settle);
+  }
+  .jend .skybar nav:has([aria-current])[style] a[aria-current] {
+    box-shadow: none;
+    background: transparent;
+  }
+  .jend .skybar nav a[aria-current] svg {
+    animation: jend-bob 360ms var(--spring);
+  }
+  .jend .skybar nav a[href='/nearby'][aria-current] svg {
+    animation: jend-radar 540ms var(--settle);
+  }
+  .jend .window .copy-action .lucide-check {
+    animation: jend-bob 350ms var(--spring);
+  }
+}
+@keyframes jend-reveal {
+  from {
+    opacity: 0.64;
+    translate: 0 6px;
+  }
+}
+@keyframes jend-launch {
+  from {
+    opacity: 0;
+    transform: translate(-26px, 8px) rotate(-8deg);
+  }
+}
+@keyframes jend-bob {
+  35% {
+    transform: translateY(-3px) rotate(-8deg);
+  }
+  70% {
+    transform: translateY(1px) rotate(3deg);
+  }
+}
+@keyframes jend-radar {
+  from {
+    transform: rotate(-160deg);
   }
 }

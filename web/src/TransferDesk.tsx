@@ -1,3 +1,4 @@
+import { DeviceLink } from './DeviceLink'
 import { useEffect, useRef, useState } from 'react'
 import {
   ArrowDownLeft,
@@ -10,7 +11,6 @@ import {
   FolderOpen,
   Plus,
   LoaderCircle,
-  ClipboardPaste,
   Camera,
   ScanLine,
 } from 'lucide-react'
@@ -25,10 +25,12 @@ import {
   sendToDisk,
 } from './lib/diskTransfer'
 import { Photo, isPhoto } from './capture/Photo'
+import { setTransferPath } from './navigation'
 import { PhoneInbox } from './capture/PhoneLink'
 import { FileQueue } from './FileQueue'
 import { Shell, CodeField, Pair } from './Shell'
 import { Parcel } from './Parcel'
+import './drop.css'
 import { JendWebRTC } from './lib/webrtc'
 import { makeWebCode, roomInput } from './lib/transferCode'
 import { receiveOne, transferWatch, type Incoming } from './lib/incomingTransfer'
@@ -43,13 +45,21 @@ import {
 type Phase = 'idle' | 'opening' | 'waiting' | 'moving' | 'choosing' | 'received' | 'sent' | 'error'
 const parse = (s: string) => roomInput(s, '/receive', location.origin)
 
-export function TransferDesk({ embedded }: { embedded?: 'send' | 'receive' }) {
+export function TransferDesk({
+  embedded,
+  initialCode,
+}: {
+  embedded?: 'send' | 'receive'
+  initialCode?: string
+}) {
   const [sending, setSending] = useState(
     embedded ? embedded === 'send' : location.pathname !== '/receive',
   )
   const [phase, setPhase] = useState<Phase>('idle')
   const [room, setRoom] = useState('')
-  const [input, setInput] = useState(() => parse(location.href))
+  const [input, setInput] = useState(() => parse(initialCode ?? location.href))
+  const [previousCode, setPreviousCode] = useState(initialCode)
+  const panel = useRef<HTMLElement>(null)
   const [textMode, setTextMode] = useState(false)
   const [text, setText] = useState('')
   const [files, setFiles] = useState<File[]>([])
@@ -77,6 +87,16 @@ export function TransferDesk({ embedded }: { embedded?: 'send' | 'receive' }) {
   const photo = files.length === 1 && !zipped && isPhoto(files[0])
   const textBytes = new TextEncoder().encode(text).length
   const canDrop = idle && sending && !capture
+  // Terminal handoffs prefill the field. A new command must never interrupt
+  // a transfer or silently replace an item the user has yet to save.
+  if (initialCode !== previousCode) {
+    setPreviousCode(initialCode)
+    if (initialCode && embedded === 'receive' && idle) {
+      setInput(parse(initialCode))
+      setError('')
+      setPhase('idle')
+    }
+  }
   useEffect(() => () => stop.current(), [])
   useEffect(() => {
     if (!busy && (phase !== 'received' || saved)) return
@@ -111,9 +131,11 @@ export function TransferDesk({ embedded }: { embedded?: 'send' | 'receive' }) {
     }
   }
   useEffect(() => {
+    // Inactive screens stay mounted to preserve drafts and transfers.
+    const hidden = () => !panel.current || panel.current.closest('[hidden], [inert]')
     if (!canDrop) {
       const prevent = (e: DragEvent) => {
-        if (e.dataTransfer?.types.includes('Files')) e.preventDefault()
+        if (!hidden() && e.dataTransfer?.types.includes('Files')) e.preventDefault()
       }
       window.addEventListener('dragover', prevent)
       window.addEventListener('drop', prevent)
@@ -124,6 +146,8 @@ export function TransferDesk({ embedded }: { embedded?: 'send' | 'receive' }) {
     }
     function paste(e: ClipboardEvent) {
       if (
+        hidden() ||
+        e.defaultPrevented ||
         !e.clipboardData ||
         e.target instanceof HTMLTextAreaElement ||
         e.target instanceof HTMLInputElement
@@ -141,7 +165,7 @@ export function TransferDesk({ embedded }: { embedded?: 'send' | 'receive' }) {
       if (!embedded && code && /^https?:\/\//i.test(note.trim())) {
         setSending(false)
         setInput(code)
-        history.replaceState(null, '', '/receive')
+        setTransferPath('/receive')
       } else {
         setTextMode(true)
         setText((old) => (old ? old + '\n' + note : note))
@@ -149,14 +173,21 @@ export function TransferDesk({ embedded }: { embedded?: 'send' | 'receive' }) {
       setError('')
     }
     function over(e: DragEvent) {
+      if (hidden()) return
       if (!e.dataTransfer?.types.includes('Files')) return
       e.preventDefault()
+      e.dataTransfer.dropEffect = 'copy'
       setDrag(true)
     }
+    function cancelDrag() {
+      setDrag(false)
+    }
     function leave(e: DragEvent) {
+      if (hidden()) return
       if (!e.relatedTarget) setDrag(false)
     }
     function drop(e: DragEvent) {
+      if (hidden()) return
       setDrag(false)
       if (!e.dataTransfer?.types.includes('Files')) return
       e.preventDefault()
@@ -166,11 +197,19 @@ export function TransferDesk({ embedded }: { embedded?: 'send' | 'receive' }) {
     }
     window.addEventListener('paste', paste)
     window.addEventListener('dragover', over)
+    if (drag) {
+      window.addEventListener('dragend', cancelDrag)
+      window.addEventListener('blur', cancelDrag)
+      window.addEventListener('pointerdown', cancelDrag)
+    }
     window.addEventListener('dragleave', leave)
     window.addEventListener('drop', drop)
     return () => {
       window.removeEventListener('paste', paste)
       window.removeEventListener('dragover', over)
+      window.removeEventListener('dragend', cancelDrag)
+      window.removeEventListener('blur', cancelDrag)
+      window.removeEventListener('pointerdown', cancelDrag)
       window.removeEventListener('dragleave', leave)
       window.removeEventListener('drop', drop)
     }
@@ -427,7 +466,7 @@ export function TransferDesk({ embedded }: { embedded?: 'send' | 'receive' }) {
     if (!busy) {
       if (!sending) {
         setInput('')
-        if (!embedded) history.replaceState(null, '', '/receive')
+        if (!embedded) setTransferPath('/receive')
       } else if (textMode) {
         setText('')
         setTextMode(false)
@@ -437,7 +476,7 @@ export function TransferDesk({ embedded }: { embedded?: 'send' | 'receive' }) {
   if (capture)
     return (
       <Shell embedded={!!embedded}>
-        <section className="window">
+        <section ref={panel} className="window">
           <Capture
             mode={capture}
             onClose={() => setCapture(undefined)}
@@ -488,7 +527,7 @@ export function TransferDesk({ embedded }: { embedded?: 'send' | 'receive' }) {
   )
   return (
     <Shell embedded={!!embedded}>
-      <section className={'window' + (drag ? ' dragging' : '')} aria-label="Transfer">
+      <section ref={panel} className={'window' + (drag ? ' dragging' : '')} aria-label="Transfer">
         {!embedded && idle && !paired && (
           <div className="modes">
             {[true, false].map((send) => (
@@ -499,7 +538,7 @@ export function TransferDesk({ embedded }: { embedded?: 'send' | 'receive' }) {
                   if (send === sending) return
                   reset()
                   setSending(send)
-                  history.replaceState(null, '', send ? '/' : '/receive')
+                  setTransferPath(send ? '/' : '/receive')
                 }}
               >
                 {send ? <ArrowUpRight /> : <ArrowDownLeft />}
@@ -599,9 +638,9 @@ export function TransferDesk({ embedded }: { embedded?: 'send' | 'receive' }) {
               </button>
             )}
             {drag && (
-              <div className="overlay">
-                <ClipboardPaste />
-                Drop to add files
+              <div className="overlay drop-target" role="status">
+                <Parcel />
+                <span className="headline">Drop to add files</span>
               </div>
             )}
           </>
@@ -665,7 +704,7 @@ export function TransferDesk({ embedded }: { embedded?: 'send' | 'receive' }) {
                 </>
               ) : (
                 <>
-                  <LoaderCircle className="spin" />
+                  <DeviceLink state="pairing" />
                   <h1 role="status">{negotiating ? 'Connecting…' : 'Checking code…'}</h1>
                   <p>
                     {negotiating
@@ -690,7 +729,7 @@ export function TransferDesk({ embedded }: { embedded?: 'send' | 'receive' }) {
             )}
             {phase === 'moving' && disk && disk.written === undefined && (
               <>
-                <LoaderCircle className="spin" />
+                <DeviceLink state="connected" />
                 <h1 role="status">Waiting for a save location…</h1>
                 <p>
                   {name} · {bytes(disk.size)}
@@ -699,6 +738,7 @@ export function TransferDesk({ embedded }: { embedded?: 'send' | 'receive' }) {
             )}
             {phase === 'moving' && (!disk || disk.written !== undefined) && (
               <>
+                <DeviceLink state={sending ? 'sending' : 'receiving'} />
                 <h1 role="status">
                   {progress >= 99 && sending && !disk
                     ? 'Confirming receipt…'

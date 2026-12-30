@@ -8,11 +8,11 @@ import {
   FileText,
   LoaderCircle,
   ScanLine,
-  Smartphone,
   X,
 } from 'lucide-react'
 import { QRCodeSVG } from 'qrcode.react'
 import { CopyButton, Shell } from '../Shell'
+import { DeviceLink } from '../DeviceLink'
 
 import { receiveOne, saveIncoming, transferWatch, type Incoming } from '../lib/incomingTransfer'
 import { JendWebRTC } from '../lib/webrtc'
@@ -20,7 +20,7 @@ import { Capture, ReadPhoto, ReceivedItem } from './Media'
 import { Photo, isPhoto } from './Photo'
 import './phone.css'
 
-type Status = 'opening' | 'ready' | 'connected' | 'ended'
+type Status = 'opening' | 'ready' | 'pairing' | 'connected' | 'ended'
 const capacity = 128 * 1024 * 1024
 const maxItems = 50
 
@@ -67,6 +67,14 @@ function usePhoneLink(host: boolean, code: string) {
           setStatus('connected')
         }
         if (host) {
+          // A matched invitation can't be scanned twice. Show the handshake
+          // and use the same deadline as the phone instead of waiting 4 min.
+          rtc.onPeerFound = () => {
+            if (!active) return
+            clearTimeout(timeout.current)
+            setStatus('pairing')
+            timeout.current = setTimeout(() => end('Pairing timed out.'), 18000)
+          }
           receiveOne(
             rtc,
             (_, n) => setProgress(n),
@@ -187,7 +195,7 @@ export function PhoneInbox({
   const now = items.length
   const index = position ? now - position : 0
   const item = items[index]
-  const active = status === 'connected' || !!item
+  const active = status === 'pairing' || status === 'connected' || !!item
   useEffect(() => {
     onActive(active)
   }, [active, onActive])
@@ -227,16 +235,20 @@ export function PhoneInbox({
   return (
     <div className="stack center">
       <div className="row">
-        <h1 role="status">{status === 'ended' ? 'Phone disconnected' : 'Phone connected'}</h1>
+        <h1 role="status">
+          {status === 'pairing' ? 'Pairing…' : status === 'ended' ? 'Phone disconnected' : 'Phone connected'}
+        </h1>
         <button className="plain" aria-label="End pairing" title="End pairing" onClick={onClose}>
           <X />
         </button>
       </div>
       {progress !== undefined && <progress value={progress} max={100} aria-label="Receiving" />}
-      {!item ? (
+      {status === 'pairing' ? (
+        <DeviceLink state="pairing" />
+      ) : !item ? (
         <>
-          <Smartphone className="success" />
-          <p>Send a photo, scan or text from your phone.</p>
+          <DeviceLink state={progress === undefined ? 'connected' : 'receiving'} />
+          {progress === undefined && <p>Send a photo, scan or text from your phone.</p>}
         </>
       ) : (
         <>
@@ -317,9 +329,13 @@ export function PhoneSender() {
             </a>
           </>
         ) : status !== 'connected' ? (
-          <div className="stack center"><LoaderCircle className="spin"/><h1 role="status">Pairing…</h1></div>
+          <div className="stack center">
+            <DeviceLink state="pairing" local="phone" remote="laptop" />
+            <h1 role="status">Pairing…</h1>
+          </div>
         ) : busy ? (
           <>
+            <DeviceLink state="sending" local="phone" remote="laptop" />
             <h1 role="status">Sending…</h1>
             <progress aria-label="Sending" value={progress} max={100} />
           </>

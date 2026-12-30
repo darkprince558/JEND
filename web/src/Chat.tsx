@@ -1,3 +1,6 @@
+import { Parcel } from './Parcel'
+import './drop.css'
+import { DeviceLink } from './DeviceLink'
 import { useEffect, useRef, useState } from 'react'
 import {
   ArrowUp,
@@ -10,84 +13,139 @@ import {
 } from 'lucide-react'
 import { CodeField, Pair, Shell } from './Shell'
 import { makeWebCode, makeWordRoom, roomInput } from './lib/transferCode'
+import { fileSize } from './lib/diskTransfer'
 import { useWebRTCConnect } from './useWebRTCConnect'
 import './chat.css'
 
 const parse = (value: string) => roomInput(value, '/connect', location.origin)
 
-export default function Chat() {
-  const [invite, setInvite] = useState<{ code: string; initiator: boolean }>()
-  const [input, setInput] = useState(() => parse(location.href))
-  const [error, setError] = useState('')
-  const [words, setWords] = useState(false)
+type Invite = { code: string; initiator: boolean }
+
+export default function Chat({
+  embedded = false,
+  initialCode,
+}: {
+  embedded?: boolean
+  initialCode?: string
+}) {
+  const [invite, setInvite] = useState<Invite>()
+  const [linkCode, setLinkCode] = useState(() => (embedded ? '' : parse(location.href)))
+  useEffect(() => {
+    if (embedded) return
+    // Opening another invite on the same page only changes the URL fragment.
+    function prefillLink() {
+      const code = parse(location.href)
+      if (code) setLinkCode(code)
+    }
+    window.addEventListener('hashchange', prefillLink)
+    return () => window.removeEventListener('hashchange', prefillLink)
+  }, [embedded])
   function leave() {
     setInvite(undefined)
-    setInput('')
-    history.replaceState(null, '', '/connect')
   }
   return (
-    <Shell>
+    <Shell embedded={embedded}>
       {invite ? (
         <Conversation {...invite} onLeave={leave} />
       ) : (
-        <section className="window lobby" aria-label="Chat">
-          {!parse(location.href) && (
-            <>
-              <div className="actions start">
-                <button
-                  className="primary"
-                  onClick={() =>
-                    setInvite({ code: words ? makeWordRoom() : makeWebCode(), initiator: true })
-                  }
-                >
-                  <MessageCirclePlus />
-                  Start chat
-                </button>
-                <label title="Invite format">
-                  <select
-                    aria-label="Invite format"
-                    value={words ? 'words' : 'code'}
-                    onChange={(e) => setWords(e.target.value === 'words')}
-                  >
-                    <option value="code">6 characters</option>
-                    <option value="words">3 words</option>
-                  </select>
-                  <ChevronDown />
-                </label>
-              </div>
-              <div className="divider">or join</div>
-            </>
-          )}
-          <form
-            className="join"
-            onSubmit={(e) => {
-              e.preventDefault()
-              const code = parse(input)
-              if (!code) {
-                setError('Enter a chat code or invite link.')
-                return
-              }
-              setInvite({ code, initiator: false })
-            }}
-          >
-            <CodeField
-              label="Chat code"
-              value={input}
-              invalid={!!error}
-              onChange={(v) => {
-                setInput(parse(v) || v)
-                setError('')
-              }}
-            />
-            <button className="primary" disabled={!input.trim()}>
-              Join
-            </button>
-          </form>
-          {error && <p role="alert">{error}</p>}
-        </section>
+        <Lobby
+          initialCode={embedded ? initialCode : linkCode}
+          embedded={embedded}
+          onInvite={(next) => {
+            if (linkCode) {
+              if (location.pathname === '/connect') history.replaceState(null, '', '/connect')
+              setLinkCode('')
+            }
+            setInvite(next)
+          }}
+        />
       )}
     </Shell>
   )
+}
+
+function Lobby({
+  initialCode,
+  embedded,
+  onInvite,
+}: {
+  initialCode?: string
+  embedded: boolean
+  onInvite: (next: Invite) => void
+}) {
+  const [input, setInput] = useState(initialCode ?? '')
+  const [error, setError] = useState('')
+  const [words, setWords] = useState(false)
+  // Terminal commands can prefill a new invite. Switching panels should keep a draft.
+  const [previous, setPrevious] = useState(initialCode)
+  if (previous !== initialCode) {
+    setPrevious(initialCode)
+    if (initialCode) {
+      setInput(initialCode)
+      setError('')
+    }
+  }
+  return (
+    <section className="window lobby" aria-label="Chat">
+      {(!initialCode || embedded || !input) && (
+        <>
+          <div className="actions start">
+            <button
+              className="primary"
+              onClick={() =>
+                onInvite({ code: words ? makeWordRoom() : makeWebCode(), initiator: true })
+              }
+            >
+              <MessageCirclePlus />
+              Start chat
+            </button>
+            <label title="Invite format">
+              <select
+                aria-label="Invite format"
+                value={words ? 'words' : 'code'}
+                onChange={(e) => setWords(e.target.value === 'words')}
+              >
+                <option value="code">6 characters</option>
+                <option value="words">3 words</option>
+              </select>
+              <ChevronDown />
+            </label>
+          </div>
+          <div className="divider">or join</div>
+        </>
+      )}
+      <form
+        className="join"
+        onSubmit={(e) => {
+          e.preventDefault()
+          const code = parse(input)
+          if (!code) {
+            setError('Enter a chat code or invite link.')
+            return
+          }
+          onInvite({ code, initiator: false })
+        }}
+      >
+        <CodeField
+          label="Chat code"
+          value={input}
+          invalid={!!error}
+          onChange={(v) => {
+            setInput(parse(v) || v)
+            setError('')
+          }}
+        />
+        <button className="primary" disabled={!input.trim()}>
+          Join
+        </button>
+      </form>
+      {error && <p role="alert">{error}</p>}
+    </section>
+  )
+}
+
+function focusMessage(field: HTMLTextAreaElement | null) {
+  if (field && !field.closest('[hidden]')) field.focus({ preventScroll: true })
 }
 
 export function Conversation({
@@ -99,21 +157,33 @@ export function Conversation({
   initiator: boolean
   onLeave?: () => void
 }) {
-  const { messages, status, sendFile, sendText } = useWebRTCConnect(
+  const { messages, status, sendFile, sendText, sending } = useWebRTCConnect(
     code,
     initiator,
     onLeave ? 'chat' : undefined,
   )
   const [message, setMessage] = useState('')
-  const [sending, setSending] = useState(false)
   const [drag, setDrag] = useState(false)
   const [error, setError] = useState('')
   const input = useRef<HTMLInputElement>(null)
   const feed = useRef<HTMLDivElement>(null)
   const connected = status === 'connected'
-  const waiting = !connected && status !== 'error' && !messages.length
+  const waiting = status === 'starting' || status === 'connecting' || status === 'pairing'
   useEffect(() => {
-    if (feed.current) feed.current.scrollTop = feed.current.scrollHeight
+    const log = feed.current
+    if (!log) return
+    function showLatest() {
+      if (log) log.scrollTop = log.scrollHeight
+    }
+    if (!log.closest('[hidden]')) return showLatest()
+    // A hidden log has no scroll height. Wait until just that panel is visible.
+    const observer = new ResizeObserver(() => {
+      if (!log.clientHeight) return
+      observer.disconnect()
+      showLatest()
+    })
+    observer.observe(log)
+    return () => observer.disconnect()
   }, [messages])
   useEffect(() => {
     if (!connected) return
@@ -125,26 +195,20 @@ export function Conversation({
     return () => window.removeEventListener('beforeunload', guard)
   }, [connected])
   async function attach(files: FileList | null) {
-    if (!files?.length || sending || !connected) return
+    if (!files?.length || !connected) return
     if (files.length > 1) {
       setError('Attach one file at a time.')
       return
     }
     setError('')
-    setSending(true)
-    try {
-      await sendFile(files[0])
-    } finally {
-      setSending(false)
-    }
+    await sendFile(files[0])
   }
   function submit() {
     if (!message.trim() || !connected) return
-    if (new Blob([message]).size > 48000) {
+    if (!sendText(message)) {
       setError('Send longer messages as a file.')
       return
     }
-    sendText(message)
     setMessage('')
     setError('')
   }
@@ -156,7 +220,7 @@ export function Conversation({
   if (waiting)
     return (
       <section className="window center">
-        {initiator ? (
+        {initiator && status === 'connecting' ? (
           <>
             <div className="row">
               <h1>Invite someone to chat</h1>
@@ -168,8 +232,14 @@ export function Conversation({
           </>
         ) : (
           <>
-            <LoaderCircle className="spin" />
-            <h1 role="status">Joining chat…</h1>
+            <DeviceLink state="pairing" />
+            <h1 role="status">
+              {status === 'pairing'
+                ? 'Connecting…'
+                : initiator
+                  ? 'Creating invite…'
+                  : 'Joining chat…'}
+            </h1>
             {onLeave && (
               <button className="plain" onClick={onLeave}>
                 Cancel
@@ -181,10 +251,10 @@ export function Conversation({
     )
   return (
     <section
-      className="window conversation"
+      className={'window conversation' + (drag ? ' dragging' : '')}
       onDragOver={(e) => {
         e.preventDefault()
-        if (connected) setDrag(true)
+        if (connected && e.dataTransfer.types.includes('Files')) setDrag(true)
       }}
       onDragLeave={(e) => {
         if (!(e.relatedTarget instanceof Node) || !e.currentTarget.contains(e.relatedTarget))
@@ -198,6 +268,7 @@ export function Conversation({
     >
       <div className="row">
         <h1 role="status">
+          {connected && <DeviceLink state="connected" />}
           {connected ? 'Connected' : status === 'error' ? 'Chat unavailable' : 'Chat ended'}
         </h1>
         {connected && close}
@@ -211,11 +282,16 @@ export function Conversation({
               <span className="sr-only">{m.sender}</span>
               {m.isFile ? (
                 m.sender === 'You' ? (
-                  m.fileName
+                  <>
+                    <bdi>{m.fileName}</bdi>
+                    <small>
+                      {fileSize(m.fileSize ?? 0)} · {m.delivery}
+                    </small>
+                  </>
                 ) : (
                   <a download={m.fileName} href={m.content}>
                     <Download />
-                    {m.fileName}
+                    <bdi>{m.fileName}</bdi>
                   </a>
                 )
               ) : (
@@ -225,7 +301,7 @@ export function Conversation({
           ),
         )}
       </div>
-      {error && <p role="alert">{error}</p>}
+      {connected && error && <p role="alert">{error}</p>}
       {connected ? (
         <form
           onSubmit={(e) => {
@@ -253,7 +329,7 @@ export function Conversation({
             {sending ? <LoaderCircle className="spin" /> : <Paperclip />}
           </button>
           <textarea
-            autoFocus
+            ref={focusMessage}
             rows={1}
             placeholder="Message"
             aria-label="Message"
@@ -282,7 +358,12 @@ export function Conversation({
           </button>
         )
       )}
-      {drag && <div className="overlay">Drop to send</div>}
+      {drag && (
+        <div className="overlay drop-target" role="status">
+          <Parcel />
+          Drop to send
+        </div>
+      )}
     </section>
   )
 }

@@ -1,4 +1,14 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { Wordmark } from './Wordmark'
+import {
+  createContext,
+  useContext,
+  useLayoutEffect,
+  useEffect,
+  useRef,
+  useState,
+  type MouseEventHandler,
+  type ReactNode,
+} from 'react'
 import {
   ArrowLeftRight,
   Download,
@@ -25,15 +35,25 @@ const pages = [
   { name: 'Nearby', path: '/nearby', Icon: Radar },
 ]
 
-export function Shell({
-  children,
-  embedded = false,
-  direct = false,
-}: {
+const InsideFrame = createContext(false)
+
+type ShellProps = {
   children: ReactNode
   embedded?: boolean
   direct?: boolean
-}) {
+}
+
+export function Shell(props: ShellProps) {
+  if (useContext(InsideFrame)) return props.children
+  return <Frame {...props} />
+}
+
+export function Frame({
+  children,
+  embedded = false,
+  direct = false,
+  onNavigate,
+}: ShellProps & { onNavigate?: MouseEventHandler<HTMLDivElement> }) {
   const [night, setNight] = useState(() => {
     try {
       return localStorage.getItem('jendNight') === 'yes'
@@ -41,8 +61,22 @@ export function Shell({
       return false
     }
   })
+  const navigation = useRef<HTMLElement>(null)
   const menu = useRef<HTMLDetailsElement>(null)
   const path = location.pathname === '/receive' ? '/' : location.pathname
+  useLayoutEffect(() => {
+    const nav = navigation.current
+    const selected = nav?.querySelector<HTMLElement>('[aria-current]')
+    if (!nav || !selected || !window.ResizeObserver) return
+    const position = () => {
+      nav.style.setProperty('--pill-x', selected.offsetLeft + 'px')
+      nav.style.setProperty('--pill-width', selected.offsetWidth + 'px')
+    }
+    position()
+    const observer = new ResizeObserver(position)
+    for (const item of nav.children) observer.observe(item)
+    return () => observer.disconnect()
+  }, [path])
   useEffect(() => {
     const dismiss = (e: Event) => {
       if (menu.current && !menu.current.contains(e.target as Node)) menu.current.open = false
@@ -63,21 +97,18 @@ export function Shell({
     }
   }, [])
   return (
-    <div className={'jend' + (night ? ' night' : '') + (embedded ? ' mini' : '')}>
+    <div
+      onClick={onNavigate}
+      className={'jend' + (night ? ' night' : '') + (embedded ? ' mini' : '')}
+    >
       {!embedded && <Landscape night={night} />}
       {!embedded && !direct && (
         <>
           <header className="skybar">
             <a className="brand" href="/" aria-label="JEND home">
-              JEND
-              <svg aria-hidden="true" viewBox="0 0 22 22">
-                <path
-                  fill="currentColor"
-                  d="M4 1h17v17h-4v-9h-2v3h-3v3H9v3H6v3H1v-5h3v-3h3v-3h3V7h3V5H4z"
-                />
-              </svg>
+              <Wordmark dark={night} />
             </a>
-            <nav aria-label="Main">
+            <nav ref={navigation} aria-label="Main">
               {pages.map(({ name, path: to, Icon }) => (
                 <a
                   key={name}
@@ -134,7 +165,18 @@ export function Shell({
           </header>
         </>
       )}
-      <main className="stage">{children}</main>
+      {onNavigate ? (
+        <InsideFrame.Provider value>{children}</InsideFrame.Provider>
+      ) : (
+        <main className="stage">
+          {!embedded && direct && (
+            <div className="direct-brand">
+              <Wordmark dark={night} />
+            </div>
+          )}
+          {children}
+        </main>
+      )}
     </div>
   )
 }

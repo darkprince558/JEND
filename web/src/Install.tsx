@@ -239,11 +239,11 @@ function Setup({
   )
 }
 
-export default function Install() {
+export default function Install({ embedded = false }: { embedded?: boolean }) {
   const [system, setSystem] = useState(computer)
   const [action, setAction] = useState<Action>('Install')
   return (
-    <Shell>
+    <Shell embedded={embedded}>
       <section className="window install">
         <h1 aria-live="polite">{action} JEND CLI</h1>
         <div className="platforms" role="group" aria-label="Computer operating system">

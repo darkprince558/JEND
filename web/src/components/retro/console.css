@@ -1,0 +1,450 @@
+.deck {
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  place-items: center;
+  grid-template-columns: minmax(0, 1fr);
+  min-height: 100dvh;
+  overflow: hidden;
+  background: #0b0b10;
+}
+.light-mode .deck {
+  background: #e1dcec;
+}
+.deck-case {
+  width: min(850px, 100%);
+  height: clamp(370px, 94dvh, 910px);
+  border-radius: 38px;
+  padding: 0 clamp(10px, 3vw, 32px) 26px;
+}
+.deck-focus .deck-case {
+  width: min(1024px, 100%);
+  height: max(370px, 98dvh);
+  padding-bottom: 38px;
+}
+.deck-face,
+.deck-screen {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  z-index: 2;
+}
+.deck button,
+.deck summary {
+  cursor: pointer;
+}
+.deck :focus-visible {
+  outline: 3px solid white;
+  outline-offset: 2px;
+}
+.deck-screen :focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: -3px;
+}
+.deck-header,
+.deck-side,
+.deck-speaker,
+.deck-toolbar,
+.deck-hardware,
+.deck-buttons {
+  display: flex;
+  align-items: center;
+}
+.deck-header {
+  --logo-width: 142px;
+  padding: 0 18px;
+  gap: 15px;
+  height: 72px;
+  flex: none;
+}
+.deck-header .power-led {
+  width: 14px;
+  height: 14px;
+  border-radius: 100%;
+}
+.deck-header .jend-wordmark {
+  filter: drop-shadow(1px 2px 2px #13053280);
+}
+.deck-speaker {
+  gap: 6px;
+  margin-inline: auto;
+}
+.deck-speaker span {
+  width: min(4vw, 44px);
+  height: 9px;
+  border-radius: 8px;
+}
+.deck-side {
+  gap: 1px;
+  padding: 2px;
+  background: #191429e8;
+  border-radius: 28px;
+  box-shadow:
+    inset 1px 2px 5px #000b,
+    0 1px 0 #fff8;
+}
+.deck-side :is(a, button),
+.deck-toggle,
+.deck-hardware button {
+  display: grid;
+  place-items: center;
+}
+.deck-side :is(a, button) {
+  width: 40px;
+  height: 38px;
+  color: #fff;
+  border-radius: 50%;
+}
+.deck-side svg {
+  width: 18px;
+}
+.deck-side :is(a, button):hover {
+  background: #ffffff35;
+}
+.deck-bezel {
+  flex: 1;
+  min-height: 0;
+  padding: 11px;
+  border-radius: 18px;
+}
+.deck-screen {
+  border-radius: 10px;
+  font-family: ui-monospace, Menlo, Consolas, monospace;
+}
+.deck-toolbar {
+  flex: none;
+  border-bottom: 1px solid currentColor;
+  padding: 4px;
+  font:
+    16px JendPixel,
+    monospace;
+}
+.deck-tabs {
+  flex: 1;
+  display: grid;
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+}
+.deck-tabs button {
+  min-height: 38px;
+  text-transform: uppercase;
+}
+.deck-tabs [aria-selected='true'] {
+  background: var(--color-jend-fg);
+  color: var(--color-jend-bg);
+}
+.deck-tabs button[aria-selected='false']:hover,
+.deck-toggle:hover {
+  background: color-mix(in srgb, currentColor 16%, transparent);
+}
+.deck-toggle {
+  width: 38px;
+  align-self: stretch;
+}
+.deck-panel {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  position: relative;
+  overscroll-behavior: contain;
+}
+.deck-panel[hidden] {
+  display: none !important;
+}
+.deck-hardware {
+  position: relative;
+  justify-content: space-between;
+  height: 186px;
+  padding: 32px 26px 0;
+  flex: none;
+}
+.deck-leds {
+  display: flex;
+  position: absolute;
+  top: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  gap: 6px;
+  padding: 6px;
+  border-radius: 6px;
+}
+.deck-leds span {
+  width: 12px;
+  height: 19px;
+  border-radius: 3px;
+  background: #111;
+}
+@keyframes deck-chase {
+  0%,
+  8% {
+    background: #ff003c;
+    box-shadow:
+      0 0 12px #ff003c,
+      inset 0 0 4px white;
+  }
+  9%,
+  100% {
+    background: #111;
+    box-shadow: none;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .deck-leds span {
+    animation: deck-chase 3s steps(1) infinite;
+  }
+  .deck-panel {
+    animation: deck-on 140ms ease-out;
+  }
+  @keyframes deck-on {
+    from {
+      opacity: 0.65;
+    }
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .deck *,
+  .deck *::before,
+  .deck *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+  .deck-leds span:nth-child(6) {
+    background: #ff003c;
+  }
+}
+.deck-pad {
+  display: grid;
+  width: 134px;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  padding: 5px;
+  grid-template: repeat(3, 1fr) / repeat(3, 1fr);
+}
+.deck-pad button {
+  border-radius: 6px;
+}
+.deck-pad button:first-child,
+.deck-pad button:last-child {
+  grid-column: 2;
+}
+.deck-pad button:nth-child(2) {
+  grid-column: 1;
+}
+.deck-hardware button:hover {
+  filter: brightness(1.25);
+}
+.deck-quick {
+  display: grid;
+  grid-template-columns: repeat(4, 42px);
+  gap: 10px;
+  padding: 12px;
+  border-radius: 40px;
+  margin-top: 44px;
+}
+.deck-quick button,
+.deck-buttons button {
+  border-radius: 50%;
+  aspect-ratio: 1;
+}
+.deck-buttons {
+  padding: 18px 14px;
+  gap: 16px;
+  transform: rotate(-14deg);
+  text-align: center;
+  border-radius: 38px;
+}
+.deck-buttons button {
+  width: 49px;
+  font-size: 24px;
+  font-weight: 700;
+}
+.deck-buttons div:last-child {
+  margin-top: 26px;
+}
+.deck-buttons span {
+  font-size: 13px;
+  font-weight: bold;
+  text-shadow: 0 1px 3px black;
+}
+
+/* Keep shared workflows on the LCD palette. Never recolor QR codes or user media. */
+.deck-screen .jend.mini {
+  --ink: var(--color-jend-fg);
+  --accent: var(--ink);
+  --paper: var(--color-jend-bg);
+  --popover: var(--paper);
+  --muted: color-mix(in srgb, var(--ink) 86%, var(--paper));
+  --line: color-mix(in srgb, var(--ink) 42%, var(--paper));
+  --dash: var(--muted);
+  --hover: color-mix(in srgb, var(--ink) 20%, var(--paper));
+  --tint: color-mix(in srgb, var(--ink) 8%, var(--paper));
+  --warning: var(--ink);
+  --warn-bg: var(--hover);
+  font:
+    15px/1.4 ui-monospace,
+    Menlo,
+    Consolas,
+    monospace;
+  letter-spacing: normal;
+}
+.deck-screen .mini .window {
+  width: 100%;
+  max-width: 100%;
+  padding: 14px;
+  border: 0;
+}
+.deck-screen
+  .mini
+  :is(
+    button,
+    a,
+    input,
+    textarea,
+    summary,
+    details,
+    .dropzone,
+    .secondary,
+    .primary,
+    .queue,
+    .pair,
+    .cli-command
+  ) {
+  border-radius: 3px;
+  box-shadow: none;
+  font-family: inherit;
+}
+.deck-screen .mini :is(h1, h2) {
+  font-family: JendPixel, monospace;
+  letter-spacing: 0;
+}
+.deck-screen .mini .primary {
+  color: var(--paper);
+  background: var(--ink);
+}
+.deck-screen .mini .primary:hover:enabled {
+  background: var(--muted);
+}
+.deck-screen .mini .parcel {
+  filter: grayscale(1) sepia(0.5) hue-rotate(60deg);
+  width: 78px;
+}
+.deck-screen .mini .stage {
+  width: 100%;
+  max-width: 100%;
+}
+@media (max-width: 720px) {
+  .deck-case,
+  .deck-focus .deck-case {
+    height: max(370px, 100dvh);
+    border-radius: 26px;
+  }
+  .deck-header {
+    --logo-width: 112px;
+    height: 62px;
+    padding-inline: 28px;
+    gap: 8px;
+  }
+  .deck-speaker span {
+    display: none;
+  }
+  .deck-bezel {
+    padding: 6px;
+    border-radius: 14px;
+  }
+  .deck-tabs {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+  .deck-toolbar {
+    font-size: clamp(12px, 3.8vw, 16px);
+  }
+  .deck-hardware {
+    padding: 28px 8px 0;
+    height: 160px;
+  }
+  .deck-leds {
+    top: 9px;
+    gap: 4px;
+    padding: 4px;
+  }
+  .deck-leds span {
+    width: 9px;
+    height: 12px;
+  }
+  .deck-quick {
+    grid-template-columns: repeat(2, 36px);
+    gap: 4px;
+    padding: 6px;
+    margin-top: 8px;
+    border-radius: 24px;
+  }
+  .deck-pad {
+    width: min(32vw, 120px);
+    padding: 2px;
+  }
+  .deck-buttons {
+    padding: 12px 6px;
+    gap: 6px;
+    border-radius: 28px;
+  }
+  .deck-buttons button {
+    width: min(11vw, 46px);
+  }
+  .deck-buttons div:last-child {
+    margin-top: 14px;
+  }
+  .deck-screen .mini .window {
+    padding: 10px;
+  }
+}
+@media (max-width: 420px) {
+  .deck-header {
+    --logo-width: 90px;
+    gap: 0;
+  }
+  .deck-header .power-led {
+    display: none;
+  }
+  .deck-side :is(a, button) {
+    width: 34px;
+    height: 34px;
+  }
+  .deck-toggle {
+    width: 30px;
+  }
+}
+@media (max-width: 360px) {
+  .deck-quick {
+    display: none;
+  }
+  .deck-hardware {
+    padding-inline: 20px;
+  }
+  .deck-header {
+    --logo-width: 76px;
+  }
+}
+@media (max-height: 620px) {
+  .deck-hardware {
+    display: none;
+  }
+  .deck-case {
+    padding-bottom: 38px;
+  }
+  .deck-header {
+    height: 54px;
+    --logo-width: min(25vw, 104px);
+  }
+  .deck-tabs button {
+    min-height: 32px;
+  }
+}
+.deck-screen .jend.mini .stage:has(> .window) {
+  padding: 0;
+}
+.deck-screen .mini .platforms {
+  border-radius: 4px;
+}
+.deck-screen .mini .platforms button[aria-pressed='true'] {
+  background: var(--ink);
+  color: var(--paper);
+}

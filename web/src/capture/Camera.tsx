@@ -10,7 +10,7 @@ type CameraProps = {
 }
 
 type Facing = 'environment' | 'user'
-type View = 'opening' | 'ready' | 'unavailable'
+type View = 'opening' | 'ready' | 'unavailable' | 'paused'
 
 function stop(stream?: MediaStream) {
   stream?.getTracks().forEach((track) => track.stop())
@@ -72,7 +72,25 @@ export function Camera({ onCapture, onClose, onScan, documentMode }: CameraProps
       setView('unavailable')
     }
 
+    // Navigation can hide this screen without unmounting it. Release the
+    // camera even if permission is still pending, and require an explicit
+    // tap to restart so returning to a draft never activates the camera.
+    const panels = Array.from(
+      document.querySelectorAll('[role="tabpanel"], [data-jend-page]'),
+    ).filter((panel) => panel.contains(player))
+    function pauseIfHidden() {
+      if (disposed || !panels.some((panel) => panel.matches('[hidden], [inert]'))) return
+      disposed = true
+      release()
+      setView('paused')
+    }
+    const visibility = new MutationObserver(pauseIfHidden)
+    for (const panel of panels) {
+      visibility.observe(panel, { attributeFilter: ['hidden', 'inert'] })
+    }
+
     async function open() {
+      pauseIfHidden()
       if (disposed) return
       if (!navigator.mediaDevices?.getUserMedia) return fallback()
       try {
@@ -136,6 +154,7 @@ export function Camera({ onCapture, onClose, onScan, documentMode }: CameraProps
     return () => {
       disposed = true
       active.current = false
+      visibility.disconnect()
       player.removeEventListener('resize', resize)
       window.removeEventListener('pagehide', fallback)
       release()
@@ -166,7 +185,7 @@ export function Camera({ onCapture, onClose, onScan, documentMode }: CameraProps
     setError('')
     onCapture(file)
   }
-  const unavailable = view === 'unavailable'
+  const unavailable = view === 'unavailable' || view === 'paused'
   const canTakePhoto = 'capture' in document.createElement('input')
   return (
     <div className="capture-camera">
@@ -243,8 +262,23 @@ export function Camera({ onCapture, onClose, onScan, documentMode }: CameraProps
       </div>
       {unavailable ? (
         <div className="stack center">
-          <p role="status">Live camera unavailable.</p>
-          {canTakePhoto && (
+          {view === 'paused' ? (
+            <button
+              type="button"
+              className="primary"
+              onClick={() => {
+                setView('opening')
+                setOtherLens(undefined)
+                setLens({ ...lens })
+              }}
+            >
+              <CameraIcon />
+              Resume camera
+            </button>
+          ) : (
+            <p role="status">Live camera unavailable.</p>
+          )}
+          {view !== 'paused' && canTakePhoto && (
             <button type="button" className="primary" onClick={() => native.current?.click()}>
               <CameraIcon />
               Use device camera
@@ -252,7 +286,7 @@ export function Camera({ onCapture, onClose, onScan, documentMode }: CameraProps
           )}
           <button
             type="button"
-            className={canTakePhoto ? 'secondary' : 'primary'}
+            className={canTakePhoto || view === 'paused' ? 'secondary' : 'primary'}
             onClick={() => gallery.current?.click()}
           >
             <Image />

@@ -8,6 +8,27 @@ export interface SignalingMessage {
   payload: RTCSessionDescriptionInit | RTCIceCandidateInit
 }
 
+function signalingOptions() {
+  const env = import.meta.env
+  const local = ['localhost', '127.0.0.1', '[::1]'].includes(window.location.hostname)
+  const preview =
+    typeof document !== 'undefined' &&
+    window.location.protocol === 'http:' &&
+    document.querySelector('meta[name="jend-local-phone"]')
+  const wsUrl =
+    env?.VITE_SIGNAL_URL ||
+    (preview
+      ? 'ws://' + window.location.host + '/ws'
+      : local
+        ? 'ws://127.0.0.1:8080/ws'
+        : 'wss://' + window.location.host + '/api/ws')
+  return { env, local, preview, wsUrl }
+}
+
+export function signalingURL() {
+  return signalingOptions().wsUrl
+}
+
 export class JendWebRTC {
   private peerConnection: RTCPeerConnection
   public dataChannel: RTCDataChannel | null = null
@@ -96,19 +117,7 @@ export class JendWebRTC {
     this.roomCode = roomCode
     this.isInitiator = isSender
 
-    const env = import.meta.env
-    const local = ['localhost', '127.0.0.1', '[::1]'].includes(window.location.hostname)
-    const preview =
-      typeof document !== 'undefined' &&
-      window.location.protocol === 'http:' &&
-      document.querySelector('meta[name="jend-local-phone"]')
-    const wsUrl =
-      env?.VITE_SIGNAL_URL ||
-      (preview
-        ? 'ws://' + window.location.host + '/ws'
-        : local
-          ? 'ws://127.0.0.1:8080/ws'
-          : 'wss://' + window.location.host + '/api/ws')
+    const { env, local, preview, wsUrl } = signalingOptions()
     const endpoint =
       env?.VITE_TURN_AUTH_URL ||
       (!env?.VITE_SIGNAL_URL && !local && !preview && window.location.protocol === 'https:'
@@ -350,6 +359,7 @@ export class JendWebRTC {
     progress: (n: number) => void,
     disk?: { permit(end: number): Promise<void>; queued(end: number): void },
     activity?: () => void,
+    chatReceipt?: string,
   ) {
     if (!this.dataChannel) throw Error('Peer disconnected.')
     const channel = this.dataChannel
@@ -394,7 +404,7 @@ export class JendWebRTC {
     const totalChunks = Math.ceil(file.size / frameSize)
     if (!disk)
       channel.send(
-        JSON.stringify({ type: 'file-meta', name: file.name, size: file.size, totalChunks }),
+        JSON.stringify({ type: 'file-meta', name: file.name, size: file.size, totalChunks, chatReceipt }),
       )
     let last = 0
     // One bounded read supplies up to 32 wire frames without copying each slice.

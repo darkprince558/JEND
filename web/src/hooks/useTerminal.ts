@@ -1,155 +1,129 @@
-import { makeWebCode, receiveArgument } from '../lib/transferCode';
-import { receiveOne, saveIncoming } from '../lib/incomingTransfer';
-import React, { useState, useEffect, useCallback, useRef } from 'react';
-import { JendWebRTC } from '../lib/webrtc';
-import { generate3WordCode } from '../lib/petname';
+import { useState } from 'react'
+import { roomInput } from '../lib/transferCode.ts'
+import type { Tab } from '../components/retro/tabs'
 
-export interface TerminalEntry {
-  command: string;
-  output: string | React.ReactNode;
+export type Navigate = (tab: Tab, code?: string) => void
+
+type TerminalAction =
+  | { tab: Tab; code?: string; command: string }
+  | { command: string; feedback: string }
+  | { command: 'clear' }
+
+const help = [
+  'send         Files or text',
+  'receive CODE Get a file',
+  'chat [CODE]  Start or join',
+  'qr           Pair a phone',
+  'install      Get the CLI',
+  'guide        Quick start',
+  'system       About JEND',
+  'clear        Clear history',
+  'exit         JEND home',
+].join('\n')
+
+const unknown = { command: '', feedback: 'Unknown command. Type help for commands.' }
+
+// Keep parsing separate from navigation. Never put a pasted code, path,
+// message or URL in command history, and never open a link from user input.
+export function terminalAction(line: string, origin: string): TerminalAction {
+  const input = line.trim()
+  if (!input || /[\r\n]/.test(input)) return unknown
+  const prefixed = /^jend(?:\s|$)/i.test(input)
+  const command = prefixed ? input.replace(/^jend\s*/i, '') : input
+  const first = command.split(/\s/, 1)[0]
+  const verb = first.toLowerCase()
+  const argument = command.slice(first.length).trim()
+  if (['receive', 'recv', 'chat', 'connect'].includes(verb)) {
+    const chat = verb === 'chat' || verb === 'connect'
+    const tab = chat ? 'CONNECT' : 'RECV'
+    const name = chat ? 'chat' : 'receive'
+    if (!argument) return { tab, command: name }
+    const code = !/\s/.test(argument) && roomInput(argument, chat ? '/connect' : '/receive', origin)
+    if (code) return { tab, command: name, code }
+    return {
+      command: '',
+      feedback: chat
+        ? 'Enter a chat code or JEND chat link.'
+        : 'Enter a transfer code or JEND transfer link.',
+    }
+  }
+  if (verb === 'send') {
+    if (argument && argument !== '--web')
+      return { command: '', feedback: 'Type send, then choose files or text in the browser.' }
+    return { tab: 'SEND', command: 'send' }
+  }
+  if (argument) return unknown
+  switch (verb) {
+    case '':
+    case '?':
+    case '-h':
+    case '--help':
+    case 'help':
+      return { command: 'help', feedback: help }
+    case 'clear':
+    case 'cls':
+      return { command: 'clear' }
+    case 'qr':
+    case 'phone':
+      return { command: 'qr', tab: 'QR' }
+    case 'guide':
+      return { command: 'guide', tab: 'GUIDE' }
+    case 'cli':
+    case 'install':
+      return { command: 'install', tab: 'INSTALL' }
+    case 'status':
+    case 'system':
+      return { command: 'system', tab: 'SYSTEM' }
+    case 'exit':
+    case 'quit':
+      return { command: 'exit', feedback: 'Leave the console?' }
+  }
+  if (!prefixed) {
+    const receive = roomInput(input, '/receive', origin)
+    if (receive) return { command: 'receive', tab: 'RECV', code: receive }
+    const chat = roomInput(input, '/connect', origin)
+    if (chat) return { command: 'chat', tab: 'CONNECT', code: chat }
+  }
+  return unknown
 }
 
-export function useTerminal() {
-  const [history, setHistory] = useState<TerminalEntry[]>([]);
-  const [isProcessing, setIsProcessing] = useState(false);
-  const webrtcRef = useRef<JendWebRTC | null>(null);
+type Entry = { command: string; feedback?: string }
 
-  useEffect(() => () => webrtcRef.current?.disconnect(), []);
-  const clear = useCallback(() => {
-    setHistory([]);
-  }, []);
+export function useTerminal(onNavigate: Navigate) {
+  const [history, setHistory] = useState<Entry[]>([])
+  const [command, setCommand] = useState('')
+  const [cursor, setCursor] = useState<number>()
+  const [draft, setDraft] = useState('')
 
-  const printRaw = useCallback((output: string | React.ReactNode) => {
-    setHistory(prev => [...prev, { command: '', output }]);
-  }, []);
+  function edit(value: string) {
+    setCommand(value)
+    setCursor(undefined)
+    setDraft('')
+  }
 
-  const executeCommand = useCallback(async (commandLine: string, mode: 'WEB' | 'CLI' = 'WEB') => {
-    if (!commandLine.trim()) return;
+  function recall(direction: -1 | 1) {
+    if (cursor === undefined && direction === 1) return
+    const entries = history.filter((entry) => entry.command)
+    if (!entries.length) return
+    if (cursor === undefined) setDraft(command)
+    const index = Math.max(0, (cursor ?? entries.length) + direction)
+    if (index === entries.length) return edit(draft)
+    setCursor(index)
+    setCommand(entries[index].command)
+  }
 
-    setIsProcessing(true);
-    const cmd = commandLine.trim().toLowerCase();
-    let output: string | React.ReactNode = '';
-
-    const triggerFilePicker = (): Promise<File | null> => {
-      return new Promise((resolve) => {
-        const input = document.createElement('input');
-        input.type = 'file';
-        input.onchange = (e) => {
-          const file = (e.target as HTMLInputElement).files?.[0];
-          resolve(file || null);
-          input.remove();
-        };
-        input.oncancel = () => resolve(null);
-        input.click();
-      });
-    };
-
-    // If there's an active WebRTC session, allow them to 'exit'
-    if (webrtcRef.current && cmd === 'exit') {
-      webrtcRef.current.disconnect();
-      webrtcRef.current = null;
-      printRaw('Connection terminated.');
-      setIsProcessing(false);
-      return true;
+  function execute(value: string) {
+    if (!value.trim()) return
+    const action = terminalAction(value, location.origin)
+    edit('')
+    if (action.command === 'clear') return setHistory([])
+    const entry = {
+      command: action.command,
+      feedback: 'feedback' in action ? action.feedback : undefined,
     }
+    setHistory((items) => [...items.slice(-39), entry])
+    if ('tab' in action) onNavigate(action.tab, action.code)
+  }
 
-    switch (cmd) {
-      case 'clear':
-        clear();
-        setIsProcessing(false);
-        return true;
-      case 'help':
-        output = 'JEND - Modern P2P File Transfer\n\nUsage:\n  jend [command]\n\nAvailable Commands:\n  send    Send a file or directory\n  receive Receive a file using a code\n  clear   Clear terminal output\n  exit    Close active connection\n  help    Show this message\n\nShortcuts:\n  Use physical D-Pad to navigate menus.\n  Press (A) to Send, (B) to Receive.';
-        break;
-      case 'jend':
-      case 'jend --help':
-        output = 'JEND - Modern P2P File Transfer\n\nUsage:\n  jend [command]\n\nAvailable Commands:\n  send    Send a file or directory\n  receive Receive a file using a code\n  exit    Close active connection\n\nFlags:\n  -h, --help   help for jend';
-        break;
-      default:
-        // Parse `jend send <file>` or just `jend send`
-        // We'll simulate file passing by just using a random string for now if they type 'jend send'
-        if (cmd.startsWith('jend send')) {
-          output = `Waiting for file selection...\n`;
-          setHistory(prev => [...prev, { command: commandLine, output }]);
-
-          const file = await triggerFilePicker();
-          if (!file) {
-            printRaw(`\x1b[31m[error]\x1b[0m File selection cancelled.`);
-            setIsProcessing(false);
-            return true;
-          }
-
-          printRaw(`Selected: ${file.name} (${(file.size / 1024).toFixed(2)} KB)`);
-
-          // Generate a 6 character alphanumeric code
-
-          const rtc = new JendWebRTC();
-          webrtcRef.current = rtc;
-
-          rtc.onSignalDebug = (msg ) => printRaw(`\x1b[90m[debug]\x1b[0m ${msg}`);
-          rtc.onError = (err ) => printRaw(`\x1b[31m[error]\x1b[0m ${err}`);
-          rtc.onDataChannelOpen = async () => {
-             printRaw(`\x1b[32m[success]\x1b[0m Connected to receiver! Starting transfer...`);
-
-             try { await rtc.sendFile(file, () => {}); printRaw('Data sent. Waiting for browser receipt.'); }
-             catch { printRaw('Transfer interrupted. Check both devices.'); }
-          };
-          rtc.onMessageReceived = data => {
-            if (typeof data !== 'string') return;
-            try {
-              const msg = JSON.parse(data);
-              if (msg.type === 'received' && msg.size === file.size) printRaw('Received in the other browser.');
-            } catch { printRaw('Unknown response.'); }
-          };
-          try {
-            printRaw(`Connecting to signaling server...`);
-            const code = mode === 'CLI' ? generate3WordCode() : makeWebCode();
-            await rtc.connectSignalingServer(code, true);
-
-            printRaw(`Waiting for receiver... (Code: \x1b[32m${code}\x1b[0m)`);
-            await rtc.startAsSender();
-          } catch (e ) {
-            printRaw(`\x1b[31m[error]\x1b[0m ${e instanceof Error ? e.message : 'Connection failed'}`);
-          }
-
-          setIsProcessing(false);
-          return true;
-
-        }
-        else if (cmd.startsWith('jend receive')) {
-           const code = receiveArgument(commandLine);
-           if (!code) {
-             output = `Error: Missing or invalid code argument for 'receive'.\nUsage: jend receive <code>`;
-           } else {
-             output = `Connecting to sender using code '\x1b[32m${code}\x1b[0m'...\n`;
-             setHistory(prev => [...prev, { command: commandLine, output }]);
-
-             const rtc = new JendWebRTC();
-             webrtcRef.current = rtc;
-
-             rtc.onSignalDebug = (msg ) => printRaw(`\x1b[90m[debug]\x1b[0m ${msg}`);
-             rtc.onError = (err ) => printRaw(`\x1b[31m[error]\x1b[0m ${err}`);
-             receiveOne(rtc, () => {}, item => {
-               printRaw(React.createElement('button', { className: 'btn-pixel', onClick: () => saveIncoming(item) }, 'Save ' + item.name));
-             }, printRaw, size => rtc.sendData(JSON.stringify({type:'received',size})));
-             try {
-                await rtc.connectSignalingServer(code, false);
-             } catch (e ) {
-                printRaw(`\x1b[31m[error]\x1b[0m ${e instanceof Error ? e.message : 'Connection failed'}`);
-             }
-
-             setIsProcessing(false);
-             return true;
-           }
-        } else {
-          output = `Command not found: ${commandLine.split(' ')[0]}\nType 'help' for a list of commands.`;
-        }
-    }
-
-    setHistory(prev => [...prev, { command: commandLine, output }]);
-    setIsProcessing(false);
-    return true;
-  }, [clear, printRaw]);
-
-  return { history, isProcessing, executeCommand, clear, printRaw };
+  return { command, edit, execute, history, recall }
 }
