@@ -1,28 +1,249 @@
 .photo-preview {
   display: grid;
-  grid-template-columns: minmax(0, 1fr);
   gap: 12px;
   justify-items: center;
+  min-width: 0;
 }
-.photo-preview img {
-  max-width: 100%;
-  max-height: clamp(120px, 30svh, 320px);
-  object-fit: contain;
-  border-radius: 14px;
+.jend .photo-open {
+  position: relative;
+  width: 100%;
+  display: grid;
+  place-items: center;
+  cursor: zoom-in;
+  overflow: hidden;
+  border-radius: 16px;
   background: var(--tint);
-  box-shadow: 0 0 0 1px var(--line);
+  border: 1px solid var(--line);
+  padding: 0;
+}
+.jend .photo-open img {
+  display: block;
+  max-width: 100%;
+  max-height: clamp(180px, 36svh, 370px);
+  object-fit: contain;
   image-orientation: from-image;
 }
-.photo-preview img[draggable='true'] {
+.jend .photo-open span {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  position: absolute;
+  right: 10px;
+  bottom: 10px;
+  color: white;
+  background: #18152fce;
+  padding: 8px 12px;
+  border-radius: 24px;
+  font-size: 13px;
+  box-shadow: 0 1px 4px #0003;
+  backdrop-filter: blur(10px);
+}
+.jend .photo-open:hover span {
+  background: #6030d6;
+}
+.jend .photo-open svg.lucide {
+  width: 15px;
+  height: 15px;
+}
+.received-basic,
+.received-media .photo-preview {
+  display: contents;
+}
+.received-media {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  min-width: 0;
+  align-items: center;
+}
+.received-media > *,
+.received-media .photo-preview > * {
+  grid-column: 1/-1;
+  order: 4;
+}
+.received-media .photo-preview .photo-open {
+  order: 0;
+}
+.received-media .receipt-name {
+  order: 1;
+  overflow-wrap: anywhere;
+  font-size: 14px;
+}
+.received-media .receipt-save {
+  order: 2;
+}
+.received-media:has(.photo-copy) .receipt-save {
+  grid-column: 1;
+}
+.received-media .photo-preview .photo-copy {
+  grid-column: 2;
+  order: 3;
+}
+.received-media .photo-copy,
+.received-media .receipt-save {
+  min-width: 0;
+  font-size: 15px;
+  white-space: nowrap;
+  padding-inline: 6px;
+}
+.received-media .photo-copy svg,
+.received-media .receipt-save svg {
+  width: 17px;
+}
+.window .received-media button.plain {
+  font-size: 14px;
+  min-height: 40px;
+}
+@media (min-width: 360px) {
+  .received-media .extract:has(> button:only-child):has(~ .receipt-share) {
+    grid-column: 1;
+  }
+  .received-media .extract:has(> button:only-child) ~ .receipt-share {
+    grid-column: 2;
+  }
+  .window .received-media button.plain {
+    padding-inline: 2px;
+    gap: 5px;
+  }
+}
+.window .stack:has(> .received-media) {
+  gap: 12px;
+}
+@media (min-width: 820px) {
+  .jend:not(.mini) .window[aria-label='Transfer']:has(.received-media .photo-open) {
+    width: min(920px, 100%);
+    padding: 20px;
+  }
+  .window[aria-label='Transfer'] .stack.center:has(> .received-media .photo-open) {
+    position: relative;
+    justify-content: center;
+    min-height: clamp(390px, 64svh, 670px);
+    padding: 12px 8px 12px 57%;
+  }
+  .jend.mini .window[aria-label='Transfer'] .stack.center:has(> .received-media .photo-open) {
+    padding: 0;
+    min-height: 0;
+  }
+  .jend:not(.mini) .window[aria-label='Transfer'] .received-media .photo-open {
+    position: absolute;
+    left: 0;
+    top: 0;
+    bottom: 0;
+    width: 54%;
+  }
+  .jend:not(.mini) .window[aria-label='Transfer'] .received-media .photo-open img {
+    width: 100%;
+    height: 100%;
+    max-height: clamp(390px, 64svh, 670px);
+  }
+}
+@media (max-width: 380px) {
+  .window .received-media .receipt-save,
+  .window .received-media .photo-copy {
+    font-size: 14px;
+    gap: 5px;
+    padding-inline: 4px;
+  }
+}
+html:has(.image-viewer[open]) {
+  overflow: hidden;
+}
+.jend dialog.image-viewer {
+  position: fixed;
+  inset: 0;
+  margin: 0;
+  padding: 0;
+  border: none;
+  background: #100f19;
+  color: #fff;
+  width: 100vw;
+  max-width: none;
+  height: 100dvh;
+  max-height: none;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  gap: 0;
+  text-align: left;
+  overflow: hidden;
+}
+.jend dialog.image-viewer:focus {
+  outline: none;
+}
+.jend dialog.image-viewer[open] {
+  display: grid;
+}
+.image-viewer::backdrop {
+  background: #100f19;
+}
+.image-viewer header,
+.image-viewer footer {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.image-viewer header {
+  padding: max(10px, env(safe-area-inset-top)) 16px 10px 20px;
+}
+.image-viewer header div {
+  flex: 1;
+  min-width: 0;
+}
+.image-viewer header bdi {
+  font-weight: 560;
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.window .image-viewer header small {
+  font-size: 13px;
+  color: #bbb6d1;
+}
+.image-viewer footer {
+  justify-self: center;
+  max-width: 98vw;
+  margin: 10px auto max(14px, env(safe-area-inset-bottom));
+  background: #282437;
+  padding: 4px;
+  border-radius: 30px;
+  gap: 1px;
+}
+.jend .image-viewer button {
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 11px;
+  border-radius: 26px;
+  color: white;
+  gap: 5px;
+  font-size: 14px;
+}
+.jend .image-viewer button:hover:enabled {
+  background: #48405e;
+}
+.image-viewer output {
+  text-align: center;
+  min-width: 54px;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.viewer-frame {
+  display: grid;
+  place-items: center;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  overflow: hidden;
+  touch-action: none;
+  user-select: none;
   cursor: grab;
 }
-.photo-preview img[draggable='true']:active {
+.viewer-frame[data-dragging='true'] {
   cursor: grabbing;
 }
-.photo-preview button {
-  width: 100%;
-}
-.jend .photo-preview button svg.spin {
-  width: 18px;
-  height: 18px;
+.jend .viewer-frame img {
+  max-width: none;
+  max-height: none;
+  object-fit: contain;
+  pointer-events: none;
+  animation: none;
+  transition: none;
+  will-change: transform;
 }

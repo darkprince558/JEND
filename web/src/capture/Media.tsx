@@ -53,7 +53,7 @@ export function ReceivedItem({
   // Classify locally. Never fetch, preview or automatically visit a received URL.
   const link = !!item.text && /^https?:\/\/[^\s]+$/i.test(item.text) && URL.canParse?.(item.text)
   return (
-    <>
+    <div className={photo ? 'received-media' : 'received-basic'}>
       {item.text !== undefined ? (
         <>
           <pre>{item.text}</pre>
@@ -67,7 +67,7 @@ export function ReceivedItem({
       ) : (
         <>
           {photo && <Photo file={file} copy onCopied={onSaved} />}
-          <p>
+          <p className="receipt-name">
             {item.name} ·{' '}
             {file.size < 1024
               ? file.size + ' B'
@@ -100,7 +100,7 @@ export function ReceivedItem({
         </>
       )}
       <button
-        className={item.text === undefined && !photo ? 'primary' : 'secondary'}
+        className={item.text === undefined ? 'primary receipt-save' : 'secondary receipt-save'}
         onClick={() => {
           saveIncoming(item)
           onSaved()
@@ -109,7 +109,7 @@ export function ReceivedItem({
         <Download />
         Save file
       </button>
-      <ShareFile {...item} />
-    </>
+      <ShareFile {...item} compact={photo} />
+    </div>
   )
 }

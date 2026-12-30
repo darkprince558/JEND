@@ -1,6 +1,14 @@
 import { useState } from 'react'
 import { Share2 } from 'lucide-react'
-export function ShareFile({ name, blob }: { name: string; blob: Blob }) {
+export function ShareFile({
+  name,
+  blob,
+  compact,
+}: {
+  name: string
+  blob: Blob
+  compact?: boolean
+}) {
   const [failed, fail] = useState(false)
   if (!navigator.canShare || !navigator.share) return null
   const file = new File([blob], name, { type: blob.type || 'application/octet-stream' })
@@ -9,7 +17,7 @@ export function ShareFile({ name, blob }: { name: string; blob: Blob }) {
     <>
       <button
         type="button"
-        className="plain"
+        className={compact ? 'plain receipt-share' : 'plain'}
         onClick={async () => {
           try {
             fail(false)
@@ -19,7 +27,7 @@ export function ShareFile({ name, blob }: { name: string; blob: Blob }) {
           }
         }}
       >
-        <Share2 size={18} /> Share or save to another app
+        <Share2 size={18} /> {compact ? 'Share' : 'Share or save to another app'}
       </button>
       {failed && <p role="alert">Sharing is unavailable. Save the file instead.</p>}
     </>
