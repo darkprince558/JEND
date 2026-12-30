@@ -14,9 +14,9 @@ export function QuickStart() {
             <ChevronDown />
           </summary>
           <p>
-            Use <a href="/connect">Chat</a> for relay-only conversations or{' '}
-            <a href="/tunnel">Tunnel</a> for file sharing with direct connections. Tunnel can reveal
-            your IP to peers. Messages, filenames and file contents can identify you in either room.
+            Use <a href="/connect">Chat</a> for conversations or <a href="/tunnel">Tunnel</a> for
+            file sharing. Both require a relay. Compare each guest alias with your invitee before
+            approving. Messages, filenames and file contents can still identify you.
           </p>
           <p>
             Invite up to seven others within 4½ minutes. Choose Everyone or a guest, then type or
@@ -33,8 +33,9 @@ export function QuickStart() {
             <ChevronDown />
           </summary>
           <p>
-            Open <a href="/receive">Receive</a> on your laptop. Scan the QR with your phone.
-            Choose <b>Upload photo</b>, <b>Files</b>, <b>Camera</b>, <b>Scan document</b> or <b>Text</b> for a note or link. Tap <b>Send</b>. Select <b>Copy image</b> on your laptop to paste it
+            Open <a href="/receive">Receive</a> on your laptop. Scan the QR with your phone. Choose{' '}
+            <b>Upload photo</b>, <b>Files</b>, <b>Camera</b>, <b>Scan document</b> or <b>Text</b>{' '}
+            for a note or link. Tap <b>Send</b>. Select <b>Copy image</b> on your laptop to paste it
             into another app.
           </p>
           <p>
@@ -63,6 +64,12 @@ export function QuickStart() {
             Choose files, a folder or text, then select <b>Get code</b>. On the other device, scan
             the QR code or open <a href="/receive">Receive</a> and paste the code. Keep both tabs
             open until the transfer finishes.
+          </p>
+          <p>
+            Open <b>Options</b> to set a size limit or choose a connection. On Send, set up to ten
+            shares and give each recipient a fresh code. Choose <b>File options</b> after adding
+            files to rename, zip or convert supported photos. On Receive, choose which items to
+            accept. These preferences last until you reload.
           </p>
           <p>
             Choose <b>Save file</b> or <b>Copy text</b> on the receiving device. Only open files you
