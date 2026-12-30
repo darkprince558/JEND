@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
-import { EventEmitter, once } from 'node:events'
+import { EventEmitter, on, once } from 'node:events'
 import { WebSocket } from 'ws'
 import { admissionMs, attachTunnel, chatDescription } from '../server/tunnel.js'
 
@@ -48,6 +48,7 @@ test('a later arrival cannot extend the window for admitting new peers', (t) => 
   t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 1 })
   const rooms = new Map()
   class Socket extends EventEmitter {
+    readyState = 1
     send(data) {
       this.frame = JSON.parse(data)
     }
@@ -58,7 +59,7 @@ test('a later arrival cannot extend the window for admitting new peers', (t) => 
   }
   function enter(intent) {
     const s = new Socket()
-    attachTunnel(rooms, s, { room: 'room', mode: 'tunnel', intent })
+    attachTunnel(rooms, s, { room: 'room', mode: 'tunnel', intent, approval: true })
     return s
   }
   const a = enter('create')
@@ -69,6 +70,49 @@ test('a later arrival cannot extend the window for admitting new peers', (t) => 
   assert.equal(a.code, 1000)
   assert.equal(b.code, 1000)
   assert.equal(enter('join').code, 4004)
+  assert.equal(rooms.size, 0)
+})
+
+test('host recovery needs an admitted peer and expires after 30 seconds', (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 1 })
+  const rooms = new Map()
+  function enter(intent, hostToken) {
+    const socket = Object.assign(new EventEmitter(), {
+      readyState: 1,
+      send(data) {
+        this.frame = JSON.parse(data)
+      },
+      close(code) {
+        this.readyState = 3
+        this.code = code
+        this.emit('close')
+      },
+    })
+    socket.decide = attachTunnel(rooms, socket, {
+      room: 'test',
+      mode: 'group-chat',
+      intent,
+      approval: true,
+      hostToken,
+    })
+    return socket
+  }
+  const host = enter('create')
+  const token = host.frame.hostToken
+  assert.equal(enter('join', token).code, 4004)
+  const guest = enter('join')
+  host.decide(guest.frame.id, { type: 'approve' })
+  host.close(1000)
+  t.mock.timers.tick(29999)
+  const recovered = enter('join', token)
+  assert.equal(recovered.frame.expiresInMs, admissionMs - 29999)
+  assert.equal(recovered.frame.type, 'members')
+  const rotated = recovered.frame.hostToken
+  recovered.close(1000)
+  t.mock.timers.tick(30000)
+  assert.equal(enter('join', rotated).code, 4004)
+  assert.equal(guest.readyState, 1)
+  guest.close(1000)
   assert.equal(rooms.size, 0)
 })
 
@@ -97,27 +141,99 @@ for (const shared of [false, true]) {
         await once(s, 'listening')
       }
       const room = randomBytes(10).toString('hex')
-      async function join(mode, intent = 'join', rejected = 0, key = room) {
+      async function join(mode, intent = 'join', rejected = 0, extra = {}) {
         const s = servers[clients.length % servers.length]
         const c = new WebSocket('ws://127.0.0.1:' + s.address().port + '/api/ws')
         clients.push(c)
         await once(c, 'open')
-        const reply = once(c, rejected ? 'close' : 'message')
-        c.send(JSON.stringify({ type: 'join', mode, intent, room: key }))
-        const [response] = await reply
-        if (rejected) return assert.equal(response, rejected)
-        const frame = JSON.parse(response)
-        assert.equal(frame.type, 'members')
+        const messages = on(c, 'message')
+        const next = async (type) => {
+          const frame = JSON.parse((await messages.next()).value[0])
+          assert.equal(frame.type, type)
+          return frame
+        }
+        const reply = rejected
+          ? once(c, 'close')
+          : next(intent === 'create' || extra.hostToken ? 'members' : 'pending')
+        c.send(JSON.stringify({ type: 'join', mode, intent, room, approval: true, ...extra }))
+        if (rejected) return assert.equal((await reply)[0], rejected)
+        const frame = await reply
         assert.ok(frame.expiresInMs > 0 && frame.expiresInMs <= admissionMs)
         assert.match(frame.id, /^[0-9a-f-]{36}$/)
-        return { ...frame, c }
+        if (frame.type === 'members') {
+          assert.equal(frame.approval, true)
+          assert.match(frame.hostToken, /^[0-9a-f]{64}$/)
+        } else {
+          assert.equal(frame.hostToken, undefined)
+          assert.equal(frame.peers, undefined)
+        }
+        return { ...frame, c, next }
       }
-      await join('tunnel', 'create', 1008, 'short')
+      const decide = (host, to, type = 'approve') => host.c.send(JSON.stringify({ type, to, room }))
+      const send = (from, to, sdp = description) =>
+        from.c.send(
+          JSON.stringify({
+            type: 'offer',
+            room,
+            to: to.id,
+            from: 'spoof',
+            username: 'private',
+            sdp,
+          }),
+        )
+      const approve = async (host, guest) => {
+        decide(host, guest.id)
+        const frame = await guest.next('members')
+        assert.equal(frame.id, guest.id)
+        assert.equal(frame.hostToken, undefined)
+        assert.equal(frame.approval, true)
+        assert.ok(frame.expiresInMs <= guest.expiresInMs)
+        assert.equal((await host.next('withdraw')).id, guest.id)
+        return { ...guest, ...frame }
+      }
+      const request = async (host, mode) => {
+        const guest = await join(mode)
+        assert.deepEqual(await host.next('request'), { type: 'request', id: guest.id })
+        return guest
+      }
+      await join('tunnel', 'create', 1008, { room: 'short' })
+      await join('tunnel', 'create', 4012, { approval: undefined })
       const a = await join('tunnel', 'create')
       await join('tunnel', 'create', 4009)
       await join('group-chat', 'join', 4004)
+      await join('tunnel', 'join', 4012, { approval: false })
+      const declined = await request(a, 'tunnel')
+      const denied = once(declined.c, 'close')
+      decide(a, declined.id, 'deny')
+      assert.equal((await denied)[0], 4010)
+      assert.equal((await a.next('withdraw')).id, declined.id)
+      const withdrawn = await request(a, 'tunnel')
+      withdrawn.c.close()
+      assert.equal((await a.next('withdraw')).id, withdrawn.id)
+      decide(a, withdrawn.id)
+      const premature = await request(a, 'tunnel')
+      const blocked = once(premature.c, 'close')
+      send(premature, a)
+      assert.equal((await blocked)[0], 1008)
+      assert.equal((await a.next('withdraw')).id, premature.id)
       const newcomers = await Promise.all(Array.from({ length: 7 }, () => join('tunnel')))
-      const members = [a, ...newcomers].sort((a, b) => a.peers.length - b.peers.length)
+      const notices = await Promise.all(newcomers.map(() => a.next('request')))
+      assert.deepEqual(notices.map((n) => n.id).sort(), newcomers.map((n) => n.id).sort())
+      await join('tunnel', 'join', 4008)
+      // A pending participant can neither send nor receive signaling.
+      send(a, newcomers[0])
+      for (const guest of newcomers) decide(a, guest.id)
+      const approved = await Promise.all(
+        newcomers.map(async (guest) => {
+          const frame = await guest.next('members')
+          assert.equal(frame.id, guest.id)
+          assert.equal(frame.approval, true)
+          assert.equal(frame.hostToken, undefined)
+          return { ...guest, ...frame }
+        }),
+      )
+      for (const guest of newcomers) assert.equal((await a.next('withdraw')).id, guest.id)
+      const members = [a, ...approved].sort((a, b) => a.peers.length - b.peers.length)
       assert.equal(new Set(members.map((m) => m.id.slice(0, 6))).size, 8)
       for (const [index, member] of members.entries())
         assert.deepEqual(
@@ -129,37 +245,53 @@ for (const shared of [false, true]) {
         )
       await join('tunnel', 'join', 4008)
       const x = await join('group-chat', 'create')
-      const y = await join('group-chat')
+      const y = await approve(x, await request(x, 'group-chat'))
       assert.deepEqual(x.peers, [])
       assert.deepEqual(y.peers, [x.id])
-      const send = (from, to, sdp) =>
-        from.c.send(
-          JSON.stringify({
-            type: 'offer',
-            room,
-            to: to.id,
-            from: 'spoof',
-            username: 'private',
-            sdp,
-          }),
-        )
-      const delivered = once(x.c, 'message')
-      send(a, x, description)
-      send(y, x, description)
-      const response = JSON.parse((await delivered)[0])
-      assert.deepEqual(response, { type: 'offer', sdp: chatDescription(description), from: y.id })
-      const rejected = once(y.c, 'close')
-      send(y, x, description.replace('typ relay', 'typ host'))
-      assert.equal((await rejected)[0], 1008)
+      send(a, x)
+      send(y, x)
+      assert.deepEqual(await x.next('offer'), {
+        type: 'offer',
+        sdp: chatDescription(description),
+        from: y.id,
+      })
       const b = members[1]
-      const left = once(b.c, 'close')
-      b.c.close()
-      await left
-      const c = members[2]
-      const signal = once(a.c, 'message')
-      const direct = description.replace('typ relay', 'typ host')
-      send(c, a, direct)
-      assert.deepEqual(JSON.parse((await signal)[0]), { type: 'offer', sdp: direct, from: c.id })
+      send(b, a)
+      assert.deepEqual(await a.next('offer'), {
+        type: 'offer',
+        sdp: chatDescription(description),
+        from: b.id,
+      })
+      for (const [guest, host] of [
+        [y, x],
+        [b, a],
+      ]) {
+        const rejected = once(guest.c, 'close')
+        send(guest, host, description.replace('typ relay', 'typ host'))
+        assert.equal((await rejected)[0], 1008)
+      }
+      const guest = await approve(x, await request(x, 'group-chat'))
+      const joiner = await request(x, 'group-chat')
+      const unauthorized = once(guest.c, 'close')
+      decide(guest, joiner.id)
+      assert.equal((await unauthorized)[0], 1008)
+      const admitted = await approve(x, joiner)
+      const waiting = await request(x, 'group-chat')
+      const ended = once(waiting.c, 'close')
+      x.c.close()
+      assert.equal((await ended)[0], 4004)
+      await join('group-chat', 'join', 4004)
+      await join('group-chat', 'join', 4004, { hostToken: '0'.repeat(64) })
+      const resumed = await join('group-chat', 'join', 0, { hostToken: x.hostToken })
+      assert.notEqual(resumed.hostToken, x.hostToken)
+      assert.deepEqual(resumed.peers, [admitted.id])
+      assert.ok(resumed.expiresInMs <= x.expiresInMs)
+      await join('group-chat', 'join', 4004, { hostToken: x.hostToken })
+      const retired = once(resumed.c, 'close')
+      const replacement = await join('group-chat', 'join', 0, { hostToken: resumed.hostToken })
+      assert.equal((await retired)[0], 4004)
+      const next = await approve(replacement, await request(replacement, 'group-chat'))
+      assert.deepEqual(next.peers.sort(), [admitted.id, replacement.id].sort())
     },
   )
 }

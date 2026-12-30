@@ -108,6 +108,7 @@ test('two-way chat, file save and disconnect', { skip: !base, timeout: 70000 }, 
   await a.getByRole('button', { name: 'Copy link' }).waitFor()
   await b.getByLabel('Chat code').fill(base + '/connect#code=' + code)
   await b.getByRole('button', { name: 'Join' }).click()
+  await a.getByRole('button', { name: /^Approve Guest-/ }).click()
   for (const p of [a, b]) await p.getByText('Connected', { exact: true }).waitFor()
   for (const [from, to, note] of [
     [a, b, 'Hi from desktop'],

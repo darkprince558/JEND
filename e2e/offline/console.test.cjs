@@ -227,6 +227,7 @@ test('console and browser chat share messages, file receipts and disconnects', {
   assert.equal(invite, base + '/connect#code=' + code)
   await peer.goto(invite)
   await button(peer, 'Join').tap()
+  await chat.getByRole('button', { name: /^Approve Guest-/ }).click()
   for (const scope of [chat, peer]) {
     await scope.getByText('Connected', { exact: true }).waitFor()
   }

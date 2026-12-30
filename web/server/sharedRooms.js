@@ -1,4 +1,4 @@
-// Only the random socket IDs, room mode and expiration are held by the store.
+// The store holds temporary membership, expiry and a digest of the host resume token.
 // SDP and candidates use transient Pub/Sub and never enter the keyspace.
 import { randomUUID, createHash } from 'node:crypto'
 import { sharedTunnel } from './tunnel.js'
@@ -73,7 +73,14 @@ export function sharedRooms(url) {
     async connect(socket, msg) {
       const digest = createHash('sha256').update(msg.room).digest('hex')
       if (msg.mode === 'tunnel' || msg.mode === 'group-chat')
-        return sharedTunnel(socket, msg, 'jend:' + msg.mode + ':' + digest, redis, sub, clients)
+        return sharedTunnel(
+          socket,
+          msg,
+          'jend:approved:' + msg.mode + ':' + digest,
+          redis,
+          sub,
+          clients,
+        )
       const id = 'jend:socket:' + randomUUID()
       const key = 'jend:pair:' + digest
       clients.set(id, socket)

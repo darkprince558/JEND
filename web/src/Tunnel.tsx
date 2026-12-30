@@ -118,7 +118,7 @@ function InviteCard({ chat, code, expiresAt }: { chat: boolean; code: string; ex
       <QRCodeSVG size={144} value={link} marginSize={3} fgColor="#241643" title="Scan to join" />
       <div>
         <h2>Invite people</h2>
-        <p>Anyone with the link can join. Share it privately.</p>
+        <p>The host approves each guest. Share the link privately.</p>
         {!!expiresAt && (
           <small role="timer" className="tn-countdown">
             Invites close in {Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, '0')}
@@ -244,10 +244,21 @@ export default function Tunnel({ chat = false, embedded = false, initialCode }: 
   const fileInput = useRef<HTMLInputElement>(null)
   const field = useRef<HTMLTextAreaElement>(null)
   const panel = useRef<HTMLElement>(null)
-  const { peers, alias, entries, status, error, open, expiresAt, send, offer } = useRoom(
-    invite,
-    chat,
-  )
+  const {
+    peers,
+    alias,
+    entries,
+    status,
+    error,
+    open,
+    expiresAt,
+    send,
+    offer,
+    requests,
+    pending,
+    decide,
+    reloadToken,
+  } = useRoom(invite, chat)
   const selected = peers.find((p) => p.id === target)
   const ready = target === 'all' ? peers.length > 0 : !!selected
   const to = target === 'all' ? 'Everyone' : (selected?.name ?? 'Recipient left')
@@ -280,11 +291,12 @@ export default function Tunnel({ chat = false, embedded = false, initialCode }: 
         invite.code,
         peers.map((p) => p.id),
         expiresAt,
+        reloadToken(),
       )
     }
     window.addEventListener('pagehide', exiting)
     return () => window.removeEventListener('pagehide', exiting)
-  }, [chat, expiresAt, invite, open, peers])
+  }, [chat, expiresAt, invite, open, peers, reloadToken])
   useEffect(() => {
     if (!active) return
     const warn = (event: BeforeUnloadEvent) => {
@@ -407,17 +419,9 @@ export default function Tunnel({ chat = false, embedded = false, initialCode }: 
           </form>
           {issue && <p role="alert">{issue}</p>}
           <div className="tn-note">
-            {chat ? (
-              <>
-                <ShieldCheck />A relay hides your IP from other participants. Messages, filenames
-                and file details can still identify you.
-              </>
-            ) : (
-              <>
-                <Link2 />
-                Direct links can expose your IP. Use Chat to hide it from peers.
-              </>
-            )}
+            <ShieldCheck />
+            The host approves each guest. A relay hides your IP from other participants. Messages
+            and files can still identify you.
           </div>
         </section>
       </Shell>
@@ -479,6 +483,41 @@ export default function Tunnel({ chat = false, embedded = false, initialCode }: 
           </div>
         )}
         {error && <p role="alert">{error}</p>}
+        {open && requests.length > 0 && (
+          <section className="tn-requests" aria-label="Join requests" aria-live="polite">
+            <h2>Join requests</h2>
+            <small>Confirm each alias with the person you invited before approving.</small>
+            {requests.map((id) => {
+              const guest = 'Guest-' + id.slice(0, 6)
+              return (
+                <div key={id}>
+                  <Sprite seed={guest} />
+                  <bdi>{guest}</bdi>
+                  <button
+                    className="secondary"
+                    aria-label={'Deny ' + guest}
+                    onClick={() => decide(id, false)}
+                  >
+                    Deny
+                  </button>
+                  <button
+                    className="primary"
+                    aria-label={'Approve ' + guest}
+                    onClick={() => decide(id, true)}
+                  >
+                    Approve
+                  </button>
+                </div>
+              )
+            })}
+          </section>
+        )}
+        {pending && (
+          <p className="tn-pending">
+            Tell the host your temporary alias over a trusted channel. You’ll connect once they
+            approve.
+          </p>
+        )}
         {inviteVisible && <InviteCard expiresAt={expiresAt} code={invite.code} chat={chat} />}
         {waiting && !inviteVisible && !error && <Portal chat={chat} />}
         {alias && (
@@ -487,12 +526,10 @@ export default function Tunnel({ chat = false, embedded = false, initialCode }: 
             <span>
               You are <bdi>{alias}</bdi>
             </span>
-            {chat && (
-              <span>
-                <ShieldCheck />
-                Relay only
-              </span>
-            )}
+            <span>
+              <ShieldCheck />
+              Relay only
+            </span>
           </div>
         )}
         {!waiting && (

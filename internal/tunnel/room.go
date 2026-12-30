@@ -72,6 +72,7 @@ func endpoint() (string, error) {
 }
 
 type signal struct {
+	Approval    bool     `json:"approval,omitempty"`
 	Type        string   `json:"type"`
 	ExpiresInMS int      `json:"expiresInMs,omitempty"`
 	Room        string   `json:"room,omitempty"`
@@ -87,15 +88,16 @@ type signal struct {
 // Only the event loop mutates room and peer state. The bounded queue
 // backpressures WebRTC callbacks instead of accumulating an entire file.
 type room struct {
-	ctx               context.Context
-	events            chan func()
-	socket            *websocket.Conn
-	out               io.Writer
-	cfg               webrtc.Configuration
-	code, me, target  string
-	staged            string
-	private, inviting bool
-	peers             map[string]*peer
+	ctx              context.Context
+	events           chan func()
+	socket           *websocket.Conn
+	out              io.Writer
+	cfg              webrtc.Configuration
+	code, me, target string
+	staged           string
+	host, inviting   bool
+	requests         map[string]string
+	peers            map[string]*peer
 }
 
 func (r *room) log(format string, args ...any) { fmt.Fprintf(r.out, format+"\n", args...) }
@@ -115,40 +117,101 @@ func (r *room) signalLoop() {
 	for {
 		var m signal
 		if err := r.socket.ReadJSON(&m); err != nil {
-			r.event(func() { r.inviting = false; r.log("Invites closed. Existing connections can continue.") })
+			r.event(func() {
+				r.inviting = false
+				clear(r.requests)
+				r.log("Invites closed. Existing connections can continue.")
+			})
 			return
 		}
 		r.event(func() { r.signal(m) })
 	}
 }
 
-func configuration(ctx context.Context, public, private bool) (webrtc.Configuration, error) {
+func configuration(ctx context.Context, public bool) (webrtc.Configuration, error) {
 	cfg, err := transport.TunnelConfiguration(ctx, public)
 	if err != nil {
 		return cfg, err
 	}
-	if private {
-		cfg.ICETransportPolicy = webrtc.ICETransportPolicyRelay
-		var servers []webrtc.ICEServer
-		for _, s := range cfg.ICEServers {
-			if len(s.URLs) > 0 && (strings.HasPrefix(s.URLs[0], "turn:") || strings.HasPrefix(s.URLs[0], "turns:")) {
-				servers = append(servers, s)
+	// The transport helper supports ordinary transfers too. Room clients
+	// must never use its direct-ICE fallback, even with a custom signaler.
+	cfg.ICETransportPolicy = webrtc.ICETransportPolicyRelay
+	var servers []webrtc.ICEServer
+	for _, server := range cfg.ICEServers {
+		var urls []string
+		for _, url := range server.URLs {
+			if strings.HasPrefix(url, "turn:") || strings.HasPrefix(url, "turns:") {
+				urls = append(urls, url)
 			}
 		}
-		cfg.ICEServers = servers
-		if len(servers) == 0 {
-			return cfg, errors.New("chat requires a working TURN relay, no direct connection was attempted")
+		if len(urls) > 0 {
+			server.URLs = urls
+			servers = append(servers, server)
 		}
-	} else if !public && os.Getenv("JEND_TURN_AUTH_URL") == "" {
-		cfg.ICEServers = nil
+	}
+	cfg.ICEServers = servers
+	if len(servers) == 0 {
+		return cfg, errors.New("a working TURN relay is required, no direct connection was attempted")
 	}
 	return cfg, nil
 }
 
+// Wait for a host decision before creating any WebRTC connections.
+// An older signaler might return "members" immediately. Refuse its
+// assignment unless it explicitly supports mandatory host approval.
+func (r *room) admission(mode string) (signal, error) {
+	intent := "join"
+	if r.host {
+		intent = "create"
+	}
+	if err := r.write(signal{Type: "join", Mode: mode, Room: r.code, Intent: intent, Approval: true}); err != nil {
+		return signal{}, errors.New("could not join room")
+	}
+	_ = r.socket.SetReadDeadline(time.Now().Add(15 * time.Second))
+	var waiting string
+	for {
+		var m signal
+		if err := r.socket.ReadJSON(&m); err != nil {
+			switch {
+			case r.ctx.Err() != nil:
+				return signal{}, r.ctx.Err()
+			case websocket.IsCloseError(err, 4004):
+				return signal{}, errors.New("invite has expired or the host has left")
+			case websocket.IsCloseError(err, 4008):
+				return signal{}, errors.New("room is full")
+			case websocket.IsCloseError(err, 4010):
+				return signal{}, errors.New("join request declined or closed")
+			case websocket.IsCloseError(err, 4012):
+				return signal{}, errors.New("host approval requires updated room clients and signaling")
+			case waiting != "":
+				return signal{}, errors.New("approval window ended before admission, ask for a fresh invite")
+			default:
+				return signal{}, errors.New("could not open room, check the invite and signaling service")
+			}
+		}
+		if m.Type == "pending" {
+			if r.host || waiting != "" || !uuidPattern.MatchString(m.ID) || m.ExpiresInMS <= 0 || m.ExpiresInMS > 270000 {
+				return signal{}, errors.New("invalid approval request")
+			}
+			waiting = m.ID
+			_ = r.socket.SetReadDeadline(time.Now().Add(time.Duration(m.ExpiresInMS) * time.Millisecond))
+			r.log("Waiting for host approval as %s. Confirm this alias with the host separately. Ctrl+C to cancel.", alias(m.ID))
+			continue
+		}
+		if m.Type != "members" || !m.Approval {
+			return signal{}, errors.New("this service did not confirm host approval support, update both clients and signaling")
+		}
+		if !uuidPattern.MatchString(m.ID) || (waiting != "" && waiting != m.ID) || len(m.Peers) > 7 || (r.host && len(m.Peers) != 0) {
+			return signal{}, errors.New("invalid room assignment")
+		}
+		_ = r.socket.SetReadDeadline(time.Time{})
+		return m, nil
+	}
+}
+
 func Run(parent context.Context, mode, input string, in io.Reader, out io.Writer) error {
-	private := mode == "group-chat"
 	path := "/tunnel"
-	if private {
+	if mode == "group-chat" {
 		path = "/connect"
 	}
 	code, err := roomCode(input, path)
@@ -161,7 +224,7 @@ func Run(parent context.Context, mode, input string, in io.Reader, out io.Writer
 	}
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
-	cfg, err := configuration(ctx, endpoint == hosted, private)
+	cfg, err := configuration(ctx, endpoint == hosted)
 	if err != nil {
 		return err
 	}
@@ -174,46 +237,26 @@ func Run(parent context.Context, mode, input string, in io.Reader, out io.Writer
 	stop := context.AfterFunc(ctx, func() { ws.Close() })
 	defer stop()
 	ws.SetReadLimit(65536)
-	r := &room{ctx: ctx, events: make(chan func(), 64), socket: ws, out: out, cfg: cfg, private: private, inviting: true, code: code, peers: map[string]*peer{}}
+	r := &room{ctx: ctx, events: make(chan func(), 64), socket: ws, out: out, cfg: cfg, host: input == "", requests: make(map[string]string), inviting: true, code: code, peers: map[string]*peer{}}
 	defer func() {
 		cancel()
 		for _, p := range r.peers {
 			p.close()
 		}
 	}()
-	intent := "join"
-	if input == "" {
-		intent = "create"
-	}
-	if err := r.write(signal{Type: "join", Mode: mode, Room: code, Intent: intent}); err != nil {
-		return errors.New("could not join room")
-	}
-	var init signal
-	_ = ws.SetReadDeadline(time.Now().Add(15 * time.Second))
-	if err := ws.ReadJSON(&init); err != nil {
-		if websocket.IsCloseError(err, 4004) {
-			return errors.New("invite has expired or does not exist")
-		}
-		if websocket.IsCloseError(err, 4008) {
-			return errors.New("room is full")
-		}
-		return errors.New("could not open room, check the invite and signaling service")
-	}
-	_ = ws.SetReadDeadline(time.Time{})
-	if init.Type != "members" || !uuidPattern.MatchString(init.ID) || len(init.Peers) > 7 {
-		return errors.New("invalid room assignment")
+	init, err := r.admission(mode)
+	if err != nil {
+		return err
 	}
 	r.me = alias(init.ID)
-	r.log("Room: %s", code)
-	r.log("Keep invites private. New guests can join for another %d seconds.", (init.ExpiresInMS+999)/1000)
-	if endpoint == hosted {
-		r.log("Invite: https://www.jend.app%s#code=%s", path, code)
+	if r.host {
+		r.log("Room: %s", code)
+		r.log("Keep invites private. Approve only guests you verify separately. Requests close in %d seconds.", (init.ExpiresInMS+999)/1000)
+		if endpoint == hosted {
+			r.log("Invite: https://www.jend.app%s#code=%s", path, code)
+		}
 	}
-	if private {
-		r.log("Relay-only chat. Text, filenames and file contents can identify you.")
-	} else {
-		r.log("Direct connections can expose your IP address to others in this tunnel.")
-	}
+	r.log("Relay-only room. Text, filenames and file contents can identify you.")
 	r.log("You: %s • /help for controls • sending to everyone", r.me)
 	for _, id := range init.Peers {
 		r.connect(id, "")
@@ -266,6 +309,30 @@ func Run(parent context.Context, mode, input string, in io.Reader, out io.Writer
 }
 
 func (r *room) signal(m signal) {
+	if m.Type == "request" || m.Type == "withdraw" {
+		if !r.host || !r.inviting || !uuidPattern.MatchString(m.ID) {
+			return
+		}
+		name := alias(m.ID)
+		if m.Type == "withdraw" {
+			if r.requests[name] == m.ID {
+				delete(r.requests, name)
+				r.log("Join request closed for %s.", name)
+			}
+			return
+		}
+		if name == r.me || r.requests[name] != "" || len(r.requests) >= 7 {
+			return
+		}
+		for _, p := range r.peers {
+			if p.name == name {
+				return
+			}
+		}
+		r.requests[name] = m.ID
+		r.log("Join request: %s. Confirm this alias separately, then /approve %s or /deny %s.", name, name, name)
+		return
+	}
 	if !uuidPattern.MatchString(m.From) || m.SDP == "" {
 		return
 	}
@@ -277,7 +344,7 @@ func (r *room) signal(m signal) {
 		if p == nil || p.pc.RemoteDescription() != nil || p.pc.SignalingState() != webrtc.SignalingStateHaveLocalOffer {
 			return
 		}
-		if !r.validRemote(m.SDP) || p.pc.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeAnswer, SDP: m.SDP}) != nil {
+		if !relayOnly(m.SDP) || p.pc.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeAnswer, SDP: m.SDP}) != nil {
 			p.drop("Invalid answer")
 		}
 	}
@@ -319,7 +386,7 @@ func (r *room) negotiate(id, sdp string, retry bool) {
 		}
 	} else {
 		pc.OnDataChannel(p.bind)
-		if !r.validRemote(sdp) {
+		if !relayOnly(sdp) {
 			p.drop("Rejected peer routes")
 			return
 		}
@@ -348,29 +415,26 @@ func (r *room) negotiate(id, sdp string, retry bool) {
 				p.drop("Could not discover routes")
 				return
 			}
-			wire := local.SDP
-			if r.private {
-				wire = hideRelated(wire)
-				if !relayOnly(wire) {
-					// A burst of joins can exhaust a relay's initial allocation.
-					// Nothing has gone on the wire yet. Retry once with a fresh
-					// peer connection, keeping the same relay-only policy.
-					if retry && r.inviting && !strings.Contains(wire, "a=candidate:") {
-						p.close()
-						delete(r.peers, id)
-						r.log("Retrying relay for %s…", p.name)
-						time.AfterFunc(600*time.Millisecond, func() {
-							r.event(func() {
-								if r.inviting {
-									r.negotiate(id, sdp, false)
-								}
-							})
+			wire := hideRelated(local.SDP)
+			if !relayOnly(wire) {
+				// A burst of joins can exhaust a relay's initial allocation.
+				// Nothing has gone on the wire yet. Retry once with a fresh
+				// peer connection, keeping the same relay-only policy.
+				if retry && r.inviting && !strings.Contains(wire, "a=candidate:") {
+					p.close()
+					delete(r.peers, id)
+					r.log("Retrying relay for %s…", p.name)
+					time.AfterFunc(600*time.Millisecond, func() {
+						r.event(func() {
+							if r.inviting {
+								r.negotiate(id, sdp, false)
+							}
 						})
-						return
-					}
-					p.drop("Chat relay unavailable")
+					})
 					return
 				}
+				p.drop("Room relay unavailable")
+				return
 			}
 			if r.write(signal{Type: local.Type.String(), Room: r.code, To: id, SDP: wire}) != nil {
 				p.drop("Signaling unavailable")
@@ -379,10 +443,8 @@ func (r *room) negotiate(id, sdp string, retry bool) {
 	}()
 }
 
-func (r *room) validRemote(sdp string) bool { return !r.private || relayOnly(sdp) }
-
 // Pion includes an underlying socket address as raddr even for relay
-// candidates. Do not disclose that related address to other chat members.
+// candidates. Do not disclose that related address to other room members.
 var related = regexp.MustCompile(` raddr [^ \r\n]+ rport [0-9]+`)
 
 func hideRelated(sdp string) string { return related.ReplaceAllString(sdp, " raddr 0.0.0.0 rport 0") }

@@ -30,14 +30,11 @@ func TestRoomCode(t *testing.T) {
 	}
 }
 
-func TestChatFailsClosed(t *testing.T) {
+func TestRoomRelayFailsClosed(t *testing.T) {
 	t.Setenv("JEND_TURN_AUTH_URL", "")
 	t.Setenv("JEND_RELAY_ONLY", "")
-	if _, err := configuration(context.Background(), false, true); err == nil {
-		t.Fatal("no relay should fail group chat")
-	}
-	if _, err := configuration(context.Background(), false, false); err != nil {
-		t.Fatal(err)
+	if _, err := configuration(context.Background(), false); err == nil {
+		t.Fatal("rooms must fail without a relay")
 	}
 	relay := "a=candidate:123 1 udp 2000 192.0.2.1 33333 typ relay raddr 198.51.100.1 rport 55555\r\n"
 	public := hideRelated(relay)

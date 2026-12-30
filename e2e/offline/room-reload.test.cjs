@@ -27,6 +27,10 @@ for (const [path, create] of [
       const code = await host.locator('.tn-invite strong').innerText()
       await guest.goto(base + path + '#code=' + code)
       await button(guest, 'Join').click()
+      const approve = () => host.getByRole('button', { name: /^Approve Guest-/ }).click()
+      await guest.getByText('Waiting for host approval…').waitFor()
+      assert.equal(await button(guest, 'Everyone (1)').count(), 0)
+      await approve()
       await Promise.all([host, guest].map(connected))
       for (const [page, other, text] of [
         [host, guest, 'first message'],
@@ -37,6 +41,7 @@ for (const [path, create] of [
         await other.getByText(text, { exact: true }).waitFor()
         await message(page).fill('unsent draft')
         await page.reload()
+        if (page === guest) await approve()
         await Promise.all([page, other].map(connected))
         assert.equal(page.url(), base + path)
         assert.equal(await message(page).inputValue(), '')
@@ -104,7 +109,10 @@ test(
       )
       await guest.reload()
       if (ttl < 0) await button(guest, 'Create tunnel').waitFor()
-      else await guest.getByRole('alert').waitFor()
+      else {
+        await host.getByRole('button', { name: /^Approve Guest-/ }).click()
+        await guest.getByRole('alert').waitFor()
+      }
       assert.equal(await guest.evaluate(() => window.peerCount), 0)
       assert.equal(await guest.evaluate(() => sessionStorage.getItem('jend.room-reload')), null)
     }

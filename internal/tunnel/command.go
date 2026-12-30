@@ -7,7 +7,9 @@ import (
 )
 
 const help = `Type to message everyone, or select a recipient first.
-  /peers                    List aliases, selected route and progress
+  /peers                    List requests, aliases, route and progress
+  /approve Guest-abcdef     Admit a verified guest (host only)
+  /deny Guest-abcdef        Decline a join request (host only)
   /to Guest-abcdef | /to all   Choose who gets messages and files
   /file PATH                Type /file, a space, then drop a file and press Enter
   /send                     Send a path already dropped in this terminal
@@ -60,8 +62,30 @@ func (r *room) command(line string) bool {
 	case "/help":
 		r.log("%s", help)
 		return true
+	case "/approve", "/deny":
+		if !r.host || !r.inviting {
+			r.log("Only the host can decide requests while invites are open.")
+			return true
+		}
+		for name, id := range r.requests {
+			if !strings.EqualFold(arg, name) {
+				continue
+			}
+			if err := r.write(signal{Type: verb[1:], To: id, Room: r.code}); err != nil {
+				r.log("Could not deliver the decision. Check the room and try again.")
+			} else {
+				delete(r.requests, name)
+				r.log("Decision sent for %s.", name)
+			}
+			return true
+		}
+		r.log("Use the exact pending alias shown by /peers.")
+		return true
 	case "/peers":
 		r.log("You: %s", r.me)
+		for name := range r.requests {
+			r.log("Waiting for approval: %s", name)
+		}
 		for _, p := range r.peers {
 			if p.ready {
 				r.log("Connected: %s • %s", p.name, p.route())

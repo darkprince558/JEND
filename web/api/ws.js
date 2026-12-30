@@ -33,7 +33,7 @@ server.on('close', () => {
   shared = undefined
 })
 ws.on('connection', (socket) => {
-  let sendShared, tunnel, privateChat
+  let sendShared, tunnel
   let pending = Promise.resolve()
   let room,
     peers,
@@ -63,22 +63,22 @@ ws.on('connection', (socket) => {
         }
         if (!msg || typeof msg !== 'object') return socket.close(1008)
         if (tunnel) {
+          if (msg.room !== room || typeof msg.to !== 'string' || !/^[0-9a-f-]{36}$/.test(msg.to))
+            return socket.close(1008)
+          if (msg.type === 'approve' || msg.type === 'deny')
+            return tunnel(msg.to, { type: msg.type })
           if (
-            msg.room !== room ||
-            typeof msg.to !== 'string' ||
-            !/^[0-9a-f-]{36}$/.test(msg.to) ||
             !['offer', 'answer'].includes(msg.type) ||
             typeof msg.sdp !== 'string' ||
             !msg.sdp.startsWith('v=0')
           )
             return socket.close(1008)
-          const sdp = privateChat ? chatDescription(msg.sdp) : msg.sdp
+          const sdp = chatDescription(msg.sdp)
           if (!sdp) return socket.close(1008)
           return tunnel(msg.to, { type: msg.type, sdp })
         }
         if (!peers && !sendShared) {
           if (msg.mode === 'tunnel' || msg.mode === 'group-chat') {
-            privateChat = msg.mode === 'group-chat'
             if (
               msg.type !== 'join' ||
               !['create', 'join'].includes(msg.intent) ||
@@ -86,6 +86,15 @@ ws.on('connection', (socket) => {
               !/^[0-9a-f]{20}$/.test(msg.room)
             )
               return socket.close(1008)
+            // Both mesh clients must understand host approval and relay-only ICE.
+            if (msg.approval !== true) return socket.close(4012)
+            if (
+              msg.hostToken !== undefined &&
+              (msg.intent !== 'join' ||
+                typeof msg.hostToken !== 'string' ||
+                !/^[0-9a-f]{64}$/.test(msg.hostToken))
+            )
+              return socket.close(4004)
             room = msg.room
             if (process.env.JEND_REDIS_URL) {
               if (process.env.VERCEL && !process.env.JEND_REDIS_URL.startsWith('rediss://'))

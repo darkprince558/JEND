@@ -2,10 +2,12 @@ import { useEffect, useRef, useState } from 'react'
 import { Pipe, type Entry } from './lib/pipe'
 import { iceConfiguration, applyIceConfiguration } from './lib/webrtc'
 
-export type Invite = { code: string; create: boolean; resume?: string[] }
+export type Invite = { code: string; create: boolean; resume?: string[]; hostToken?: string }
 type Member = { id: string; name: string; route: string }
 type Link = { pc: RTCPeerConnection; pipe?: Pipe; timer: ReturnType<typeof setTimeout> }
 type Signal = {
+  approval?: boolean
+  hostToken?: string
   expiresInMs: number
   type: string
   id: string
@@ -66,23 +68,11 @@ async function gather(pc: RTCPeerConnection, offer: boolean) {
     })
   return pc.localDescription?.sdp || ''
 }
-async function route(pc: RTCPeerConnection) {
-  const stats = await pc.getStats()
-  const pair = [...stats.values()].find(
-    (r) => r.type === 'candidate-pair' && r.state === 'succeeded' && r.nominated,
-  )
-  if (!pair) return 'Connected'
-  const types = [pair.localCandidateId, pair.remoteCandidateId].map(
-    (id) => stats.get(id)?.candidateType,
-  )
-  return types.includes('relay')
-    ? 'Relayed'
-    : types.every((t) => ['host', 'srflx', 'prflx'].includes(t))
-      ? 'Direct'
-      : 'Connected'
-}
-
 export function useRoom(invite: Invite | undefined, chat: boolean) {
+  const [requests, setRequests] = useState<string[]>([])
+  const [pending, setPending] = useState(false)
+  const hostToken = useRef<string | undefined>(undefined)
+  const decisions = useRef<((id: string, allow: boolean) => void) | undefined>(undefined)
   const [expiresAt, setExpiresAt] = useState(0)
   const [alias, setAlias] = useState('')
   const [peers, setPeers] = useState<Member[]>([])
@@ -94,7 +84,8 @@ export function useRoom(invite: Invite | undefined, chat: boolean) {
   const pipes = useRef(new Map<string, Pipe>())
   const code = invite?.code,
     create = invite?.create,
-    resume = invite?.resume
+    resume = invite?.resume,
+    resumeToken = invite?.hostToken
   function update(entry: Entry) {
     const row = { ...entry }
     setEntries((prev) => {
@@ -146,7 +137,6 @@ export function useRoom(invite: Invite | undefined, chat: boolean) {
     const saved = new Set<Pipe>()
     const currentRoom = generation.current
     const active = pipes.current
-    const only = chat || import.meta.env.VITE_RELAY_ONLY === 'true'
     const { turn, signal } = endpoint()
     const controller = new AbortController()
     const fail = (reason: string) => {
@@ -155,6 +145,8 @@ export function useRoom(invite: Invite | undefined, chat: boolean) {
       setStatus(reason)
     }
     const start = async () => {
+      setRequests([])
+      setPending(false)
       setExpiresAt(0)
       setAlias('')
       setPeers([])
@@ -166,29 +158,40 @@ export function useRoom(invite: Invite | undefined, chat: boolean) {
         fail('WebRTC is unavailable in this browser.')
         return
       }
-      if (only && !turn)
-        throw Error('Private relay unavailable. No direct connection was attempted.')
-      const config: RTCConfiguration = turn
-        ? await iceConfiguration(turn, only, controller)
-        : { iceServers: [] }
+      if (!turn) throw Error('Private relay unavailable. No direct connection was attempted.')
+      const config = await iceConfiguration(turn, true, controller)
       if (!live) return
       const ws = (socket = new WebSocket(signal))
-      const deadline = setTimeout(() => {
+      let deadline = setTimeout(() => {
         if (!admitted) ws.close()
       }, 12000)
       ws.onopen = () =>
         ws.send(
           JSON.stringify({
             type: 'join',
+            approval: true,
+            hostToken: resumeToken,
             mode: chat ? 'group-chat' : 'tunnel',
             intent: create && !resume ? 'create' : 'join',
             room: code,
           }),
         )
+      decisions.current = (to, allow) => {
+        if (!live || !admitted || !create || ws.readyState !== WebSocket.OPEN) return
+        ws.send(JSON.stringify({ type: allow ? 'approve' : 'deny', to, room: code }))
+        setRequests((list) => list.filter((id) => id !== to))
+      }
       ws.onclose = (e) => {
         clearTimeout(deadline)
         if (!live) return
         setOpen(false)
+        setRequests([])
+        setPending(false)
+        hostToken.current = undefined
+        if (!admitted && e.code === 4010) return fail('The host declined this request.')
+        if (!admitted && e.code === 4012)
+          return fail('This room needs a newer JEND version. Update both clients.')
+        if (!admitted && e.code === 1000) return fail('Invites closed. Ask for a new room.')
         if (!admitted)
           return fail(
             e.code === 4004
@@ -210,7 +213,7 @@ export function useRoom(invite: Invite | undefined, chat: boolean) {
         let pc: RTCPeerConnection
         try {
           pc = new RTCPeerConnection({
-            iceTransportPolicy: only ? 'relay' : 'all',
+            iceTransportPolicy: 'relay',
             iceServers: [],
           })
         } catch {
@@ -226,12 +229,7 @@ export function useRoom(invite: Invite | undefined, chat: boolean) {
           pc.close()
           if (!live) return
           setPeers((list) => list.filter((member) => member.id !== id))
-          if (failed)
-            fail(
-              only
-                ? 'Relay connection failed. Try a new room.'
-                : 'Could not connect to a peer. Check both networks.',
-            )
+          if (failed) fail('Relay connection failed. Try a new room.')
           else if (!active.size)
             setStatus(ws.readyState === 1 ? 'Waiting for people…' : 'Room ended')
         }
@@ -269,16 +267,7 @@ export function useRoom(invite: Invite | undefined, chat: boolean) {
                 active.set(id, pipe)
                 setError('')
                 setStatus(ws.readyState === 1 ? 'Connected' : 'Invites closed')
-                setPeers((list) => [...list, { id, name, route: only ? 'Relayed' : 'Connected' }])
-                if (!only)
-                  void route(pc)
-                    .then((value) => {
-                      if (live)
-                        setPeers((list) =>
-                          list.map((p) => (p.id === id ? { ...p, route: value } : p)),
-                        )
-                    })
-                    .catch(() => {})
+                setPeers((list) => [...list, { id, name, route: 'Relayed' }])
               },
               () => drop(),
             ))
@@ -296,7 +285,7 @@ export function useRoom(invite: Invite | undefined, chat: boolean) {
           if (!live || links.get(id) !== link) return
           // No SDP has left this link. A simultaneous burst can briefly exhaust
           // a relay allocation. Retry once and preserve the relay-only policy.
-          if (only && !sdp.includes('a=candidate:') && retry && ws.readyState === WebSocket.OPEN) {
+          if (!sdp.includes('a=candidate:') && retry && ws.readyState === WebSocket.OPEN) {
             clearTimeout(link.timer)
             links.delete(id)
             pc.close()
@@ -307,7 +296,8 @@ export function useRoom(invite: Invite | undefined, chat: boolean) {
           }
           if (
             !sdp.includes('a=candidate:') ||
-            (only && (!/ typ relay\b/.test(sdp) || / typ (host|srflx|prflx)\b/.test(sdp)))
+            !/ typ relay\b/.test(sdp) ||
+            / typ (host|srflx|prflx)\b/.test(sdp)
           )
             throw Error()
           ws.send(JSON.stringify({ type: offer ? 'answer' : 'offer', to: id, room: code, sdp }))
@@ -319,7 +309,31 @@ export function useRoom(invite: Invite | undefined, chat: boolean) {
         if (!live || ws.readyState !== WebSocket.OPEN) return
         try {
           const m = JSON.parse(data) as Signal
+          if (m.type === 'pending' && !admitted && !create) {
+            if (!/^[a-f0-9-]{36}$/.test(m.id)) return ws.close(4012)
+            clearTimeout(deadline)
+            deadline = setTimeout(() => ws.close(1000), Math.min(270000, m.expiresInMs) + 1000)
+            setPending(true)
+            setAlias('Guest-' + m.id.slice(0, 6))
+            setStatus('Waiting for host approval…')
+            return
+          }
+          if (admitted && create && /^[a-f0-9-]{36}$/.test(m.id)) {
+            if (m.type === 'request') {
+              setRequests((list) =>
+                list.includes(m.id) || list.length >= 7 ? list : [...list, m.id],
+              )
+              return
+            }
+            if (m.type === 'withdraw') {
+              setRequests((list) => list.filter((id) => id !== m.id))
+              return
+            }
+          }
           if (m.type === 'members' && !admitted) {
+            if (m.approval !== true) return ws.close(4012)
+            if (create) hostToken.current = m.hostToken
+            setPending(false)
             // Never offer WebRTC to a newly-created room reusing a previous code.
             // Connection IDs belong to the signaler, not to aliases chosen by peers.
             if (resume && !m.peers.some((id) => resume.includes(id))) {
@@ -335,8 +349,7 @@ export function useRoom(invite: Invite | undefined, chat: boolean) {
             setStatus(m.peers.length ? 'Connecting…' : 'Waiting for people…')
             for (const id of m.peers) void pair(id)
           } else if (admitted && (m.type === 'offer' || m.type === 'answer')) {
-            if (only && (!/ typ relay\b/.test(m.sdp) || / typ (host|srflx|prflx)\b/.test(m.sdp)))
-              return
+            if (!/ typ relay\b/.test(m.sdp) || / typ (host|srflx|prflx)\b/.test(m.sdp)) return
             if (m.type === 'offer') void pair(m.from, m.sdp)
             else {
               const pc = links.get(m.from)?.pc
@@ -352,15 +365,13 @@ export function useRoom(invite: Invite | undefined, chat: boolean) {
     queueMicrotask(() => {
       if (live)
         void start().catch(() =>
-          fail(
-            only
-              ? 'Private relay unavailable. No direct connection was attempted.'
-              : 'Unable to open this room.',
-          ),
+          fail('Private relay unavailable. No direct connection was attempted.'),
         )
     })
     return () => {
       live = false
+      decisions.current = undefined
+      hostToken.current = undefined
       currentRoom.number++
       controller.abort()
       socket?.close()
@@ -372,7 +383,7 @@ export function useRoom(invite: Invite | undefined, chat: boolean) {
       active.clear()
       for (const pipe of saved) pipe.dispose()
     }
-  }, [code, create, chat, resume])
+  }, [code, create, resume, resumeToken, chat])
   function targets(target: string) {
     return [...pipes.current.values()].filter((p) => target === 'all' || p.id === target)
   }
@@ -418,5 +429,25 @@ export function useRoom(invite: Invite | undefined, chat: boolean) {
       for (const pipe of list) if (!pipe.offer(file, target !== 'all')) ok = false
     return ok
   }
-  return { expiresAt, alias, peers, entries, status, error, open, send, offer }
+  function decide(id: string, allow: boolean) {
+    if (requests.includes(id)) decisions.current?.(id, allow)
+  }
+  function reloadToken() {
+    return hostToken.current
+  }
+  return {
+    requests,
+    pending,
+    decide,
+    reloadToken,
+    expiresAt,
+    alias,
+    peers,
+    entries,
+    status,
+    error,
+    open,
+    send,
+    offer,
+  }
 }

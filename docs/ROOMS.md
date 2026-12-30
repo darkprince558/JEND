@@ -7,9 +7,9 @@ Use **Tunnel** to keep a file exchange open, with a conversation beside the tran
 | Tunnel | Open `/tunnel` and choose **Create tunnel** | `jend tunnel` | `jend tunnel CODE` |
 | Chat | Open `/connect` and choose **Start chat** | `jend chat` | `jend chat CODE` |
 
-Send the link, QR or 20-character code privately. A link works in place of CODE. Anyone who has the invite can join during the first 4½ minutes. The countdown applies to new arrivals. Established participants can stay connected when it ends and when the creator leaves. If a peer loses their connection, they can rejoin with a fresh alias while admission is open. Otherwise create another room. Keep the tab or terminal open.
+Send the link, QR or 20-character code privately. A link works in place of CODE. Anyone who has the invite can request access during the first 4½ minutes. The host must approve each new guest. Check the displayed alias through a separate trusted channel first. In a terminal use `/approve Guest-abcdef` or `/deny Guest-abcdef` with the alias shown. A host departure closes new admissions. During the invite window a page reload can recover the host role for up to 30 seconds using a rotating token in that tab if another member remains. Guests must get a new approval after reloading. The countdown applies to new arrivals. Established participants can stay connected when it ends and when the creator leaves. If a peer loses their connection, they can rejoin with a fresh alias while admission is open. Otherwise create another room. Keep the tab or terminal open.
 
-The older `jend connect` command, legacy QR links and six-character Chat codes use different protocols. Update both clients and create a fresh room. Installed packages through v2.9.0 do not include the new commands.
+The older `jend connect` command, legacy QR links and six-character Chat codes use different protocols. Update both clients and create a fresh room. Both room commands require v2.11.0 or later with matching signaling. Older clients cannot join.
 
 ## Sharing
 
@@ -33,11 +33,11 @@ Browser saves use a file picker or temporary browser storage. With the latter, d
 
 Each connection gets a new random guest alias. The client derives the alias from the server-assigned membership ID, ignoring the peer's claimed display name. There are no real names, account profiles or device labels in the roster. Aliases distinguish participants within a room and do not authenticate who a guest is.
 
-Chat requires TURN. If no relay is available, Chat fails closed. The signaling server removes related addresses and rejects direct candidates. Tunnel permits a direct WebRTC path, which can reveal your IP address to other participants. Both modes use encrypted WebRTC data channels. The signaling and relay operators can observe network metadata such as IP addresses and timing. Trust in the signaling service is required. Participants can save, copy or forward anything they receive. Messages, filenames, document authors, photo location tags and links you visit can identify you.
+Both Chat and Tunnel require TURN and stop if a relay is unavailable. The signaling server removes related addresses and rejects direct candidates. Both modes use encrypted WebRTC data channels. The signaling and relay operators can observe network metadata such as IP addresses and timing. Trust in the signaling service is required. Participants can save, copy or forward anything they receive. Messages, filenames, document authors, photo location tags and links you visit can identify you.
 
 ## Development
 
-Build the CLI with `go build -o ./bin/jend-dev ./cmd/jend`. In `web`, run `node server/dev-tunnel.js` for local room signaling and `npm run dev` in a second terminal. Set `JEND_TUNNEL_URL=ws://127.0.0.1:8789/api/ws` for the local CLI. Use `VITE_TUNNEL_URL` for a different browser endpoint. For Chat, point both `VITE_TURN_AUTH_URL` and `JEND_TURN_AUTH_URL` at an authorized TURN credential endpoint before starting the clients. The issuer must allow the web origin.
+Build the CLI with `go build -o ./bin/jend-dev ./cmd/jend`. In `web`, run `node server/dev-tunnel.js` for local room signaling and `npm run dev` in a second terminal. Set `JEND_TUNNEL_URL=ws://127.0.0.1:8789/api/ws` for the local CLI. Use `VITE_TUNNEL_URL` for a different browser endpoint. For both modes, point `VITE_TURN_AUTH_URL` and `JEND_TURN_AUTH_URL` at an authorized TURN credential endpoint before starting the clients. The issuer must allow the web origin.
 
 Deploy the web assets, new route and updated Node `/api/ws` together. Multiple workers need the existing shared Redis configuration. Configure [TURN](DEPLOYMENT.md) before enabling Chat. Release the CLI separately. The standalone Go pair signaler serves older transfers only.
 
