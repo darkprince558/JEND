@@ -119,7 +119,7 @@ Switch between **Transfer**, **Tunnel**, **Chat** and **Nearby** without losing 
 
 [Get the CLI](https://www.jend.app/install) shows instructions for your computer. Use it for [Nearby](#nearby), [resumable transfers](docs/LARGE_TRANSFERS.md) or sending files from the terminal.
 
-[Linux](#linux) · [macOS](#macos) · [Windows](#windows) · [First transfer](#quick-start) · [Update](#update) · [Uninstall](#uninstall) · [v2.11.0 downloads](https://github.com/darkprince558/JEND/releases/tag/v2.11.0)
+[Linux](#linux) · [macOS](#macos) · [Windows](#windows) · [First transfer](#quick-start) · [Update](#update) · [Uninstall](#uninstall) · [v2.12.0 downloads](https://github.com/darkprince558/JEND/releases/tag/v2.12.0)
 
 ### Linux
 
@@ -143,7 +143,7 @@ jend send
 
 ### Windows
 
-Download the [Windows x64 ZIP](https://github.com/darkprince558/JEND/releases/download/v2.11.0/jend_Windows_x86_64.zip) or [Windows ARM64 ZIP](https://github.com/darkprince558/JEND/releases/download/v2.11.0/jend_Windows_arm64.zip). Check **Settings → System → About → System type** if unsure. Extract the ZIP, open PowerShell in that folder and run `.\jend.exe send`. Use `.\jend.exe` in place of `jend` below.
+Download the [Windows x64 ZIP](https://github.com/darkprince558/JEND/releases/download/v2.12.0/jend_Windows_x86_64.zip) or [Windows ARM64 ZIP](https://github.com/darkprince558/JEND/releases/download/v2.12.0/jend_Windows_arm64.zip). Check **Settings → System → About → System type** if unsure. Extract the ZIP, open PowerShell in that folder and run `.\jend.exe send`. Use `.\jend.exe` in place of `jend` below.
 
 With [Scoop](https://scoop.sh/) installed, run these commands in PowerShell instead.
 
@@ -194,7 +194,7 @@ Close JEND first. Use the same method you installed with. Keep your transfers an
 <details>
 <summary>Linux packages, local installer and Go</summary>
 
-[Release assets](https://github.com/darkprince558/JEND/releases/tag/v2.11.0) include `.deb` for Debian and Ubuntu, `.rpm` for Fedora and `.apk` for Alpine. Use `amd64` for Intel or AMD x64 and `arm64` for 64-bit ARM. Compare downloads with the [release checksums](https://github.com/darkprince558/JEND/releases/download/v2.11.0/checksums.txt).
+[Release assets](https://github.com/darkprince558/JEND/releases/tag/v2.12.0) include `.deb` for Debian and Ubuntu, `.rpm` for Fedora and `.apk` for Alpine. Use `amd64` for Intel or AMD x64 and `arm64` for 64-bit ARM. Compare downloads with the [release checksums](https://github.com/darkprince558/JEND/releases/download/v2.12.0/checksums.txt).
 
 To inspect the script before running it, open [scripts/install.sh](scripts/install.sh) in a checkout and run `sh scripts/install.sh`. It requires curl, tar, install and either sha256sum or shasum. For offline removal, run `sh scripts/install.sh --uninstall`. If you set `JEND_INSTALL_DIR` to a custom absolute path, use that same directory for removal. The script leaves unmanaged and modified binaries alone.
 
@@ -204,7 +204,7 @@ To build the CLI from source, install [Go 1.24.2 or newer](go.mod), open a check
 
 ## Quick start
 
-**Using v2.11.0 on different networks?** Run `jend send --web report.pdf` and enter the code at [Receive](https://www.jend.app/receive). The old default AWS identity pool is unavailable. Native cross-network transfers need the updated source on **both** computers. See [native connectivity](docs/NATIVE_CONNECTIVITY.md). Local discovery and explicit addresses still work independently.
+**For transfers across networks, update both computers to v2.12.0 or later.** The old v2.11.0 AWS identity pool is unavailable. If you can only update one device, use `jend send --web report.pdf` and enter the code at [Receive](https://www.jend.app/receive). See [native connectivity](docs/NATIVE_CONNECTIVITY.md).
 
 Run this in Terminal or PowerShell to open the send menu.
 
@@ -258,7 +258,7 @@ Use `--yes` only when you trust the sender. Direct headless receives skip the in
 
 The following guidance applies to the current checkout. Check the receiving client and service configuration before using an older release.
 
-- **HTTPS links** work between browsers and the [CLI built from this checkout](docs/CLI_REFERENCE.md#one-time-https-links). The packaged v2.11.0 CLI predates this feature.
+- **HTTPS links** work between browsers and [JEND v2.12.0 and later](docs/CLI_REFERENCE.md#one-time-https-links). Use `jend https send photo.jpg` for a one-time link up to 8 MiB when WebRTC is blocked.
 - **Browser code sharing** uses WebRTC. `jend send --web report.pdf` requires the browser and CLI to use the same WebSocket signaling service. Use the eight-character code in either case or select High security for an exact 24-character code with sender approval. See [transfer settings](docs/CLI_REFERENCE.md#transfer-security). Cloud QR sends now use the hosted browser transfer by default. For phone uploads, open [Receive](https://www.jend.app/receive) on the computer.
 - **Direct CLI transfers** use QUIC. See [native connectivity](docs/NATIVE_CONNECTIVITY.md) for discovery, connection paths and relay requirements.
 - **S3 delivery** requires a separately configured identity pool and bucket. See [CLI configuration](docs/CLI_REFERENCE.md). The old public AWS defaults are unavailable.

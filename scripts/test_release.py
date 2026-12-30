@@ -86,6 +86,21 @@ with tempfile.TemporaryDirectory(prefix='JEND Trip 照片 ') as work:
     status = run(fresh, 'update', '--check', env=env)
     if 'Already up to date' not in status or fresh.read_bytes() != reference:
         raise ValueError(status)
+    # Check the binary a user already has, including its own updater.
+    # A new build with an older version label cannot establish that path.
+    if tuple(map(int, current[1:].split('.'))) >= (2, 12, 0):
+        installed = install('v2.11.0', home / 'installed')
+        before = installed.read_bytes()
+        available = run(installed, 'update', '--check', env=env)
+        if 'Run jend update to install ' + current not in available or installed.read_bytes() != before:
+            raise ValueError('Published upgrade check failed: ' + available)
+        updated = run(installed, 'update', env=env)
+        if 'Updated to ' + current not in updated or installed.read_bytes() != reference:
+            raise ValueError('Published upgrade did not produce the released binary: ' + updated)
+        check(installed)
+        transfer(installed)
+        print('Verified published v2.11.0 to', current, 'and transferred bytes', flush=True)
+        installed.unlink()
     old = install(previous, home / 'upgrade')
     # Follow the documented standalone upgrade path for older unverified updaters.
     shutil.copy2(fresh, old)

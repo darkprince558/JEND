@@ -20,7 +20,7 @@ Replace `CODE` with the new private `n1-` code. Keep raw terminal logs private a
 
 ### Signaling and discovery
 
-If v2.11.0 reports a missing Cognito pool, the default cloud route is unavailable. Use `jend send --web FILE` with [Receive](https://www.jend.app/receive). For two terminals, use the current source at both ends. See [native connectivity](NATIVE_CONNECTIVITY.md).
+If v2.11.0 reports a missing Cognito pool, the default cloud route is unavailable. Use `jend send --web FILE` with [Receive](https://www.jend.app/receive). For two terminals, use v2.12.0 or later at both ends. See [native connectivity](NATIVE_CONNECTIVITY.md).
 
 - Current private codes use the hosted WebSocket service. Confirm the sender reports online readiness. Use the same signaler on both devices. Check for unintended legacy identity-pool or broker overrides.
 - If discovery fails on the LAN, try a known permitted `--host` address. To diagnose the hosted route separately, use `JEND_RELAY_ONLY=true` on both ends without explicit hosts.

@@ -6,7 +6,7 @@ Only `send` and `receive` open transfer menus without arguments.
 
 ## One-time HTTPS links
 
-Available in this checkout after v2.11.0. If your installed version lacks `jend https`, use [Transfer](https://www.jend.app/) in the browser or build the current source.
+Available from v2.12.0. If your installed version lacks `jend https`, update JEND or use [Transfer](https://www.jend.app/) in the browser.
 
 ```sh
 jend https send --qr photo.jpg
@@ -42,7 +42,7 @@ Keep the sender running. Share codes and URLs privately. Local QR requires HTTPS
 
 ## Direct transfers and discovery
 
-Current private native codes use hosted WebSocket signaling after local discovery. Use this checkout on both computers for cross-network transfers. The v2.11.0 AWS pool and registry are unavailable. See [diagnosis and alternatives](NATIVE_CONNECTIVITY.md).
+Current private native codes use hosted WebSocket signaling after local discovery. Use v2.12.0 or later on both computers for cross-network transfers. The v2.11.0 AWS pool and registry are unavailable. See [diagnosis and alternatives](NATIVE_CONNECTIVITY.md).
 
 Use one code argument and preserve its case. `receive --qr` opens an upload
 page and takes no code. To join a CLI sender use `receive CODE`.
