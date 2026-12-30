@@ -445,10 +445,11 @@ func (m SendWizardModel) updateStepOptions(msg tea.KeyMsg) (tea.Model, tea.Cmd) 
 		if m.result.UseQR {
 			if m.qrModeIdx == 1 {
 				m.result.QRMode = "cloud"
+				m.result.QRLimit = 0
 			} else {
 				m.result.QRMode = "local"
+				m.result.QRLimit = downloadChoices[m.qrDownloadIdx].value
 			}
-			m.result.QRLimit = downloadChoices[m.qrDownloadIdx].value
 			m.result.QRExpire = expireChoices[m.qrExpireIdx].value
 		}
 
@@ -655,9 +656,13 @@ func (m SendWizardModel) viewStepOptions() string {
 		s.WriteString("\n")
 
 		modes := []string{"Local", "Cloud"}
-		modeDescs := []string{"Fast, home network", "Works everywhere (WebRTC)"}
+		modeDescs := []string{"HTTPS or explicit HTTP consent", "WebRTC with online signaling"}
 		s.WriteString(m.renderValuePicker("QR Mode", modes[m.qrModeIdx], modeDescs[m.qrModeIdx], m.optCursor == 3))
-		s.WriteString(m.renderValuePicker("Downloads", downloadChoices[m.qrDownloadIdx].label, "Max allowed downloads", m.optCursor == 4))
+		if m.qrModeIdx == 1 {
+			s.WriteString(m.renderValuePicker("Downloads", "Unlimited", "Cloud has no download limit", m.optCursor == 4))
+		} else {
+			s.WriteString(m.renderValuePicker("Downloads", downloadChoices[m.qrDownloadIdx].label, "Max allowed downloads", m.optCursor == 4))
+		}
 		s.WriteString(m.renderValuePicker("Expires", expireChoices[m.qrExpireIdx].label, "Link lifetime", m.optCursor == 5))
 
 		// -- Compression --
@@ -795,6 +800,12 @@ func (m SendWizardModel) getConfirmItems() []confirmItem {
 	if m.result.UseS3 {
 		modeVal = "Cloud (S3)"
 		modeDesc = "10-minute code · up to 200 MiB"
+	}
+	if m.result.UseQR {
+		modeVal, modeDesc = "Local QR", "HTTPS or explicit HTTP consent"
+		if m.result.QRMode == "cloud" {
+			modeVal, modeDesc = "Cloud QR", "WebRTC with online signaling"
+		}
 	}
 	items = append(items, confirmItem{label: "Mode", value: modeVal, desc: modeDesc})
 

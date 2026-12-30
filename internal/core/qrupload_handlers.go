@@ -196,6 +196,10 @@ func (s *QRUploadServer) handleTextUpload(w http.ResponseWriter, r *http.Request
 		return
 	}
 	s.config.OnTextComplete(req.Text)
+	count := s.incrementUploadCount(1)
+	if s.config.MaxUploads > 0 && count >= s.config.MaxUploads && s.config.OnLimitReached != nil {
+		go s.config.OnLimitReached()
+	}
 
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)

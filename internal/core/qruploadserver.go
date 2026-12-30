@@ -29,7 +29,8 @@ import (
 // Callbacks are invoked during the upload lifecycle to provide terminal feedback.
 // All callbacks are optional — nil callbacks are safely skipped.
 type QRUploadServerConfig struct {
-	TLS *tls.Config
+	TLS               *tls.Config
+	AllowInsecureHTTP bool
 	// OutputDir is the directory where uploaded files are saved.
 	OutputDir string
 
@@ -108,6 +109,9 @@ func (s *QRUploadServer) Token() string {
 //   - POST /u/{token}/upload  → handleUpload (file upload endpoint)
 //   - GET  /u/{token}/status  → handleStatus (JSON status)
 func (s *QRUploadServer) Start(ctx context.Context) error {
+	if s.config.TLS == nil && !s.config.AllowInsecureHTTP {
+		return fmt.Errorf("local QR requires TLS or explicit consent to unencrypted HTTP")
+	}
 	mux := http.NewServeMux()
 	prefix := fmt.Sprintf("/u/%s", s.token)
 
@@ -131,7 +135,7 @@ func (s *QRUploadServer) Start(ctx context.Context) error {
 	addr := fmt.Sprintf(":%d", s.config.Port)
 	s.server = &http.Server{
 		Addr:    addr,
-		Handler: mux,
+		Handler: qrPrivate(mux),
 	}
 
 	// Graceful shutdown when the context is cancelled.

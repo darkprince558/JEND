@@ -16,37 +16,37 @@ For PowerShell examples and manual LAN or Tailscale addressing, see the [CLI ref
    jend send my_video.mp4
    ```
 
-   *JEND will print a 3-word code, like `apple-brave-cat`, and copy it to your clipboard.*
+   Update both terminals before using an `n1-` code. Share it privately. Clients through v2.10.0 can send it to discovery services. Use `--no-clipboard` to avoid automatic clipboard copying.
 
 2. **Receiver:** Your friend opens their terminal and types:
 
    ```bash
-   jend receive apple-brave-cat
+   jend receive
    ```
 
-**Result:** The file transfers securely peer-to-peer. If you are on the same Wi-Fi, it transfers at local network speeds. If you are across the world, it seamlessly punches through the internet.
+Choose **Enter Transfer Code**, paste the full code and review the file before accepting. JEND tries to connect directly and can also use a relay.
 
 ## Scenario 2: Sending to (or receiving from) a phone
 
 **Goal:** You want to send a file to your iPhone or Android, or you want to easily upload a photo from your phone to your PC, without installing JEND on the phone.
 
-### To send files FROM your PC TO your phone
+For simple phone transfers, open [JEND in both browsers](https://www.jend.app/) and use Send and Receive. For a local QR transfer from the CLI, supply a certificate your phone trusts, a matching private key, and the computer’s name on that certificate. Replace the sample values below.
+
+### Computer to phone
 
 ```bash
-jend send my_document.pdf --qr --qr-mode local
+jend send --qr --qr-cert fullchain.pem --qr-key key.pem --qr-host laptop.example.com my_document.pdf
 ```
 
-* **What happens:** JEND prints a giant QR code in your terminal.
-* **Next step:** Scan the QR code with your phone's camera. Safari or Chrome will open, and the file will immediately start downloading to your phone.
+Scan the QR code on your phone. Verify the address and save the file.
 
-### To receive files FROM your phone TO your PC
+### Phone to computer
 
 ```bash
-jend receive
+jend receive --qr --qr-cert fullchain.pem --qr-key key.pem --qr-host laptop.example.com
 ```
 
-* **What happens:** The JEND interactive menu appears. Use your arrow keys to select `Scan QR (Upload from Phone)`.
-* **Next step:** In local mode JEND starts a temporary HTTP server on your trusted network and prints a QR code. Scan it with your phone, and a clean web interface will appear on your screen allowing you to select photos or type text to send directly to your computer.
+Scan the code, select a file or enter text, and approve the upload on your computer. A local QR link normally stops after one completed item or five minutes. See [local QR security](QR_SECURITY.md) for multiple files, expiry and connection choices.
 
 ## Scenario 3: Sending entire folders
 
@@ -66,8 +66,8 @@ jend send ./my_project_folder
 jend send quarterly_report.pdf --s3
 ```
 
-* **What happens:** JEND uploads the file to temporary cloud storage and displays a three-word code.
-* **Next step:** Share the code privately. Your coworker runs `jend receive happy-delta-seven` with the actual code before the transfer expires.
+* **What happens:** JEND uploads the file to temporary cloud storage and displays a private `s3v1-` code.
+* **Next step:** Share the code privately. Your coworker runs `jend receive CODE` with the actual code before the transfer expires.
 
 ## Scenario 5: Sending text and logs (Piping)
 
@@ -95,7 +95,7 @@ jend send secret_keys.txt --incognito
 **Goal:** You have a specific script running that expects a downloaded payload to land in `/tmp/payloads/`.
 
 ```bash
-jend receive happy-delta-seven --dir /tmp/payloads/
+jend receive CODE --dir /tmp/payloads/
 ```
 
 * **What happens:** Normally, JEND saves the file in the directory where you ran the command. The `--dir` flag lets you force the save destination, which is perfect for automation scripts.

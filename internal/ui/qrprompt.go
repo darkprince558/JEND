@@ -21,23 +21,23 @@ var downloadChoices = []struct {
 	label string
 	value int
 }{
-	{"Unlimited", 0},
 	{"1 download", 1},
 	{"2 downloads", 2},
 	{"3 downloads", 3},
 	{"5 downloads", 5},
 	{"10 downloads", 10},
+	{"Unlimited", 0},
 }
 
 var expireChoices = []struct {
 	label string
 	value time.Duration
 }{
-	{"Never", 0},
 	{"5 minutes", 5 * time.Minute},
 	{"15 minutes", 15 * time.Minute},
 	{"30 minutes", 30 * time.Minute},
 	{"1 hour", 1 * time.Hour},
+	{"Never", 0},
 }
 
 type qrField int
@@ -59,6 +59,7 @@ type QRPromptModel struct {
 	approveIdx    int // 0 = No, 1 = Yes
 	confirmed     bool
 	cancelled     bool
+	upload        bool
 	cloudDisabled bool // true if cloud mode isn't available yet
 }
 
@@ -66,8 +67,8 @@ func NewQRPromptModel() QRPromptModel {
 	return QRPromptModel{
 		activeField:   fieldMode,
 		modeIdx:       0, // Local
-		downloadIdx:   0, // Unlimited
-		expireIdx:     0, // Never
+		downloadIdx:   0, // One item
+		expireIdx:     0, // Five minutes
 		approveIdx:    0, // No
 		cloudDisabled: false,
 	}
@@ -144,7 +145,7 @@ func (m QRPromptModel) View() string {
 
 	// Mode
 	modes := []string{"Local", "Cloud"}
-	modeDescs := []string{"Fast, home/hotspot WiFi", "Works everywhere (WebRTC)"}
+	modeDescs := []string{"HTTPS or explicit HTTP consent", "WebRTC with online signaling"}
 	ptr := " "
 	if m.activeField == fieldMode {
 		ptr = pointerStyle.Render("›")
@@ -168,14 +169,22 @@ func (m QRPromptModel) View() string {
 	if m.activeField == fieldDownloads {
 		ptr = pointerStyle.Render("›")
 	}
-	s += fmt.Sprintf("  %s %s ", ptr, labelStyle.Render("Downloads:"))
-	for i, ch := range downloadChoices {
-		if i == m.downloadIdx {
-			s += selectedStyle.Render("[" + ch.label + "]")
-		} else {
-			s += dimStyle.Render(" " + ch.label + " ")
+	if m.modeIdx == 1 && !m.upload {
+		s += fmt.Sprintf("  %s %s %s", ptr, labelStyle.Render("Downloads:"), dimStyle.Render("Cloud downloads have no count limit"))
+	} else {
+		s += fmt.Sprintf("  %s %s ", ptr, labelStyle.Render("Item limit:"))
+		for i, ch := range downloadChoices {
+			label := ch.label
+			if ch.value > 0 {
+				label = fmt.Sprint(ch.value)
+			}
+			if i == m.downloadIdx {
+				s += selectedStyle.Render("[" + label + "]")
+			} else {
+				s += dimStyle.Render(" " + label + " ")
+			}
+			s += " "
 		}
-		s += " "
 	}
 	s += "\n"
 
@@ -224,9 +233,13 @@ func (m QRPromptModel) Result() QROptions {
 	if m.modeIdx == 1 {
 		mode = "cloud"
 	}
+	limit := downloadChoices[m.downloadIdx].value
+	if mode == "cloud" && !m.upload {
+		limit = 0
+	}
 	return QROptions{
 		Mode:         mode,
-		MaxDownloads: downloadChoices[m.downloadIdx].value,
+		MaxDownloads: limit,
 		ExpireAfter:  expireChoices[m.expireIdx].value,
 		AutoApprove:  m.approveIdx == 1,
 		Cancelled:    m.cancelled,

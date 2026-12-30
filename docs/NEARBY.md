@@ -27,7 +27,7 @@ The public website can share without the CLI through WebRTC. It cannot enumerate
 
 The public website uses Redis for shared room coordination across signaling instances. Unclaimed offers expire after four minutes. Browser peers can use short-lived Cloudflare TURN credentials after matching. Direct-only disk transfers require a reachable peer. For self-hosted configuration see [deployment](DEPLOYMENT.md).
 
-Use `jend send --web FILE` for a browser code and QR link. For offline local QR, supply `--qr-cert` and `--qr-key` on either send or receive, with a certificate trusted by the phone and covering the advertised address. Use `--qr-host` for a DNS name on that certificate. A missing or mismatched pair fails. Without certificate options, local QR uses HTTP. Use that mode only on trusted networks.
+Use `jend send --web FILE` for a browser code and QR link. For offline local QR, supply `--qr-cert` and `--qr-key` on either send or receive, with a certificate trusted by the phone and covering the advertised address. Use `--qr-host` for a DNS name on that certificate. A missing or mismatched pair fails. Without certificate options, local QR stops unless you explicitly allow unencrypted HTTP. See [local QR security](QR_SECURITY.md).
 
 ## Optional desktop actions
 

@@ -25,21 +25,22 @@ import (
 
 // QRServerConfig holds the configuration for the QR download server.
 type QRServerConfig struct {
-	TLS            *tls.Config
-	FilePath       string
-	FileName       string
-	FileSize       int64
-	FileHash       string
-	IsText         bool
-	TextContent    string
-	Token          string
-	Port           int
-	MaxDownloads   int           // 0 = unlimited
-	ExpireAfter    time.Duration // 0 = never
-	OnProgress     func(sent, total int64)
-	OnComplete     func(downloadCount int)
-	OnLimitReached func() // called when MaxDownloads is reached
-	OnExpire       func() // called when ExpireAfter fires
+	TLS               *tls.Config
+	AllowInsecureHTTP bool
+	FilePath          string
+	FileName          string
+	FileSize          int64
+	FileHash          string
+	IsText            bool
+	TextContent       string
+	Token             string
+	Port              int
+	MaxDownloads      int           // 0 = unlimited
+	ExpireAfter       time.Duration // 0 = never
+	OnProgress        func(sent, total int64)
+	OnComplete        func(downloadCount int)
+	OnLimitReached    func() // called when MaxDownloads is reached
+	OnExpire          func() // called when ExpireAfter fires
 }
 
 // QRServer is a lightweight HTTP server that serves a single file for download.
@@ -64,6 +65,9 @@ func NewQRServer(cfg QRServerConfig) *QRServer {
 
 // Start begins serving on the configured port. It blocks until the server shuts down.
 func (s *QRServer) Start(ctx context.Context) error {
+	if s.config.TLS == nil && !s.config.AllowInsecureHTTP {
+		return fmt.Errorf("local QR requires TLS or explicit consent to unencrypted HTTP")
+	}
 	mux := http.NewServeMux()
 
 	prefix := fmt.Sprintf("/d/%s", s.config.Token)
@@ -87,7 +91,7 @@ func (s *QRServer) Start(ctx context.Context) error {
 	addr := fmt.Sprintf(":%d", s.config.Port)
 	s.server = &http.Server{
 		Addr:    addr,
-		Handler: mux,
+		Handler: qrPrivate(mux),
 	}
 
 	// Graceful shutdown on context cancel
@@ -315,4 +319,14 @@ func qrScheme(conf *tls.Config) string {
 		return "https"
 	}
 	return "http"
+}
+
+// QR paths contain a bearer token. Avoid caching the page, metadata or payload.
+func qrPrivate(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("Referrer-Policy", "no-referrer")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		next.ServeHTTP(w, r)
+	})
 }
