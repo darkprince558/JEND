@@ -1,3 +1,4 @@
+import { TextLinkIcon } from '../../TextLinkIcon'
 import { useState, useEffect, useRef, lazy } from 'react'
 import { ArrowUp, Camera, Check, Download, FileText, LoaderCircle, Plus, X } from 'lucide-react'
 import { Shell, CopyButton } from '../../Shell'
@@ -168,7 +169,7 @@ function DirectUpload({ base, target }: { base: string; target: string }) {
         <>
           <textarea
             autoFocus
-            placeholder="Type or paste a note…"
+            placeholder="Type or paste text or a link…"
             aria-label="Text to send"
             value={text}
             onChange={(e) => {
@@ -234,7 +235,7 @@ function DirectUpload({ base, target }: { base: string; target: string }) {
                   setError('')
                 }}
               >
-                <FileText />
+                <TextLinkIcon />
                 {text ? 'Edit text' : 'Text'}
               </button>
             )}

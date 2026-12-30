@@ -162,7 +162,8 @@ export function Scanner({ onDone, onClose }: Props) {
   const [index, setIndex] = useState(0)
   const [image, setImage] = useState<ImageData>()
   const [camera, setCamera] = useState(true)
-  const [pdf, setPdf] = useState(false)
+  const [pdf, setPdf] = useState(true)
+  const [automatic, setAutomatic] = useState(true)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState('')
   const page = pages[index]
@@ -175,7 +176,12 @@ export function Scanner({ onDone, onClose }: Props) {
     setError('')
     try {
       const data = await photo(list[at].file, list[at].turn)
-      if (auto) list[at].corners = detectPage(data)
+      if (auto) {
+        const detected = detectPage(data)
+        // Retain a stable live outline if the full resolution pass misses.
+        if (detected.some(({ x, y }) => x > 0 && x < 1 && y > 0 && y < 1))
+          list[at].corners = detected
+      }
       setPages(list)
       setIndex(at)
       setImage(data)
@@ -243,11 +249,11 @@ export function Scanner({ onDone, onClose }: Props) {
     return (
       <>
         <Camera
-          documentMode
+          documentMode={{ auto: automatic, toggle: () => setAutomatic(!automatic) }}
           onClose={() => (pages.length ? setCamera(false) : onClose())}
-          onCapture={(file) =>
+          onCapture={(file, corners) =>
             void load(
-              [...pages, { file, turn: 0, corners: frame(), enhance: true }],
+              [...pages, { file, turn: 0, corners: corners ?? frame(), enhance: true }],
               pages.length,
               true,
             )
@@ -259,7 +265,12 @@ export function Scanner({ onDone, onClose }: Props) {
   return (
     <div className="scan-editor stack">
       <div className="row">
-        <button className="plain" aria-label="Close scanner" title="Close scanner" onClick={onClose}>
+        <button
+          className="plain"
+          aria-label="Close scanner"
+          title="Close scanner"
+          onClick={onClose}
+        >
           <X />
         </button>
         {pages.length > 1 ? (
@@ -337,7 +348,7 @@ export function Scanner({ onDone, onClose }: Props) {
           Add page
         </button>
         <button className="primary" onClick={finish}>
-          {pages.length > 1 ? 'Use PDF' : 'Use scan'}
+          {pages.length > 1 || pdf ? 'Use PDF' : 'Use JPG'}
           <ArrowRight />
         </button>
       </div>

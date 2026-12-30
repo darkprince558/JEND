@@ -16,6 +16,7 @@ import { QRCodeSVG } from 'qrcode.react'
 import { CodeField, CopyButton, Shell } from './Shell'
 import { Attachment } from './Attachment'
 import { useRoom, makeRoom, parseInvite, type Invite } from './useRoom'
+import { forgetRoom, readRoom, rememberRoom } from './roomReload'
 import type { Entry } from './lib/pipe'
 import './tunnel.css'
 
@@ -219,7 +220,9 @@ function Timeline({ entries, files = false }: { entries: Entry[]; files?: boolea
 
 type Props = { chat?: boolean; embedded?: boolean; initialCode?: string }
 export default function Tunnel({ chat = false, embedded = false, initialCode }: Props) {
-  const [invite, setInvite] = useState<Invite>()
+  const [invite, setInvite] = useState<Invite | undefined>(() =>
+    initialCode ? undefined : readRoom(chat),
+  )
   const [input, setInput] = useState(
     () => initialCode ?? (embedded ? '' : parseInvite(location.href, chat)),
   )
@@ -259,6 +262,38 @@ export default function Tunnel({ chat = false, embedded = false, initialCode }: 
   const inviteVisible = !!invite && open && (sharing || (waiting && invite.create))
   const title = chat ? 'Chat' : 'Tunnel'
 
+  useEffect(() => {
+    forgetRoom()
+  }, [])
+  useEffect(() => {
+    if (!open || !invite || !peers.length) return
+    function exiting(event: PageTransitionEvent) {
+      if (
+        event.persisted ||
+        !invite ||
+        !panel.current ||
+        panel.current.closest('[hidden], [inert]')
+      )
+        return
+      rememberRoom(
+        chat,
+        invite.code,
+        peers.map((p) => p.id),
+        expiresAt,
+      )
+    }
+    window.addEventListener('pagehide', exiting)
+    return () => window.removeEventListener('pagehide', exiting)
+  }, [chat, expiresAt, invite, open, peers])
+  useEffect(() => {
+    if (!active) return
+    const warn = (event: BeforeUnloadEvent) => {
+      event.preventDefault()
+      event.returnValue = true
+    }
+    window.addEventListener('beforeunload', warn)
+    return () => window.removeEventListener('beforeunload', warn)
+  }, [active])
   useEffect(() => {
     if (embedded || invite) return
     function prefill() {
@@ -300,6 +335,7 @@ export default function Tunnel({ chat = false, embedded = false, initialCode }: 
     setInvite({ create, code })
   }
   function leave() {
+    forgetRoom()
     setInvite(undefined)
     setTarget('all')
     setDrafts({})

@@ -42,12 +42,19 @@ export function ReceivedItem({ item, onSaved }: { item: Incoming; onSaved: () =>
   const file = useMemo(() => new File([item.blob], item.name, { type: item.blob.type }), [item])
   const [extracted, setExtracted] = useState('')
   const photo = isPhoto(file)
+  // Classify locally. Never fetch, preview or automatically visit a received URL.
+  const link = !!item.text && /^https?:\/\/[^\s]+$/i.test(item.text) && URL.canParse?.(item.text)
   return (
     <>
       {item.text !== undefined ? (
         <>
           <pre>{item.text}</pre>
-          <CopyButton value={item.text} label="Copy text" onCopied={onSaved} />
+          <CopyButton
+            value={item.text}
+            link={link}
+            label={link ? 'Copy link' : 'Copy text'}
+            onCopied={onSaved}
+          />
         </>
       ) : (
         <>

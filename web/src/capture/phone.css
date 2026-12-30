@@ -22,6 +22,9 @@
   min-height: 44px;
   font-size: 15px;
 }
+.handset .shortcuts {
+  grid-template-columns: 1fr 1.6fr 1fr;
+}
 .pager {
   display: flex;
   justify-content: center;
@@ -38,4 +41,26 @@
   .phone-invite h2 {
     font-size: 16px;
   }
+}
+
+.handset .phone-pickers > .primary {
+  flex: 1.55;
+}
+.handset .row h1 {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.phone-invite > svg {
+  flex-shrink: 0;
+  min-width: 123px;
+}
+.phone-invite > div {
+  min-width: 0;
+}
+.phone-invite .copy-action {
+  width: 100%;
+}
+.phone-invite .copy-action button {
+  min-width: 0;
+  padding-inline: 6px;
 }

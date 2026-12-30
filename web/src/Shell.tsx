@@ -1,3 +1,4 @@
+import { NetworkCheck } from './NetworkCheck'
 import { Wordmark } from './Wordmark'
 import {
   createContext,
@@ -10,6 +11,7 @@ import {
   type ReactNode,
 } from 'react'
 import {
+  Activity,
   ArrowLeftRight,
   Download,
   Check,
@@ -63,6 +65,7 @@ export function Frame({
       return false
     }
   })
+  const [checking, setChecking] = useState(false)
   const navigation = useRef<HTMLElement>(null)
   const menu = useRef<HTMLDetailsElement>(null)
   const path = location.pathname === '/receive' ? '/' : location.pathname
@@ -157,6 +160,18 @@ export function Frame({
                     {night ? <Sun /> : <Moon />}
                     {night ? 'Day theme' : 'Night theme'}
                   </button>
+                  <button
+                    type="button"
+                    aria-haspopup="dialog"
+                    onClick={() => {
+                      if (menu.current) menu.current.open = false
+                      menu.current?.querySelector('summary')?.focus()
+                      setChecking(true)
+                    }}
+                  >
+                    <Activity />
+                    Check connection
+                  </button>
                   <a href="/console">
                     <TerminalSquare />
                     Retro console
@@ -165,6 +180,7 @@ export function Frame({
               </details>
             </div>
           </header>
+          {checking && <NetworkCheck onClose={() => setChecking(false)} />}
         </>
       )}
       {onNavigate ? (

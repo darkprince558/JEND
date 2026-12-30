@@ -58,19 +58,25 @@ Press <kbd>A</kbd> to send. **Phone** opens a pairing QR code. Use the arrow key
 ### Send photos from a phone to a laptop
 
 1. On your laptop, open [Receive](https://www.jend.app/receive). Scan the QR code with your phone or tablet.
-2. Take a photo, choose one from your library or scan a document. Tap **Send**.
+2. Choose **Upload photo** for a saved image, **Files** for any file, **Camera** for a new photo, **Scan document** for a PDF or **Text** for a note or link. Multiple selections travel in one editable ZIP. Review it and tap **Send**.
 3. On your laptop, choose **Copy image** and paste it into ChatGPT, a document or a message. You can also **Save file**.
 
 [![A phone sharing Moonrise.png and a laptop displaying the transferred image with Copy image selected](docs/media/phone-to-laptop.png)](https://www.jend.app/receive)
 
-Scan once and keep sending. For printed notes or a QR code in a photo, choose **Scan text & QR** and copy the result. Availability depends on your browser.
+Scan once and keep sending. To start on your phone without pairing, open [Send](https://www.jend.app/) and choose **Photos** or **Camera**. For printed notes or a QR code in a photo, choose **Scan text & QR** and copy the result. Availability depends on your browser.
+
+**Scanning a page?** Keep all four edges in view. Tap **Auto** to switch to manual capture or use the gallery icon to import a page. Detection and straightening run on your device. Choose **JPG** for a single image.
+
+**Checking your network?** Open **… → Check connection** to test browser support and time the connection to JEND’s signaling server. A peer connection still needs both devices. Longer transfers show a speed graph and the route when available. Wait for the receipt before closing the tab.
+
+**If a tab reloads**, phone pairing tries to reconnect for 25 seconds. Chat and Tunnel can rejoin within 30 seconds while the invite is open and a previous participant remains. Recovery uses temporary connection details in that tab. Save received items before reloading. Unsent drafts and received files in the reloaded tab are cleared. For a one-off transfer, select the content again and share a fresh code.
 
 ### Folders, scans and chat
 
 | To share | Choose |
 | --- | --- |
 | A folder | **Folder** → edit names, choose compression and name the ZIP → **Get code** |
-| A document | **Scan** → capture one or more pages → export a JPEG or PDF |
+| A document | **Scan** → hold still for automatic capture → adjust corners → **Add page** or **Use PDF** |
 | A snippet | **Text** → type or paste → **Get code** |
 | A conversation | **Chat** → **Start chat** → share the private invite |
 | An open file exchange | **Tunnel** → **Create tunnel** → invite people and drop files |

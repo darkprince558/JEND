@@ -11,6 +11,7 @@ export type Entry = {
   size?: number
   state?: string
   done?: number
+  completed?: number
   url?: string
   accept?: () => void
   decline?: () => void
@@ -282,6 +283,7 @@ export class Pipe {
   private progress(row: Entry, n: number) {
     const pct = Math.floor((n * 100) / (row.size || 1))
     if (pct === row.done) return
+    row.completed = n
     row.done = pct
     row.state = 'Transferring'
     this.update(row)

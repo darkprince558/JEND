@@ -94,3 +94,10 @@
   font-size: 20px;
   font-weight: 630;
 }
+.archive-editor .rename-field small {
+  flex: none;
+  white-space: nowrap;
+}
+.archive-editor .rename-field input {
+  min-width: 0;
+}

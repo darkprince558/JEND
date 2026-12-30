@@ -1,3 +1,4 @@
+import { TransferMeter } from './TransferMeter'
 import { Download, File, X } from 'lucide-react'
 import type { Entry } from './lib/pipe'
 import { fileSize, savePicker } from './lib/diskTransfer'
@@ -15,7 +16,12 @@ export function Attachment({ entry: e }: { entry: Entry }) {
         {e.state === 'Transferring' ? ' ' + e.done + '%' : ''}
       </small>
       {e.state === 'Transferring' && (
-        <progress max="100" value={e.done} aria-label={'Transfer ' + e.name} />
+        <TransferMeter
+          label={'Transfer ' + e.name}
+          percent={e.done ?? 0}
+          total={e.size}
+          completed={e.completed}
+        />
       )}
       {e.cancel && (
         <div>

@@ -1,0 +1,52 @@
+.transfer-meter,
+.j-attachment > .transfer-meter {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.35;
+  color: var(--muted);
+}
+.transfer-meter progress {
+  accent-color: var(--accent);
+  height: 10px;
+  width: 100%;
+}
+.meter-stats {
+  display: grid;
+  gap: 4px;
+}
+.meter-line {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 2px 8px;
+}
+.meter-line strong {
+  color: var(--accent);
+  font-weight: 600;
+}
+.transfer-meter .meter-trend {
+  display: block;
+  width: 100%;
+  height: 30px;
+  color: var(--accent);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .meter-stats,
+  .meter-trend {
+    animation: meter-in 180ms ease-out;
+  }
+  .transfer-meter progress::-webkit-progress-value {
+    transition: width 140ms linear;
+  }
+}
+@keyframes meter-in {
+  from {
+    opacity: 0;
+    transform: translateY(3px);
+  }
+}

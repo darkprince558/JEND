@@ -10,6 +10,8 @@ import {
   BookOpen,
   Download,
 } from 'lucide-react'
+import { phoneReload } from '../../capture/usePhoneLink'
+import { readRoom } from '../../roomReload'
 import { ScreenTabBar } from './ScreenTabBar'
 import { labels, tabs, type Tab } from './tabs'
 import { RetroRays } from './RetroRays'
@@ -103,8 +105,10 @@ function Hardware({ current, navigate }: { current: Tab; navigate: (tab: Tab) =>
 }
 
 export default function Device() {
-  const [current, setCurrent] = useState<Tab>('TERMINAL')
-  const [visited, setVisited] = useState<Set<Tab>>(() => new Set(['TERMINAL']))
+  const [current, setCurrent] = useState<Tab>(() =>
+    readRoom(true) ? 'CONNECT' : phoneReload(true) ? 'QR' : 'TERMINAL',
+  )
+  const [visited, setVisited] = useState<Set<Tab>>(() => new Set([current]))
   const [code, setCode] = useState<string>()
   const [focused, setFocused] = useState(false)
   const [dark, setDark] = useState(() => {

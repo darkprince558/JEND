@@ -69,7 +69,7 @@ test(
         { svg: kind === 'qr' ? qrFixture(value) : '', value },
       )
       await page
-        .locator('input[type=file][multiple]')
+        .locator('input[type=file]:not([accept])[multiple]')
         .first()
         .setInputFiles({
           name: kind + '.png',

@@ -78,7 +78,7 @@
   padding-block: 10px;
 }
 @media (orientation: landscape) and (max-height: 540px) {
-  .jend:has(.capture-camera) .skybar {
+  .jend:has(.stage:not([hidden]) .capture-camera) .skybar {
     display: none;
   }
   .jend .window:has(.capture-camera) {
@@ -140,5 +140,50 @@
 @media (orientation: landscape) and (max-height: 540px) {
   .capture-camera .scan-label span {
     display: none;
+  }
+}
+.capture-camera .camera-corners polygon {
+  fill: #ffda4230;
+  stroke: #ffda42;
+  transition: fill 180ms, stroke 180ms;
+}
+.capture-camera .camera-corners polygon.steady {
+  fill: #47ebac35;
+  stroke: #47ebac;
+}
+.capture-camera .scan-hint {
+  position: absolute;
+  left: 50%;
+  top: 12px;
+  transform: translateX(-50%);
+  padding: 6px 12px;
+  white-space: nowrap;
+  font-size: 14px;
+  font-weight: 550;
+  border-radius: 18px;
+  background: #11111cce;
+  color: white;
+  pointer-events: none;
+}
+.capture-camera .camera-top .auto-scan {
+  margin-left: auto;
+  padding-inline: 12px;
+  border-radius: 22px;
+  background: var(--tint);
+  font-size: 14px;
+}
+.capture-camera .auto-scan[aria-pressed='true'] {
+  color: var(--accent);
+}
+.capture-camera .camera-top .auto-scan + button {
+  margin-left: 8px;
+}
+@media (orientation: landscape) and (max-height: 540px), (max-width: 380px) {
+  .capture-camera .camera-top:has(.auto-scan) .scan-label {
+    display: none;
+  }
+  .capture-camera .camera-top .auto-scan,
+  .capture-camera .camera-top .auto-scan + button {
+    margin-left: 0;
   }
 }

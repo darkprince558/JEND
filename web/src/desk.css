@@ -696,7 +696,8 @@
 }
 .shortcuts {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  container-type: inline-size;
   gap: 8px;
 }
 .jend .shortcuts button {
@@ -732,8 +733,14 @@
   .jend .shortcuts {
     gap: 2px;
   }
+}
+.jend.mini .shortcuts {
+  gap: 2px;
+}
+@container (max-width: 320px) {
   .jend .shortcuts button {
-    font-size: 13px;
+    font-size: clamp(11px, 4.8cqi, 13px);
+    letter-spacing: -0.02em;
   }
 }
 
@@ -756,4 +763,8 @@
 }
 @media(max-width:399px){
  .skybar nav a svg.lucide{display:none}
+}
+
+.jend .shortcuts svg.text-link-icon {
+  width: 28px;
 }

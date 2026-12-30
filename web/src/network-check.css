@@ -1,0 +1,89 @@
+.jend .utilities details > div:has([aria-haspopup='dialog']) {
+  width: min(216px, calc(100vw - 28px));
+}
+.jend .network-check {
+  margin: auto;
+  width: min(380px, calc(100vw - 28px));
+  max-height: calc(100svh - 28px);
+  border: 1px solid var(--line);
+  padding: 0;
+  border-radius: 25px;
+  background: var(--paper);
+  color: var(--ink);
+  box-shadow: 0 20px 80px #1d103c42;
+}
+.network-check::backdrop {
+  background: #10093055;
+  backdrop-filter: blur(5px);
+}
+.network-check section {
+  padding: 14px clamp(16px, 5vw, 24px) 22px;
+}
+.network-check section > div,
+.network-check dl > div,
+.network-check dd {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.network-check h2 {
+  font-size: 21px;
+  font-weight: 630;
+  letter-spacing: -0.035em;
+}
+.network-check section > div button {
+  width: 44px;
+  margin-right: -10px;
+  border-radius: 50%;
+  color: var(--muted);
+}
+.network-check dl {
+  margin-top: 10px;
+  font-size: 15px;
+}
+.network-check dl > div {
+  min-height: 46px;
+  border-bottom: 1px solid var(--line);
+}
+.network-check dd {
+  font-variant-numeric: tabular-nums;
+  font-weight: 560;
+}
+.network-check dd[data-state='ok'] svg {
+  color: #168957;
+}
+.night .network-check dd[data-state='ok'] svg {
+  color: #66e4ae;
+}
+.network-check dd[data-state='error'] {
+  color: var(--warning);
+}
+.network-check p {
+  color: var(--muted);
+  font-size: 14px;
+  margin: 14px 0 18px;
+}
+.network-check section > button {
+  width: 100%;
+  padding: 10px;
+  border-radius: 14px;
+  background: var(--tint);
+  color: var(--accent);
+}
+.network-check button:hover:enabled {
+  background: var(--hover);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .network-check[open] {
+    animation: jend-pop 210ms var(--settle);
+  }
+  .network-check dd[data-state='waiting'] svg {
+    animation: network-spin 1s linear infinite;
+  }
+  @keyframes network-spin {
+    to {
+      transform: rotate(360deg);
+    }
+  }
+}

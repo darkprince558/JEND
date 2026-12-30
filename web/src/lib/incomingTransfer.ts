@@ -37,7 +37,7 @@ export function transferWatch(fail: (reason: string) => void) {
 // memory. Only the recipient's separate Save action may trigger a download.
 export function receiveOne(
   rtc: Pick<JendWebRTC, 'onMessageReceived' | 'onDataChannelClose' | 'onError' | 'disconnect'>,
-  progress: (name: string, percent: number) => void,
+  progress: (name: string, percent: number, received: number, total: number) => void,
   ready: (item: Incoming) => void,
   failed: (message: string) => void,
   acknowledge?: (bytes: number) => void,
@@ -130,7 +130,7 @@ export function receiveOne(
       const percent = Math.floor((100 * received) / meta.size)
       if (percent !== lastPercent) {
         lastPercent = percent
-        progress(meta.name, percent)
+        progress(meta.name, percent, received, meta.size)
       }
     } catch {
       fail('Could not read this transfer.')

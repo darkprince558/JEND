@@ -164,7 +164,7 @@ test('touch upload preserves two files, handles refusal, then sends text indepen
     if (++attempts === 1) return route.fulfill({ status: 403, json: { error: 'Declined by recipient' } });
     return route.fulfill({ json: { ok: true, files: files.map(f => f.name), total_uploads: 2 } });
   }, true);
-  const choose = page.locator('input[type=file][multiple]');
+  const choose = page.locator('input[type=file]:not([accept])[multiple]');
   const submit = page.getByRole('button', { name: /send 2 files/i });
   await page.getByRole('heading', { name: 'Send to Fixture laptop' }).waitFor();
   await choose.setInputFiles(files[0]);

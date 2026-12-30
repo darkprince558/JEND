@@ -1,12 +1,14 @@
 import { useEffect, useRef, useState, type ChangeEvent } from 'react'
 import { Camera as CameraIcon, Image, LoaderCircle, ScanLine, SwitchCamera, X } from 'lucide-react'
+import { PageGuide } from './PageGuide'
+import type { Corners } from './document'
 import './camera.css'
 
 type CameraProps = {
-  onCapture: (file: File) => void
+  onCapture: (file: File, corners?: Corners) => void
   onClose: () => void
   onScan?: () => void
-  documentMode?: boolean
+  documentMode?: { auto: boolean; toggle: () => void }
 }
 
 type Facing = 'environment' | 'user'
@@ -52,6 +54,18 @@ export function Camera({ onCapture, onClose, onScan, documentMode }: CameraProps
   const gallery = useRef<HTMLInputElement>(null)
   const native = useRef<HTMLInputElement>(null)
   const active = useRef(false)
+  const taking = useRef(false)
+  const [picking, setPicking] = useState(false)
+  useEffect(() => {
+    const input = gallery.current!
+    const cancel = () => setPicking(false)
+    input.addEventListener('cancel', cancel)
+    window.addEventListener('focus', cancel)
+    return () => {
+      input.removeEventListener('cancel', cancel)
+      window.removeEventListener('focus', cancel)
+    }
+  }, [])
 
   useEffect(() => {
     const player = video.current!
@@ -161,20 +175,24 @@ export function Camera({ onCapture, onClose, onScan, documentMode }: CameraProps
     }
   }, [lens])
 
-  async function capture() {
-    if (!video.current || busy || view !== 'ready') return
+  async function capture(corners?: Corners) {
+    if (!video.current || busy || taking.current || view !== 'ready' || document.hidden) return
+    taking.current = true
     setBusy(true)
     setError('')
     try {
       const file = await snapshot(video.current)
-      if (active.current) onCapture(file)
+      if (active.current && !document.hidden && !video.current?.closest('[hidden], [inert]'))
+        onCapture(file, corners)
     } catch {
       if (active.current) setError('Couldn’t take that photo. Try again or choose a photo.')
     } finally {
+      taking.current = false
       if (active.current) setBusy(false)
     }
   }
   function choose(event: ChangeEvent<HTMLInputElement>) {
+    setPicking(false)
     const file = event.target.files?.[0]
     event.target.value = ''
     if (!file) return
@@ -213,6 +231,17 @@ export function Camera({ onCapture, onClose, onScan, documentMode }: CameraProps
             <span>Scan document</span>
           </strong>
         )}
+        {documentMode && view === 'ready' && (
+          <button
+            type="button"
+            className="auto-scan"
+            aria-label="Auto capture"
+            aria-pressed={documentMode.auto}
+            onClick={documentMode.toggle}
+          >
+            {documentMode.auto ? 'Auto' : 'Manual'}
+          </button>
+        )}
         {onScan && !documentMode && (
           <button
             type="button"
@@ -239,19 +268,14 @@ export function Camera({ onCapture, onClose, onScan, documentMode }: CameraProps
           muted
           className={selfie ? 'mirror' : ''}
         />
-        {documentMode && view === 'ready' && (
-          <svg className="camera-corners" aria-hidden="true" viewBox={`0 0 ${aspect * 100} 100`}>
-            {[0, 1].flatMap((x) =>
-              [0, 1].map((y) => (
-                <path
-                  key={x + '-' + y}
-                  d="M0 6V0H6"
-                  vectorEffect="non-scaling-stroke"
-                  transform={`translate(${(x ? 0.94 : 0.06) * aspect * 100} ${y ? 94 : 6}) scale(${x ? -1 : 1} ${y ? -1 : 1})`}
-                />
-              )),
-            )}
-          </svg>
+        {documentMode && view === 'ready' && !busy && !picking && !error && (
+          <PageGuide
+            video={video}
+            aspect={aspect}
+            mirror={selfie}
+            auto={documentMode.auto}
+            capture={capture}
+          />
         )}
         {view === 'opening' && (
           <span role="status">
@@ -287,7 +311,10 @@ export function Camera({ onCapture, onClose, onScan, documentMode }: CameraProps
           <button
             type="button"
             className={canTakePhoto || view === 'paused' ? 'secondary' : 'primary'}
-            onClick={() => gallery.current?.click()}
+            onClick={() => {
+              setPicking(true)
+              gallery.current?.click()
+            }}
           >
             <Image />
             Choose photo
@@ -300,7 +327,10 @@ export function Camera({ onCapture, onClose, onScan, documentMode }: CameraProps
             aria-label="Choose photo"
             title="Choose photo"
             disabled={busy}
-            onClick={() => gallery.current?.click()}
+            onClick={() => {
+              setPicking(true)
+              gallery.current?.click()
+            }}
           >
             <Image />
           </button>
@@ -310,7 +340,7 @@ export function Camera({ onCapture, onClose, onScan, documentMode }: CameraProps
             aria-label="Take photo"
             title="Take photo"
             disabled={view !== 'ready' || busy}
-            onClick={capture}
+            onClick={() => void capture()}
           >
             {busy && <LoaderCircle className="spin" />}
           </button>

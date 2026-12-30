@@ -16,68 +16,154 @@ export function validCrop(points: Corners) {
   })
 }
 
-// Sample the preview on a small grid. Prefer a contiguous sheet that stands
-// out against the margin. Uncertain boundaries default to the entire photo.
+// Keep just the outside of a connected contour. Rows are already ordered, so
+// a monotone hull needs at most two points per row, even on a textured desk.
+function outline(pixels: Int32Array, count: number, width: number, height: number) {
+  const left = new Int16Array(height).fill(width)
+  const right = new Int16Array(height).fill(-1)
+  for (let i = 0; i < count; i++) {
+    const x = pixels[i] % width,
+      y = Math.floor(pixels[i] / width)
+    left[y] = Math.min(left[y], x)
+    right[y] = Math.max(right[y], x)
+  }
+  const cross = (a: Point, b: Point, c: Point) =>
+    (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)
+  const hull: Point[] = []
+  function add(x: number, y: number, start: number) {
+    const p = { x: x + 0.5, y: y + 0.5 }
+    while (hull.length > start + 1 && cross(hull[hull.length - 2], hull[hull.length - 1], p) <= 0)
+      hull.pop()
+    hull.push(p)
+  }
+  for (let y = 0; y < height; y++) if (right[y] >= 0) add(right[y], y, 0)
+  const start = hull.length
+  for (let y = height - 1; y >= 0; y--) if (right[y] >= 0) add(left[y], y, start)
+
+  // Remove shallow bends first. Unlike diagonal extrema this still separates
+  // four corners when the phone is held at 45 degrees to the page.
+  while (hull.length > 4) {
+    const n = hull.length
+    let least = Infinity,
+      index = 0
+    for (let i = 0; i < n; i++) {
+      const a = hull[(i + n - 1) % n],
+        b = hull[(i + 1) % n]
+      const distance = Math.abs(cross(a, hull[i], b)) / (Math.hypot(a.x - b.x, a.y - b.y) || 1)
+      if (distance < least) {
+        least = distance
+        index = i
+      }
+    }
+    hull.splice(index, 1)
+  }
+  return hull
+}
+
+// Require a continuous brightness step along *each* side. A circle, a bright
+// spot, or three edges of a clipped page must not trigger the automatic shutter.
+function pageArea(points: Point[], gray: Uint8Array, w: number, h: number) {
+  if (points.length !== 4) return 0
+  let area = 0
+  for (let i = 0; i < 4; i++) {
+    const a = points[i],
+      b = points[(i + 1) % 4],
+      c = points[(i + 2) % 4]
+    if (a.x < 4 || a.y < 4 || a.x > w - 4 || a.y > h - 4) return 0
+    const dx = b.x - a.x,
+      dy = b.y - a.y
+    const length = Math.hypot(dx, dy)
+    const sine = (dx * (c.y - b.y) - dy * (c.x - b.x)) / (length * Math.hypot(c.x - b.x, c.y - b.y))
+    if (length < Math.min(w, h) * 0.2 || sine < 0.6) return 0
+    area += a.x * b.y - a.y * b.x
+    const nx = (-dy * 3) / length,
+      ny = (dx * 3) / length
+    let lighter = 0,
+      darker = 0,
+      paper = 0
+    for (let j = 1; j <= 20; j++) {
+      const x = a.x + (dx * j) / 21,
+        y = a.y + (dy * j) / 21
+      const inside = gray[Math.floor(y + ny) * w + Math.floor(x + nx)]
+      const outside = gray[Math.floor(y - ny) * w + Math.floor(x - nx)]
+      if (inside - outside > 12) lighter++
+      if (outside - inside > 12) darker++
+      paper += inside
+    }
+    if (Math.max(lighter, darker) < 15 || paper < 20 * 75) return 0
+  }
+  return area / 2
+}
+
 export function detectPage({ data, width, height }: ImageData): Corners {
-  const step = Math.max(1, Math.ceil(Math.max(width, height) / 320))
-  const w = Math.ceil(width / step),
-    h = Math.ceil(height / step)
+  const scale = Math.min(1, 320 / Math.max(width, height))
+  const w = Math.round(width * scale),
+    h = Math.round(height * scale)
+  if (Math.min(w, h) < 32) return frame()
   const gray = new Uint8Array(w * h)
-  const border: number[] = []
-  let light = 0
-  for (let y = 0; y < h; y++)
+  for (let y = 0; y < h; y++) {
+    const row = Math.floor(((y + 0.5) * height) / h) * width
     for (let x = 0; x < w; x++) {
-      const k = 4 * step * (y * width + x)
-      const value = (gray[y * w + x] = (data[k] * 3 + data[k + 1] * 6 + data[k + 2]) / 10)
-      if (x === 0 || x === w - 1 || y === 0 || y === h - 1) border.push(value)
-      light = Math.max(light, value)
+      const k = (row + Math.floor(((x + 0.5) * width) / w)) * 4
+      gray[y * w + x] = (data[k] * 3 + data[k + 1] * 6 + data[k + 2]) / 10
     }
-  border.sort((a, b) => a - b)
-  const dark = border[Math.floor(border.length * 0.5)]
-  if (light - dark < 35) return frame()
-  const threshold = Math.max(76, dark + (light - dark) * 0.5)
+  }
+
+  // Opposing three-pixel strips smooth noise while measuring local contrast.
+  // Start with strong edges to separate paper from wood grain, then retry
+  // softer boundaries for light desks. No full-resolution working buffers.
+  const strength = new Uint8Array(w * h)
+  for (let y = 1; y < h - 1; y++) {
+    for (let p = y * w + 1; p < (y + 1) * w - 1; p++) {
+      const a = gray[p - w - 1],
+        b = gray[p - w + 1],
+        c = gray[p + w - 1],
+        d = gray[p + w + 1]
+      const dx = a + gray[p - 1] + c - b - gray[p + 1] - d
+      const dy = a + gray[p - w] + b - c - gray[p + w] - d
+      strength[p] = Math.max(Math.abs(dx), Math.abs(dy)) / 3
+    }
+  }
   const queue = new Int32Array(w * h)
-  const next = (n: number) => {
-    if (gray[n] > threshold) {
-      gray[n] = 0
-      queue[count++] = n
-    }
-  }
-  let count = 0,
-    best = w * h * 0.15,
-    area = frame()
-  for (let i = 0; i < gray.length; i++) {
-    if (gray[i] <= threshold) continue
-    count = 0
-    next(i)
-    const scores = [-Infinity, -Infinity, -Infinity, -Infinity]
-    const edges = frame()
-    for (let read = 0; read < count; read++) {
-      const p = queue[read],
-        x = p % w,
-        y = Math.floor(p / w)
-      if (x > 0) next(p - 1)
-      if (x < w - 1) next(p + 1)
-      if (y > 0) next(p - w)
-      if (y < h - 1) next(p + w)
-      const u = x / w,
-        v = y / h
-      const directions = [-u - v, u - v, u + v, -u + v]
-      for (let j = 0; j < 4; j++)
-        if (directions[j] > scores[j]) {
-          edges[j] = { x: u, y: v }
-          scores[j] = directions[j]
+  const seen = new Uint8Array(w * h)
+  const offsets = [-w - 1, -w, -w + 1, -1, 1, w - 1, w, w + 1]
+  for (const threshold of [38, 20, 10]) {
+    seen.fill(0)
+    let best = w * h * 0.15,
+      page: Point[] | undefined
+    for (let i = 0; i < strength.length; i++) {
+      if (strength[i] < threshold || seen[i]) continue
+      let count = 1
+      queue[0] = i
+      seen[i] = 1
+      for (let read = 0; read < count; read++) {
+        for (const offset of offsets) {
+          const p = queue[read] + offset
+          if (!seen[p] && strength[p] >= threshold) {
+            seen[p] = 1
+            queue[count++] = p
+          }
         }
+      }
+      if (count < Math.min(w, h)) continue
+      const points = outline(queue, count, w, h)
+      const area = pageArea(points, gray, w, h)
+      if (area > best) {
+        page = points
+        best = area
+      }
     }
-    if (count > best && validCrop(edges)) {
-      area = edges
-      best = count
+    if (page) {
+      const first = page.reduce((a, b) => (a.x + a.y < b.x + b.y ? a : b))
+      const start = page.indexOf(first)
+      const corners = frame().map((_, i) => {
+        const p = page[(i + start) % 4]
+        return { x: p.x / w, y: p.y / h }
+      }) as Corners
+      if (validCrop(corners)) return corners
     }
   }
-  return area.map(({ x, y }, i) => ({
-    x: i === 0 || i === 3 ? Math.max(0, x - 0.008) : Math.min(1, x + 0.012),
-    y: i < 2 ? Math.max(0, y - 0.008) : Math.min(1, y + 0.012),
-  })) as Corners
+  return frame()
 }
 
 // Project a unit rectangle onto a photographed quadrilateral. A perspective
@@ -193,6 +279,8 @@ export function scanPDF(pages: Page[]) {
   const xref = length
   append('xref\n0 ' + offsets.length + '\n0000000000 65535 f\r\n')
   for (const offset of offsets.slice(1)) append(String(offset).padStart(10, '0') + ' 00000 n\r\n')
-  append('trailer\n<< /Size ' + offsets.length + ' /Root 1 0 R >>\nstartxref\n' + xref + '\n%%EOF\n')
+  append(
+    'trailer\n<< /Size ' + offsets.length + ' /Root 1 0 R >>\nstartxref\n' + xref + '\n%%EOF\n',
+  )
   return new Blob(chunks, { type: 'application/pdf' })
 }

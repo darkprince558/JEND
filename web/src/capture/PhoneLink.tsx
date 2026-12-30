@@ -1,3 +1,4 @@
+import { TransferMeter } from '../TransferMeter'
 import { useRef, useState, useEffect } from 'react'
 import {
   ArrowUp,
@@ -5,178 +6,25 @@ import {
   Check,
   ChevronLeft,
   ChevronRight,
-  FileText,
+  Files,
+  Images,
   LoaderCircle,
   ScanLine,
   X,
 } from 'lucide-react'
 import { QRCodeSVG } from 'qrcode.react'
 import { CopyButton, Shell } from '../Shell'
+import { FileQueue } from '../FileQueue'
+import { TextLinkIcon } from '../TextLinkIcon'
+import { bundle, validateSelection, type BundleOptions } from '../lib/bundle'
+import { fileSize } from '../lib/diskTransfer'
 import { DeviceLink } from '../DeviceLink'
 
-import { receiveOne, saveIncoming, transferWatch, type Incoming } from '../lib/incomingTransfer'
-import { JendWebRTC } from '../lib/webrtc'
+import { saveIncoming } from '../lib/incomingTransfer'
+import { capacity, usePhoneLink } from './usePhoneLink'
 import { Capture, ReadPhoto, ReceivedItem } from './Media'
 import { Photo, isPhoto } from './Photo'
 import './phone.css'
-
-type Status = 'opening' | 'ready' | 'pairing' | 'connected' | 'ended'
-const capacity = 128 * 1024 * 1024
-const maxItems = 50
-
-// The laptop creates the WebRTC channel. File data travels back over it.
-// The QR contains a fresh invitation, never a file or persistent device ID.
-function usePhoneLink(host: boolean, code: string) {
-  const [status, setStatus] = useState<Status>('opening')
-  const [reason, setReason] = useState('')
-  const [items, setItems] = useState<Incoming[]>([])
-  const [progress, setProgress] = useState<number>()
-  const [sent, setSent] = useState(0)
-  const current = useRef<JendWebRTC | null>(null)
-  const expected = useRef<number | undefined>(undefined)
-  const watch = useRef<ReturnType<typeof transferWatch> | undefined>(undefined)
-  const timeout = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
-  useEffect(() => {
-    let active = true
-    let peer: JendWebRTC | undefined
-    function end(message: string) {
-      if (!active) return
-      active = false
-      clearTimeout(timeout.current)
-      watch.current?.stop()
-      watch.current = undefined
-      current.current = null
-      peer?.disconnect()
-      setStatus('ended')
-      setProgress(undefined)
-      setReason(message)
-    }
-    async function connect() {
-      if (!active) return
-      if (!/^[0-9a-f]{32}$/.test(code)) return end('Scan a new QR code on the receiving device.')
-      try {
-        const rtc = (peer = new JendWebRTC())
-        current.current = rtc
-        timeout.current = setTimeout(
-          () => end(host ? 'QR code expired.' : 'Pairing timed out. Scan a new code.'),
-          host ? 240000 : 18000,
-        )
-        rtc.onDataChannelOpen = () => {
-          if (!active) return
-          clearTimeout(timeout.current)
-          setStatus('connected')
-        }
-        if (host) {
-          // A matched invitation can't be scanned twice. Show the handshake
-          // and use the same deadline as the phone instead of waiting 4 min.
-          rtc.onPeerFound = () => {
-            if (!active) return
-            clearTimeout(timeout.current)
-            setStatus('pairing')
-            timeout.current = setTimeout(() => end('Pairing timed out.'), 18000)
-          }
-          receiveOne(
-            rtc,
-            (_, n) => setProgress(n),
-            (item) => {
-              if (!active) return
-              setProgress(undefined)
-              watch.current?.stop()
-              watch.current = undefined
-              setItems((list) => [item, ...list])
-            },
-            end,
-            (n) => rtc.sendData(JSON.stringify({ type: 'received', size: n })),
-            { remainingBytes: capacity, remainingItems: maxItems },
-            undefined,
-            () => {
-              if (!active) return
-              watch.current ??= transferWatch(end)
-              watch.current.activity()
-            },
-          )
-          await rtc.startAsSender()
-          if (!active) return
-        } else {
-          rtc.onError = end
-          rtc.onMessageReceived = (data) => {
-            if (!active || typeof data !== 'string' || expected.current === undefined) return
-            try {
-              const ack = JSON.parse(data)
-              if (
-                !watch.current?.waiting() ||
-                ack.type !== 'received' ||
-                ack.size !== expected.current
-              )
-                return
-              watch.current.stop()
-              watch.current = undefined
-              expected.current = undefined
-              setProgress(undefined)
-              setSent((n) => n + 1)
-            } catch {
-              return
-            }
-          }
-        }
-        const incoming = rtc.onDataChannelClose
-        rtc.onDataChannelClose = () => {
-          const interrupted = expected.current !== undefined
-          end(
-            interrupted ? 'Disconnected. Check the other device before retrying.' : 'Disconnected.',
-          )
-          incoming?.()
-        }
-        await rtc.connectSignalingServer(code, host, 'phone')
-        if (active) setStatus((s) => (s === 'opening' ? 'ready' : s))
-      } catch {
-        end('Cannot pair. Check the connection and try again.')
-      }
-    }
-    queueMicrotask(() => void connect())
-    return () => {
-      active = false
-      clearTimeout(timeout.current)
-      watch.current?.stop()
-      watch.current = undefined
-      current.current = null
-      peer?.disconnect()
-    }
-  }, [code, host])
-  useEffect(() => {
-    if (status !== 'connected') return
-    const guard = (e: BeforeUnloadEvent) => {
-      e.preventDefault()
-      e.returnValue = true
-    }
-    window.addEventListener('beforeunload', guard)
-    return () => window.removeEventListener('beforeunload', guard)
-  }, [status])
-  async function send(value: File | string) {
-    const rtc = current.current
-    if (!rtc || status !== 'connected' || expected.current !== undefined) return
-    setProgress(0)
-    expected.current = typeof value === 'string' ? new Blob([value]).size : value.size
-    const sending = transferWatch((message) => rtc.onError?.(message))
-    watch.current = sending
-    try {
-      if (typeof value === 'string') rtc.sendData(JSON.stringify({ type: 'text', payload: value }))
-      else
-        await rtc.sendFile(
-          value,
-          (n) => {
-            if (current.current === rtc && expected.current !== undefined) setProgress(n)
-          },
-          undefined,
-          sending.activity,
-        )
-      if (watch.current === sending) sending.awaitReceipt()
-    } catch {
-      rtc.onError?.('Transfer interrupted. Check the other device.')
-    }
-  }
-  return { status, items, reason, progress, send, sent }
-}
 
 export function PhoneInbox({
   onClose,
@@ -185,17 +33,13 @@ export function PhoneInbox({
   onClose: () => void
   onActive: (active: boolean) => void
 }) {
-  const [code] = useState(() =>
-    Array.from(crypto.getRandomValues(new Uint8Array(16)), (n) =>
-      n.toString(16).padStart(2, '0'),
-    ).join(''),
-  )
-  const { status, reason, items, progress } = usePhoneLink(true, code)
+  const { code, status, reason, items, progress, route, bytes } = usePhoneLink(true)
+  const recovering = status === 'reconnecting'
   const [position, setPosition] = useState(0)
   const now = items.length
   const index = position ? now - position : 0
   const item = items[index]
-  const active = status === 'pairing' || status === 'connected' || !!item
+  const active = recovering || status === 'pairing' || status === 'connected' || !!item
   useEffect(() => {
     onActive(active)
   }, [active, onActive])
@@ -227,7 +71,7 @@ export function PhoneInbox({
           />
         )}
         <div>
-          <h2>Scan with your phone</h2>
+          <h2>Scan to pair your phone</h2>
           <CopyButton value={link} label="Copy link" link />
         </div>
       </div>
@@ -236,19 +80,27 @@ export function PhoneInbox({
     <div className="stack center">
       <div className="row">
         <h1 role="status">
-          {status === 'pairing' ? 'Pairing…' : status === 'ended' ? 'Phone disconnected' : 'Phone connected'}
+          {recovering
+            ? 'Reconnecting…'
+            : status === 'pairing'
+              ? 'Pairing…'
+              : status === 'ended'
+                ? 'Phone disconnected'
+                : 'Phone connected'}
         </h1>
         <button className="plain" aria-label="End pairing" title="End pairing" onClick={onClose}>
           <X />
         </button>
       </div>
-      {progress !== undefined && <progress value={progress} max={100} aria-label="Receiving" />}
-      {status === 'pairing' ? (
+      {progress !== undefined && (
+        <TransferMeter percent={progress} {...bytes} route={route} label="Receiving" />
+      )}
+      {status === 'pairing' || (recovering && !item) ? (
         <DeviceLink state="pairing" />
       ) : !item ? (
         <>
           <DeviceLink state={progress === undefined ? 'connected' : 'receiving'} />
-          {progress === undefined && <p>Send a photo, scan or text from your phone.</p>}
+          {progress === undefined && <p>Send photos, files or text from your phone.</p>}
         </>
       ) : (
         <>
@@ -283,34 +135,70 @@ export function PhoneInbox({
 
 type Tool = 'camera' | 'scan' | 'text' | 'review' | 'choose'
 export function PhoneSender() {
-  const [code] = useState(() => {
-    const codes = new URLSearchParams(location.hash.slice(1)).getAll('code')
-    return codes.length === 1 ? codes[0] : ''
-  })
-  useEffect(() => {
-    history.replaceState(null, '', location.pathname)
-  }, [])
-  const { status, reason, send, sent, progress } = usePhoneLink(false, code)
-  const [tool, setTool] = useState<Tool>('camera')
-  const [file, setFile] = useState<File>()
+  const { status, reason, send, sent, progress, route, bytes } = usePhoneLink(false)
+  const gallery = useRef<HTMLInputElement>(null)
+  const [selectionError, setSelectionError] = useState('')
+  const [tool, setTool] = useState<Tool>('choose')
+  const picker = useRef<HTMLInputElement>(null)
+  const [files, setFiles] = useState<File[]>([])
+  const [options, setOptions] = useState<BundleOptions>({})
+  const [packing, setPacking] = useState(false)
+  const controller = useRef<AbortController | undefined>(undefined)
+  useEffect(() => () => controller.current?.abort(), [status])
+  const file = files.length === 1 ? files[0] : undefined
   const [text, setText] = useState('')
   const [reviewed, setReviewed] = useState(0)
   const delivered = sent > reviewed
   const busy = progress !== undefined
   function start(next: Tool) {
     setTool(next)
+    setSelectionError('')
     if (delivered) {
       setReviewed(sent)
-      setFile(undefined)
+      setFiles([])
       setText('')
     }
   }
-  const value = tool === 'text' ? text : file
-  const tooBig =
-    typeof value === 'string' ? new Blob([value]).size > 48000 : (value?.size ?? 0) > capacity
+  function review(next: File | File[]) {
+    const list = Array.isArray(next) ? next : [next]
+    try {
+      if (list.some((item) => item.size > capacity))
+        throw Error('Choose files up to 128 MiB in total.')
+      validateSelection(list)
+      start('review')
+      setOptions({})
+      setFiles(list)
+      setText('')
+    } catch (error) {
+      setSelectionError(error instanceof Error ? error.message : 'Choose another file.')
+    }
+  }
+  const tooBig = tool === 'text' && new Blob([text]).size > 48000
+  async function submit() {
+    if (tool === 'text') return send(text)
+    if (file) return send(file)
+    if (controller.current || !files.length) return
+    const job = new AbortController()
+    controller.current = job
+    setPacking(true)
+    setSelectionError('')
+    try {
+      const zip = await bundle(files, options, job.signal)
+      if (zip.size > capacity) throw Error('ZIP exceeds 128 MiB. Choose fewer files.')
+      if (!job.signal.aborted) await send(zip)
+    } catch (error) {
+      if (!job.signal.aborted)
+        setSelectionError(error instanceof Error ? error.message : 'Could not create ZIP.')
+    } finally {
+      controller.current = undefined
+      setPacking(false)
+    }
+  }
   return (
     <Shell direct>
       <section className="window handset">
+        {status === 'reconnecting' && <p role="status">Reconnecting…</p>}
+        {reason && status === 'connected' && <p role="alert">{reason}</p>}
         {status === 'ended' ? (
           <>
             <h1>Pairing ended</h1>
@@ -320,7 +208,7 @@ export function PhoneSender() {
                 className="secondary"
                 onClick={() => saveIncoming({ name: file.name, blob: file })}
               >
-                Save photo or scan
+                Save file
               </button>
             )}
             {text && <CopyButton value={text} label="Copy text" />}
@@ -328,7 +216,9 @@ export function PhoneSender() {
               Open JEND
             </a>
           </>
-        ) : status !== 'connected' ? (
+        ) : status === 'reconnecting' && tool === 'choose' ? (
+          <DeviceLink state="pairing" local="phone" remote="laptop" />
+        ) : status !== 'connected' && status !== 'reconnecting' ? (
           <div className="stack center">
             <DeviceLink state="pairing" local="phone" remote="laptop" />
             <h1 role="status">Pairing…</h1>
@@ -336,28 +226,79 @@ export function PhoneSender() {
         ) : busy ? (
           <>
             <DeviceLink state="sending" local="phone" remote="laptop" />
-            <h1 role="status">Sending…</h1>
-            <progress aria-label="Sending" value={progress} max={100} />
+            <h1 role="status">{progress >= 99 ? 'Confirming receipt…' : 'Sending…'}</h1>
+            <TransferMeter percent={progress} {...bytes} route={route} label="Sending" />
           </>
+        ) : packing ? (
+          <div className="stack center">
+            <LoaderCircle className="spin" />
+            <p role="status">Creating ZIP…</p>
+            <button className="secondary" onClick={() => controller.current?.abort()}>
+              Cancel
+            </button>
+          </div>
         ) : delivered || tool === 'choose' ? (
           <>
-            {delivered && (
-              <div className="stack center">
-                <Check className="success" />
-                <h1 role="status">Sent</h1>
-              </div>
-            )}
-            <button className="primary" onClick={() => start('camera')}>
-              <Camera />
-              {delivered ? 'Take another' : 'Camera'}
-            </button>
-            <div className="actions">
-              <button className="secondary" onClick={() => start('scan')}>
+            <div className="stack center">
+              {delivered && <Check className="success" />}
+              <h1 role="status">{delivered ? 'Sent' : 'Connected'}</h1>
+            </div>
+            <input
+              ref={gallery}
+              type="file"
+              aria-label="Photo library"
+              accept="image/*"
+              multiple
+              hidden
+              onChange={(e) => {
+                const photos = Array.from(e.target.files || [])
+                e.target.value = ''
+                if (!photos.length) return
+                if (
+                  photos.some(
+                    (photo) =>
+                      !photo.size ||
+                      (photo.type && !photo.type.startsWith('image/') && !isPhoto(photo)),
+                  )
+                ) {
+                  setSelectionError('Choose a photo.')
+                  return
+                }
+                review(photos)
+              }}
+            />
+            <input
+              ref={picker}
+              type="file"
+              aria-label="Choose files"
+              hidden
+              multiple
+              onChange={(e) => {
+                const selected = Array.from(e.target.files || [])
+                e.target.value = ''
+                if (selected.length) review(selected)
+              }}
+            />
+            <div className="actions phone-pickers">
+              <button className="primary" onClick={() => gallery.current?.click()}>
+                <Images /> Upload photo
+              </button>
+              <button className="secondary" onClick={() => picker.current?.click()}>
+                <Files /> Files
+              </button>
+            </div>
+            {selectionError && <p role="alert">{selectionError}</p>}
+            <div className="shortcuts">
+              <button onClick={() => start('camera')}>
+                <Camera />
+                Camera
+              </button>
+              <button onClick={() => start('scan')}>
                 <ScanLine />
                 Scan document
               </button>
-              <button className="secondary" onClick={() => start('text')}>
-                <FileText />
+              <button title="Text or link" onClick={() => start('text')}>
+                <TextLinkIcon />
                 Text
               </button>
             </div>
@@ -367,16 +308,12 @@ export function PhoneSender() {
             <Capture
               mode={tool}
               onClose={() => start('choose')}
-              onFile={(f) => {
-                setFile(f)
-                setText('')
-                setTool('review')
-              }}
+              onFile={review}
               onScan={() => setTool('scan')}
             />
             {tool === 'camera' && (
               <button className="plain" onClick={() => setTool('text')}>
-                <FileText />
+                <TextLinkIcon />
                 Text
               </button>
             )}
@@ -384,11 +321,14 @@ export function PhoneSender() {
         ) : (
           <>
             <div className="row">
-              <h1>{tool === 'text' ? 'Text' : file?.name}</h1>
+              <h1>{tool === 'text' ? 'Text or link' : (file?.name ?? 'Send files')}</h1>
               <button
                 className="plain"
                 aria-label="Back"
-                onClick={() => setTool(tool === 'text' && file ? 'review' : 'choose')}
+                onClick={() => {
+                  if (tool === 'review') setFiles([])
+                  setTool(tool === 'text' && file ? 'review' : 'choose')
+                }}
               >
                 <X />
               </button>
@@ -397,35 +337,43 @@ export function PhoneSender() {
               <textarea
                 autoFocus
                 aria-label="Text to send"
-                placeholder="Type or paste…"
+                placeholder="Type or paste text or a link…"
                 value={text}
                 onChange={(e) => setText(e.target.value)}
               />
+            ) : !file ? (
+              <FileQueue
+                files={files}
+                options={options}
+                onOptions={setOptions}
+                onChange={(list) => {
+                  setSelectionError('')
+                  setFiles(list)
+                  if (!list.length) start('choose')
+                }}
+              />
+            ) : !isPhoto(file) ? (
+              <p>{fileSize(file.size)}</p>
             ) : (
-              file &&
-              isPhoto(file) && (
-                <>
-                  <Photo file={file} />
-                  <ReadPhoto
-                    file={file}
-                    onText={(s) => {
-                      setText(s)
-                      setTool('text')
-                    }}
-                  />
-                </>
-              )
+              <>
+                <Photo file={file} />
+                <ReadPhoto
+                  file={file}
+                  onText={(s) => {
+                    setText(s)
+                    setTool('text')
+                  }}
+                />
+              </>
             )}
+            {selectionError && <p role="alert">{selectionError}</p>}
             {tooBig && <p role="alert">Too large. Send a smaller item.</p>}
             <button
               className="primary"
               disabled={
-                status !== 'connected' ||
-                tooBig ||
-                !value ||
-                (typeof value === 'string' && !value.trim())
+                status !== 'connected' || tooBig || (tool === 'text' ? !text.trim() : !files.length)
               }
-              onClick={() => value && send(value)}
+              onClick={submit}
             >
               {status === 'connected' ? (
                 <>

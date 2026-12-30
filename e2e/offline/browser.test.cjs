@@ -47,7 +47,7 @@ test('browser transfer over the actual signaler', { skip: !base, timeout: 115000
       await a.getByRole('textbox').fill(buffer.toString())
     } else
       await a
-        .locator('input[type=file]')
+        .locator('input[type=file]:not([accept])')
         .setInputFiles({ name, buffer, mimeType: 'application/octet-stream' })
     await a.getByRole('button', { name: /Get code/i }).click()
     const code = await a.locator('.pair strong').innerText()
@@ -128,7 +128,7 @@ test('two-way chat, file save and disconnect', { skip: !base, timeout: 70000 }, 
     const name = 'test-' + size + '.bin',
       buffer = Buffer.alloc(size, 93)
     await b
-      .locator('input[type=file]')
+      .locator('input[type=file]:not([accept])')
       .setInputFiles({ name, buffer, mimeType: 'application/octet-stream' })
     const incoming = a.locator('.j-attachment').filter({ hasText: name })
     await incoming.getByRole('button', { name: 'Accept' }).click()
@@ -162,7 +162,7 @@ test(
       await p.goto(base)
     }
     const file = (name) => ({ name, mimeType: 'text/plain', buffer: Buffer.from(name) })
-    const picker = a.locator('input[type=file]')
+    const picker = a.locator('input[type=file]:not([accept])')
     await picker.setInputFiles([file('alpha.txt'), file('beta.txt')])
     await picker.setInputFiles(file('alpha.txt'))
     await a.getByRole('alert').waitFor()

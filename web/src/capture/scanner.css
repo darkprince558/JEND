@@ -83,3 +83,42 @@
     padding-inline: 4px;
   }
 }
+
+@media (orientation: portrait) and (max-height: 600px) {
+  .jend:not(.mini) .stage:has(.scan-editor) {
+    padding-block: 8px;
+  }
+}
+
+/* In landscape keep the whole page and all actions visible together. */
+@media (orientation: landscape) and (max-height: 540px) {
+  .jend:has(.stage:not([hidden]) .scan-editor) .skybar {
+    display: none;
+  }
+  .jend:not(.mini) .stage:has(.scan-editor) {
+    padding-block: 8px;
+  }
+  .jend:not(.mini) .window:has(.scan-editor) {
+    padding: 14px;
+    width: min(100%, 830px);
+  }
+  .jend:not(.mini) .scan-editor {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(256px, 39%);
+    align-items: center;
+  }
+  .jend:not(.mini) .scan-editor .scan-preview {
+    grid-area: 1 / 1 / 4 / 2;
+    justify-self: center;
+  }
+  .jend:not(.mini) .scan-preview canvas {
+    max-height: calc(100svh - 64px);
+  }
+  .jend:not(.mini) .scan-editor .row {
+    margin-top: 0;
+  }
+  .jend:not(.mini) .scan-editor .actions button {
+    padding-inline: 6px;
+    font-size: 14px;
+  }
+}

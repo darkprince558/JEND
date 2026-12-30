@@ -5,7 +5,7 @@ const { chromium } = require('playwright')
 const base = process.env.JEND_TEST_URL
 
 test(
-  'one phone invite delivers a camera photo and a note for pasting on a laptop',
+  'paired phone survives reloads and delivers photos, notes, files and links without opening the camera on join',
   { skip: !base, timeout: 80000 },
   async (t) => {
     const browser = await chromium.launch({
@@ -27,6 +27,14 @@ test(
     const errors = []
     for (const page of [laptop, phone]) {
       page.setDefaultTimeout(18000)
+      await page.addInitScript(() => {
+        const original = MediaDevices.prototype.getUserMedia
+        window.cameraCount = 0
+        MediaDevices.prototype.getUserMedia = function (...args) {
+          window.cameraCount++
+          return original.apply(this, args)
+        }
+      })
       page.on('pageerror', (e) => errors.push(e.message))
     }
     const click = (page, name) => page.getByRole('button', { name, exact: true }).click()
@@ -43,6 +51,57 @@ test(
     assert.match(link.hash, /^#code=[0-9a-f]{32}$/)
     await phone.bringToFront()
     await phone.goto(link.href)
+    const ready = () => phone.getByRole('button', { name: 'Upload photo' }).waitFor()
+    await ready()
+    for (const page of [laptop, phone])
+      assert.equal(await page.evaluate(() => window.cameraCount), 0)
+    const gallery = phone.getByLabel('Photo library')
+    assert.equal(await gallery.getAttribute('capture'), null)
+    assert.equal(await gallery.getAttribute('accept'), 'image/*')
+    const png = await phone.evaluate(async () => {
+      const canvas = document.createElement('canvas')
+      canvas.width = 57
+      canvas.height = 29
+      return canvas.toDataURL().split(',')[1]
+    })
+    const select = async () => {
+      const pending = phone.waitForEvent('filechooser')
+      await click(phone, 'Upload photo')
+      await (
+        await pending
+      ).setFiles({ name: 'notes.png', mimeType: 'image/png', buffer: Buffer.from(png, 'base64') })
+      await phone.getByText('notes.png', { exact: true }).waitFor()
+    }
+    await select()
+    await click(phone, 'Back')
+    await select()
+    assert.equal(await phone.evaluate(() => window.cameraCount), 0)
+    await click(phone, 'Send')
+    await phone.getByText('Sent', { exact: true }).waitFor()
+    await laptop.locator('.photo-preview img').waitFor()
+    await phone.reload()
+    await ready()
+    assert.equal(new URL(phone.url()).hash, '')
+    assert.equal(await phone.evaluate(() => window.cameraCount), 0)
+    await laptop.locator('.photo-preview img').waitFor()
+    await click(phone, 'Text')
+    await phone.getByLabel('Text to send').fill('draft survives remote reload')
+    laptop.once('dialog', (d) => d.accept())
+    await laptop.reload()
+    await laptop.getByText('Phone connected', { exact: true }).waitFor()
+    assert.equal(
+      await phone.getByLabel('Text to send').inputValue(),
+      'draft survives remote reload',
+    )
+    await click(phone, 'Back')
+    await ready()
+    for (const page of [laptop, phone]) {
+      assert.equal(await page.evaluate(() => sessionStorage.getItem('jend:phone-reload')), null)
+    }
+    await Promise.all([phone.reload(), laptop.reload()])
+    await ready()
+    await laptop.getByText('Phone connected', { exact: true }).waitFor()
+    await click(phone, 'Camera')
     await click(phone, 'Take photo')
     const photoSize = async (page) =>
       page.locator('.photo-preview img').evaluate(async (img) => {
@@ -96,6 +155,41 @@ test(
     assert.equal(await laptop.locator('pre').textContent(), note)
     for (const page of [laptop, phone])
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+    await phone.bringToFront()
+    const upload = phone.waitForEvent('filechooser')
+    await click(phone, 'Files')
+    const picker = await upload
+    assert.equal(picker.isMultiple(), true)
+    const buffer = Buffer.alloc(5 * 1024 * 1024 + 19, 42)
+    await picker.setFiles({ name: 'notes.bin', mimeType: 'application/octet-stream', buffer })
+    // Slow the browser file reader so this exercises the measured speed view.
+    await phone.evaluate(() => {
+      const read = Blob.prototype.arrayBuffer
+      Blob.prototype.arrayBuffer = async function () {
+        await new Promise((resolve) => setTimeout(resolve, 300))
+        return read.call(this)
+      }
+    })
+    await click(phone, 'Send')
+    await phone.locator('.meter-trend').waitFor()
+    assert.match(await phone.locator('.meter-stats').innerText(), /\/s/)
+    await phone.getByText('Sent', { exact: true }).waitFor()
+    await laptop.getByText(/notes\.bin/).waitFor()
+    const [download] = await Promise.all([
+      laptop.waitForEvent('download'),
+      click(laptop, 'Save file'),
+    ])
+    assert.deepEqual(await require('node:fs/promises').readFile(await download.path()), buffer)
+    await phone.bringToFront()
+    await phone.locator('button .text-link-icon').click()
+    const url = 'https://example.org/review?part=2#notes'
+    await phone.getByLabel('Text to send').fill(url)
+    await click(phone, 'Send')
+    await phone.getByText('Sent', { exact: true }).waitFor()
+    await laptop.bringToFront()
+    await click(laptop, 'Copy link')
+    assert.equal(await clipboardText(), url)
+    assert.equal(await laptop.locator('a[href^="https://example.org"]').count(), 0)
     await click(laptop, 'End pairing')
     await phone.getByText('Pairing ended').waitFor()
     assert.deepEqual(errors, [])

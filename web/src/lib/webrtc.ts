@@ -69,11 +69,11 @@ export class JendWebRTC {
 
   private setupPeerConnection() {
     this.peerConnection.oniceconnectionstatechange = () => {
+      this.onConnectionStateChange?.(this.peerConnection.iceConnectionState)
       if (!this.closed && this.peerConnection.iceConnectionState === 'failed')
         this.onError?.(
           'This network may block transfers. Try a permitted network or ask your administrator.',
         )
-      this.onConnectionStateChange?.(this.peerConnection.iceConnectionState)
       this.onSignalDebug?.(`ICE State Changed: ${this.peerConnection.iceConnectionState}`)
     }
 
@@ -320,6 +320,10 @@ export class JendWebRTC {
 
   // Require a positive route identification before streaming large files.
   public async isDirect(): Promise<boolean> {
+    return (await this.route()) === 'Direct'
+  }
+
+  public async route(): Promise<string> {
     try {
       const report = await this.peerConnection.getStats()
       const stats = Array.from(report.values())
@@ -332,12 +336,14 @@ export class JendWebRTC {
               row.state === 'succeeded' &&
               (row.selected || row.nominated),
           )
-      if (!pair) return false
-      return [pair.localCandidateId, pair.remoteCandidateId].every((id) =>
-        ['host', 'srflx', 'prflx'].includes(report.get(id)?.candidateType),
+      if (!pair) return ''
+      const types = [pair.localCandidateId, pair.remoteCandidateId].map(
+        (id) => report.get(id)?.candidateType,
       )
+      if (types.includes('relay')) return 'Relayed'
+      return types.every((type) => ['host', 'srflx', 'prflx'].includes(type)) ? 'Direct' : ''
     } catch {
-      return false
+      return ''
     }
   }
 
@@ -356,7 +362,7 @@ export class JendWebRTC {
 
   async sendFile(
     file: File,
-    progress: (n: number) => void,
+    progress: (n: number, queued: number) => void,
     disk?: { permit(end: number): Promise<void>; queued(end: number): void },
     activity?: () => void,
     chatReceipt?: string,
@@ -422,7 +428,7 @@ export class JendWebRTC {
         if (closed()) throw Error('Peer disconnected.')
         channel.send(new Uint8Array(block, offset, length))
         const n = Math.floor((99 * (pos + offset + length)) / file.size)
-        if (n !== last) progress((last = n))
+        if (n !== last) progress((last = n), pos + offset + length)
       }
       disk?.queued(end)
       activity?.()

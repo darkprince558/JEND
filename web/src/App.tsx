@@ -44,7 +44,7 @@ function page(path: string): Page {
 }
 
 // Only mount a workspace on first visit. Keep its peer connection and unsaved
-// content in memory, with no session data copied into history or storage.
+// content in memory. Reload recovery stores only short-lived connection metadata.
 const Panel = memo(function Panel({ name }: { name: Page }) {
   const Component = panels[name]
   return <Component />

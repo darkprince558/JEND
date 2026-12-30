@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Pipe, type Entry } from './lib/pipe'
 import { iceConfiguration, applyIceConfiguration } from './lib/webrtc'
 
-export type Invite = { code: string; create: boolean }
+export type Invite = { code: string; create: boolean; resume?: string[] }
 type Member = { id: string; name: string; route: string }
 type Link = { pc: RTCPeerConnection; pipe?: Pipe; timer: ReturnType<typeof setTimeout> }
 type Signal = {
@@ -93,7 +93,8 @@ export function useRoom(invite: Invite | undefined, chat: boolean) {
   const generation = useRef({ number: 0 })
   const pipes = useRef(new Map<string, Pipe>())
   const code = invite?.code,
-    create = invite?.create
+    create = invite?.create,
+    resume = invite?.resume
   function update(entry: Entry) {
     const row = { ...entry }
     setEntries((prev) => {
@@ -160,7 +161,7 @@ export function useRoom(invite: Invite | undefined, chat: boolean) {
       setEntries([])
       setOpen(false)
       setError('')
-      setStatus('Opening room…')
+      setStatus(resume ? 'Reconnecting…' : 'Opening room…')
       if (!window.RTCPeerConnection) {
         fail('WebRTC is unavailable in this browser.')
         return
@@ -180,7 +181,7 @@ export function useRoom(invite: Invite | undefined, chat: boolean) {
           JSON.stringify({
             type: 'join',
             mode: chat ? 'group-chat' : 'tunnel',
-            intent: create ? 'create' : 'join',
+            intent: create && !resume ? 'create' : 'join',
             room: code,
           }),
         )
@@ -191,7 +192,9 @@ export function useRoom(invite: Invite | undefined, chat: boolean) {
         if (!admitted)
           return fail(
             e.code === 4004
-              ? 'Invite expired or incorrect. Check the room type and code.'
+              ? resume
+                ? 'That room closed. Ask for a new invite.'
+                : 'Invite expired or incorrect. Check the room type and code.'
               : e.code === 4008
                 ? 'Room full. Up to eight people can join.'
                 : e.code === 4009
@@ -313,10 +316,16 @@ export function useRoom(invite: Invite | undefined, chat: boolean) {
         }
       }
       ws.onmessage = ({ data }) => {
-        if (!live) return
+        if (!live || ws.readyState !== WebSocket.OPEN) return
         try {
           const m = JSON.parse(data) as Signal
           if (m.type === 'members' && !admitted) {
+            // Never offer WebRTC to a newly-created room reusing a previous code.
+            // Connection IDs belong to the signaler, not to aliases chosen by peers.
+            if (resume && !m.peers.some((id) => resume.includes(id))) {
+              ws.close(4004)
+              return
+            }
             admitted = true
             setExpiresAt(Date.now() + m.expiresInMs)
             clearTimeout(deadline)
@@ -363,7 +372,7 @@ export function useRoom(invite: Invite | undefined, chat: boolean) {
       active.clear()
       for (const pipe of saved) pipe.dispose()
     }
-  }, [code, create, chat])
+  }, [code, create, chat, resume])
   function targets(target: string) {
     return [...pipes.current.values()].filter((p) => target === 'all' || p.id === target)
   }

@@ -33,8 +33,8 @@ export function QuickStart() {
             <ChevronDown />
           </summary>
           <p>
-            Open <a href="/receive">Receive</a> on your laptop. Scan the QR with your phone and take
-            a photo, scan a page or send text. Select <b>Copy image</b> on your laptop to paste it
+            Open <a href="/receive">Receive</a> on your laptop. Scan the QR with your phone.
+            Choose <b>Upload photo</b>, <b>Files</b>, <b>Camera</b>, <b>Scan document</b> or <b>Text</b> for a note or link. Tap <b>Send</b>. Select <b>Copy image</b> on your laptop to paste it
             into another app.
           </p>
           <p>
@@ -48,7 +48,8 @@ export function QuickStart() {
             <ChevronDown />
           </summary>
           <p>
-            Use <b>Scan</b> to adjust a page’s corners and export a JPG or PDF. For printed English
+            Choose <b>Scan</b> and hold the page still, or tap <b>Auto</b> for manual capture.
+            Adjust the corners, then choose <b>Add page</b> or <b>Use PDF</b>. For printed English
             text or QR codes, select a photo, then choose <b>Scan text &amp; QR</b>. Check the
             result before sending.
           </p>

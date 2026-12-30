@@ -1,3 +1,5 @@
+import { TransferMeter } from './TransferMeter'
+import { TextLinkIcon } from './TextLinkIcon'
 import { DeviceLink } from './DeviceLink'
 import { useEffect, useRef, useState } from 'react'
 import {
@@ -7,8 +9,8 @@ import {
   ArrowUpRight,
   Check,
   Files,
-  FileText,
   FolderOpen,
+  Images,
   Plus,
   LoaderCircle,
   Camera,
@@ -25,6 +27,7 @@ import {
   sendToDisk,
 } from './lib/diskTransfer'
 import { Photo, isPhoto } from './capture/Photo'
+import { interruptedTransfer, rememberInterruption } from './lib/transferReload'
 import { setTransferPath } from './navigation'
 import { PhoneInbox } from './capture/PhoneLink'
 import { FileQueue } from './FileQueue'
@@ -60,11 +63,12 @@ export function TransferDesk({
   const [input, setInput] = useState(() => parse(initialCode ?? location.href))
   const [previousCode, setPreviousCode] = useState(initialCode)
   const panel = useRef<HTMLElement>(null)
-  const [textMode, setTextMode] = useState(false)
+  const [interruption] = useState(() => (embedded ? undefined : interruptedTransfer(sending)))
+  const [textMode, setTextMode] = useState(!!interruption?.textMode)
   const [text, setText] = useState('')
   const [files, setFiles] = useState<File[]>([])
   const [result, setResult] = useState<Incoming>()
-  const [error, setError] = useState('')
+  const [error, setError] = useState(interruption?.message ?? '')
   const [capture, setCapture] = useState<'camera' | 'scan'>()
   const [paired, setPaired] = useState(false)
   const [pairID, setPairID] = useState(0)
@@ -72,12 +76,15 @@ export function TransferDesk({
   const [disk, setDisk] = useState<{ size: number; written?: number; choose?: () => void }>()
   const [saved, setSaved] = useState(false)
   const [packed, setPacked] = useState(0)
+  const [route, setRoute] = useState('')
+  const [meter, setMeter] = useState({ completed: 0, total: 0 })
   const [progress, setProgress] = useState(0)
   const [drag, setDrag] = useState(false)
   const [seconds, setSeconds] = useState(240)
   const [negotiating, setNegotiating] = useState(false)
   const [name, setName] = useState('')
   const picker = useRef<HTMLInputElement>(null)
+  const gallery = useRef<HTMLInputElement>(null)
   const rtc = useRef<JendWebRTC | null>(null)
   const stop = useRef<() => void>(() => {})
   const idle = phase === 'idle' || phase === 'error'
@@ -99,14 +106,28 @@ export function TransferDesk({
   }
   useEffect(() => () => stop.current(), [])
   useEffect(() => {
+    if (!embedded) rememberInterruption()
     if (!busy && (phase !== 'received' || saved)) return
     const guard = (event: BeforeUnloadEvent) => {
       event.preventDefault()
       event.returnValue = true
     }
+    const leaving = (event: PageTransitionEvent) => {
+      if (event.persisted) return
+      // Wait for a committed navigation. A cancelled reload leaves the transfer live.
+      if (!embedded && location.pathname === (sending ? '/' : '/receive')) {
+        if (sending) rememberInterruption(textMode ? 'text' : 'files')
+        else rememberInterruption(phase === 'received' ? 'unsaved' : 'receive')
+      }
+      stop.current()
+    }
     window.addEventListener('beforeunload', guard)
-    return () => window.removeEventListener('beforeunload', guard)
-  }, [busy, phase, saved])
+    window.addEventListener('pagehide', leaving)
+    return () => {
+      window.removeEventListener('beforeunload', guard)
+      window.removeEventListener('pagehide', leaving)
+    }
+  }, [busy, embedded, phase, saved, sending, textMode])
   function reset() {
     stop.current()
     setPhase('idle')
@@ -226,6 +247,8 @@ export function TransferDesk({
       return
     }
     reset()
+    // A reload must never prefill the invite that was just claimed.
+    if (!sending && !embedded) setTransferPath('/receive')
     setNegotiating(false)
     setRoom(code)
     setSeconds(240)
@@ -279,6 +302,8 @@ export function TransferDesk({
     peer.onPeerFound = () => {
       if (!active() || matched) return
       matched = true
+      if (!sending) setInput('')
+      clearInterval(countdown)
       setNegotiating(true)
       clearTimeout(deadline)
       deadline = setTimeout(
@@ -331,6 +356,11 @@ export function TransferDesk({
       deadline = setTimeout(() => fail('File selection timed out. Try again.'), 600000)
     }
     const opened = () => {
+      setMeter({ completed: 0, total: sending ? (size ?? 0) : 0 })
+      setRoute('')
+      void peer.route().then((path) => {
+        if (active()) setRoute(path)
+      })
       clearInterval(countdown)
       clearTimeout(deadline)
       if (large) waitForPicker()
@@ -340,7 +370,7 @@ export function TransferDesk({
     if (sending) {
       peer.onError = fail
       peer.onDataChannelClose = () =>
-        fail('Connection closed before receipt. Check the other device.')
+        fail('Delivery unconfirmed. Check the other device before getting a new code.')
       peer.onMessageReceived = (data) => {
         if (!active() || typeof data !== 'string') return
         try {
@@ -377,8 +407,10 @@ export function TransferDesk({
           } else if (file) {
             await peer.sendFile(
               file,
-              (n) => {
-                if (active()) setProgress(n)
+              (n, completed) => {
+                if (!active()) return
+                setMeter({ completed, total: size ?? 0 })
+                setProgress(n)
               },
               undefined,
               watch?.activity,
@@ -386,14 +418,15 @@ export function TransferDesk({
           }
           if (active()) watch?.awaitReceipt()
         } catch {
-          fail('Sending stopped. Check both devices and try again.')
+          fail('Sending stopped. Check the other device before getting a new code.')
         }
       }
     } else {
       peer.onDataChannelOpen = opened
       receiveOne(
         peer,
-        (label, n) => {
+        (label, n, completed, total) => {
+          setMeter({ completed, total })
           setName(label)
           setProgress(n)
         },
@@ -410,8 +443,6 @@ export function TransferDesk({
         (offer) => {
           waitForPicker()
           peer.onError = fail
-          peer.onDataChannelClose = () =>
-            fail('Connection lost. Start a new transfer or use the JEND CLI.')
           const pick = savePicker()
           if (!pick) {
             peer.sendData(JSON.stringify({ type: 'disk-declined' }))
@@ -445,6 +476,7 @@ export function TransferDesk({
         },
         () => watch?.activity(),
       )
+      peer.onDataChannelClose = () => fail('Connection lost. Ask the sender for a new code.')
     }
     try {
       if (sending) await peer.startAsSender()
@@ -502,6 +534,26 @@ export function TransferDesk({
     </div>
   ) : (
     <div className="shortcuts">
+      <input
+        ref={gallery}
+        type="file"
+        aria-label="Photo library"
+        accept="image/*"
+        multiple
+        hidden
+        onChange={(e) => {
+          select(e.target.files)
+          e.target.value = ''
+        }}
+      />
+      <button
+        aria-label="Upload photo"
+        title="Upload photo"
+        onClick={() => gallery.current?.click()}
+      >
+        <Images />
+        Photos
+      </button>
       <button onClick={() => setCapture('camera')}>
         <Camera />
         Camera
@@ -515,12 +567,13 @@ export function TransferDesk({
         Folder
       </button>
       <button
+        title="Text or link"
         onClick={() => {
           setTextMode(true)
           setError('')
         }}
       >
-        <FileText />
+        <TextLinkIcon />
         {text ? 'Edit text' : 'Text'}
       </button>
     </div>
@@ -562,7 +615,7 @@ export function TransferDesk({
             {textMode ? (
               <div className="stack">
                 <div className="row">
-                  <h1>Send text</h1>
+                  <h1>Send text or a link</h1>
                   <button
                     className="plain"
                     onClick={() => {
@@ -656,7 +709,7 @@ export function TransferDesk({
             <CodeField
               label="Transfer code"
               value={input}
-              invalid={!!error}
+              invalid={!!error && !!input.trim()}
               onChange={(value) => {
                 setInput(parse(value) || value)
                 setError('')
@@ -744,12 +797,14 @@ export function TransferDesk({
                     ? 'Confirming receipt…'
                     : (sending ? 'Sending' : 'Receiving') + ' · ' + progress + '%'}
                 </h1>
-                <progress aria-label="Transfer progress" value={progress} max={100} />
-                <p>
-                  {name}
-                  {disk && ' · ' + bytes(disk.written ?? 0) + ' of ' + bytes(disk.size)} · Keep both
-                  tabs open.
-                </p>
+                <TransferMeter
+                  label="Transfer progress"
+                  percent={progress}
+                  route={route}
+                  total={disk?.size ?? meter.total}
+                  completed={disk?.written ?? meter.completed}
+                />
+                <p>{name} · Keep both tabs open.</p>
               </>
             )}
             {phase === 'received' && !result && saved && (
