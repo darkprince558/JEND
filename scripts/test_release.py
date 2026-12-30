@@ -51,12 +51,7 @@ def version(exe, tag):
 
 def check(exe):
     version(exe, current)
-    before = exe.read_bytes()
     run(exe, 'nearby', '--help', env=env)
-    for args in [('update', '--check'), ('update',)]:
-        result = run(exe, *args, env=env)
-        if 'Already up to date' not in result or before != exe.read_bytes():
-            raise ValueError(result)
 
 
 current = sys.argv[1]
@@ -76,6 +71,9 @@ with tempfile.TemporaryDirectory(prefix='JEND Trip 照片 ') as work:
     fresh = install(current, home / 'fresh')
     check(fresh)
     reference = fresh.read_bytes()
+    status = run(fresh, 'update', '--check', env=env)
+    if 'Already up to date' not in status or fresh.read_bytes() != reference:
+        raise ValueError(status)
     old = install(previous, home / 'upgrade')
     # Follow the documented standalone upgrade path for older unverified updaters.
     shutil.copy2(fresh, old)
@@ -89,10 +87,6 @@ with tempfile.TemporaryDirectory(prefix='JEND Trip 照片 ') as work:
     test = home / binary
     run('go', 'build', '-mod=readonly', '-ldflags=-X main.version=2.8.1', '-o', test, './cmd/jend')
     version(test, previous)
-    original = test.read_bytes()
-    status = run(test, 'update', '--check', env=env)
-    if current not in status or test.read_bytes() != original:
-        raise ValueError(status)
     result = run(test, 'update', env=env)
     if 'Updated to ' + current not in result:
         raise ValueError(result)

@@ -17,6 +17,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     env:
+      PYTHONUTF8: "1"
       TAG: ${{ inputs.tag }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -51,8 +52,10 @@ jobs:
           git -C "$repo" checkout --detach "$latest"
           brew upgrade darkprince558/tap/jend
           jend version | grep -Fx "JEND $TAG"
-          brew uninstall jend
-          ! command -v jend
+          # The isolated runner intentionally kept both kegs to exercise upgrades.
+          brew uninstall --force jend
+          test ! -d "$(brew --cellar)/jend"
+          if command -v jend; then exit 1; fi
       - name: Test Debian package lifecycle
         if: runner.os == 'Linux' && !cancelled()
         run: |
