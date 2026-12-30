@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { receiveOne } from '../src/lib/incomingTransfer.ts'
+import { receiveOne, transferWatch } from '../src/lib/incomingTransfer.ts'
 
 function fixture() {
   const rtc = { disconnect() {} }
@@ -86,4 +86,70 @@ test('phone sessions reset chunk state and stop before accepting excess items', 
   assert.equal(items[1].text, 'hi')
   assert.equal(errors.length, 1)
   assert.equal(rtc.onMessageReceived, undefined)
+})
+
+test('progress changes once per percent, activity still tracks individual frames across items', () => {
+  const rtc = { disconnect() {} }
+  const updates = []
+  let beats = 0
+  const size = 4096 * 16384
+  const stop = receiveOne(
+    rtc,
+    (_, percent) => updates.push(percent),
+    () => {},
+    assert.fail,
+    undefined,
+    { remainingBytes: size * 2, remainingItems: 2 },
+    undefined,
+    () => beats++,
+  )
+  const frame = new ArrayBuffer(16384)
+  rtc.onMessageReceived(JSON.stringify({ type: 'file-meta', name: 'data', size, totalChunks: 4096 }))
+  for (let i = 0; i < 4096; i++) rtc.onMessageReceived(frame)
+  assert.equal(beats, 4096)
+  assert.deepEqual(updates, Array.from({ length: 100 }, (_, i) => i))
+  rtc.onMessageReceived(JSON.stringify({ type: 'file-meta', name: 'next', size: 1, totalChunks: 1 }))
+  assert.equal(updates.at(-1), 0)
+  rtc.onMessageReceived(new ArrayBuffer(1))
+  stop()
+})
+
+test('slow active transfers outlive ten minutes, then receipt has a fixed deadline', (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'] })
+  const errors = []
+  const watch = transferWatch((e) => errors.push(e))
+  assert.equal(watch.waiting(), false)
+  for (let i = 0; i < 15; i++) {
+    t.mock.timers.tick(90000)
+    watch.activity()
+  }
+  watch.awaitReceipt()
+  assert.equal(watch.waiting(), true)
+  t.mock.timers.tick(90000)
+  watch.activity()
+  t.mock.timers.tick(29999)
+  assert.deepEqual(errors, [])
+  t.mock.timers.tick(1)
+  assert.match(errors[0], /No confirmation/)
+})
+
+test('stalled transfers expire, cancellation and delivery clear the timer', (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'] })
+  const errors = []
+  transferWatch(assert.fail).stop()
+  const saved = transferWatch(assert.fail)
+  saved.awaitReceipt()
+  saved.stop()
+  transferWatch((err) => errors.push(err))
+  t.mock.timers.tick(120000)
+  assert.match(errors[0], /stalled/)
+})
+
+test('ambiguous filenames are rejected before any receipt', () => {
+  for (const name of ['..', '.', 'file\u202eexe', 'a'.repeat(256), '   ']) {
+    const f = fixture()
+    f.message(JSON.stringify({ type: 'file-meta', name, size: 0, totalChunks: 0 }))
+    assert.deepEqual(f.items, [])
+    assert.deepEqual(f.errors, ['Invalid file details.'])
+  }
 })

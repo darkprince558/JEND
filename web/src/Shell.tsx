@@ -82,16 +82,12 @@ export function Shell({
                 <a
                   key={name}
                   href={to}
-                  title={to === '/nearby' ? 'Requires preview CLI on both computers' : undefined}
+                  title={to === '/nearby' ? 'Requires the CLI on both computers' : undefined}
                   aria-current={path === to ? 'page' : undefined}
                 >
                   <Icon />
                   {name}
-                  {to === '/nearby' && (
-                    <span className="cli-tag" title="Requires preview CLI on both computers">
-                      <span>Preview </span>CLI
-                    </span>
-                  )}
+                  {to === '/nearby' && <span className="cli-tag">CLI</span>}
                 </a>
               ))}
             </nav>

@@ -6,7 +6,7 @@
 
 Send files, folders and text between devices. **[Open jend.app](https://www.jend.app/)** on both devices to start in a browser. No account or installation required.
 
-[Install the CLI](#installation) · [Send from a terminal](#quick-start) · [Set up Nearby](#nearby-preview) · [CLI reference](docs/CLI_REFERENCE.md)
+[Install the CLI](#installation) · [Send from a terminal](#quick-start) · [Set up Nearby](#nearby) · [CLI reference](docs/CLI_REFERENCE.md)
 
 ## Browser transfers
 
@@ -38,7 +38,7 @@ Keep both tabs open to send more photos over the same connection. You only need 
 <summary>Limits for transfers by code or link</summary>
 
 - Browser-to-browser transfers up to 512 MiB use memory. For a larger single file, including files over 1 TB, receive in desktop Chrome or Edge. Choose a destination when prompted and keep both tabs open. JEND streams directly to disk over a direct connection. Browser transfers restart from the beginning after an interruption.
-- For resume support use [native transfers with the current CLI source](docs/LARGE_TRANSFERS.md). The published v2.8.1 packages predate these changes.
+- For resume support use [native transfers](docs/LARGE_TRANSFERS.md) with JEND v2.9.0 or later on both computers.
 - Folders and multiple files become one ZIP, up to 2,000 files and 128 MiB total. Folder paths are preserved. Empty folders are omitted.
 - Text up to 48,000 UTF-8 bytes.
 
@@ -46,7 +46,7 @@ Keep both tabs open to send more photos over the same connection. You only need 
 
 ## Installation
 
-[Get the CLI](https://www.jend.app/install) picks instructions for your computer. The published packages currently install [v2.8.1](https://github.com/darkprince558/JEND/releases/tag/v2.8.1). For browser transfers, simply [open JEND](https://www.jend.app/).
+[Get the CLI](https://www.jend.app/install) picks instructions for your computer. The published packages currently install [v2.9.0](https://github.com/darkprince558/JEND/releases/tag/v2.9.0). For browser transfers, simply [open JEND](https://www.jend.app/).
 
 ### Linux
 
@@ -70,7 +70,7 @@ jend send
 
 ### Windows
 
-Download the [Windows x64 ZIP](https://github.com/darkprince558/JEND/releases/download/v2.8.1/jend_Windows_x86_64.zip) or [Windows ARM64 ZIP](https://github.com/darkprince558/JEND/releases/download/v2.8.1/jend_Windows_arm64.zip). Check **Settings → System → About → System type** if unsure. Extract the ZIP, open PowerShell in that folder and run `.\jend.exe send`. Use `.\jend.exe` in place of `jend` below.
+Download the [Windows x64 ZIP](https://github.com/darkprince558/JEND/releases/download/v2.9.0/jend_Windows_x86_64.zip) or [Windows ARM64 ZIP](https://github.com/darkprince558/JEND/releases/download/v2.9.0/jend_Windows_arm64.zip). Check **Settings → System → About → System type** if unsure. Extract the ZIP, open PowerShell in that folder and run `.\jend.exe send`. Use `.\jend.exe` in place of `jend` below.
 
 With [Scoop](https://scoop.sh/) installed, run these commands in PowerShell instead.
 
@@ -84,7 +84,9 @@ jend send
 
 Use the same method you installed with. Updating a published package gives you the latest release. A new website deployment does not change the installed CLI.
 
-The current source adds `jend update --check` to show the installed and latest versions without replacing anything. Standalone updates verify the release SHA-256 checksum before replacing the executable. Package-managed installations show the appropriate upgrade command. For v2.8.1, use the table below.
+**Upgrading from v2.8.1 or earlier?** Use your original installation method below. Older built-in updaters lack the current checksum checks and can invalidate installer receipts.
+
+On v2.9.0 or later, `jend update --check` compares versions without installing. Standalone users can run `jend update`. JEND checks the archive size and SHA-256 against both the release metadata and checksum list. Package-managed installations show the corresponding upgrade command. For a separate build provenance check, run `gh attestation verify FILE --repo darkprince558/JEND` on the downloaded package.
 
 | Installation | Update |
 | --- | --- |
@@ -108,7 +110,7 @@ Close JEND first. Use the same method you installed with. Keep your transfers an
 <details>
 <summary>Linux packages, local installer and Go</summary>
 
-[Release assets](https://github.com/darkprince558/JEND/releases/tag/v2.8.1) include `.deb` for Debian and Ubuntu, `.rpm` for Fedora and `.apk` for Alpine. Use `amd64` for Intel or AMD x64 and `arm64` for 64-bit ARM. Compare downloads with the [release checksums](https://github.com/darkprince558/JEND/releases/download/v2.8.1/checksums.txt).
+[Release assets](https://github.com/darkprince558/JEND/releases/tag/v2.9.0) include `.deb` for Debian and Ubuntu, `.rpm` for Fedora and `.apk` for Alpine. Use `amd64` for Intel or AMD x64 and `arm64` for 64-bit ARM. Compare downloads with the [release checksums](https://github.com/darkprince558/JEND/releases/download/v2.9.0/checksums.txt).
 
 To inspect the script before running it, open [scripts/install.sh](scripts/install.sh) in a checkout and run `sh scripts/install.sh`. It requires curl, tar, install and either sha256sum or shasum. For offline removal, run `sh scripts/install.sh --uninstall`. If you set `JEND_INSTALL_DIR` to a custom absolute path, use that same directory for removal. The script leaves unmanaged and modified binaries alone.
 
@@ -139,11 +141,11 @@ Only the computer needs the CLI. Connect both devices to the same trusted Wi-Fi.
 
 If the computers cannot discover each other, try `jend receive happy-delta-seven --host 100.101.102.103` with the real code and the sender’s LAN or Tailscale address. See the [CLI reference](docs/CLI_REFERENCE.md) for paths, ports, IPv6 and QR settings.
 
-## Nearby preview
+## Nearby
 
-**Nearby requires the preview CLI on each computer.** The browser alone cannot discover devices on your network. The v2.8.1 packages do not include this command.
+**Nearby requires the CLI on both computers.** The browser alone cannot discover devices on your network.
 
-1. On each computer, open this checkout with [Go 1.24.2 or newer](go.mod) installed. Run `go run ./cmd/jend nearby` from the repository root. With a preview binary on PATH, run `jend nearby` instead.
+1. [Install JEND](https://www.jend.app/install?for=nearby) on both computers and run `jend nearby` on each.
 2. Open each private dashboard URL on the computer that printed it. Leave both terminals running. Anyone with the URL can control that inbox.
 3. Select the other device, compare the full fingerprints on both screens, then send a file or text. Approve it on the receiving computer.
 

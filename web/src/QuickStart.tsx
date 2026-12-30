@@ -65,8 +65,9 @@ export function QuickStart() {
             <ChevronDown />
           </summary>
           <p>
-            Send one file up to 512 MiB, a ZIP of up to 2,000 files totaling 128 MiB, or 48 KB of
-            text. For larger files, use the <a href="/install">CLI</a>.
+            For files over 512 MiB, receive directly in desktop Chrome or Edge, or use the
+            <a href="/install"> CLI</a> to resume interrupted transfers. ZIPs can contain up to
+            2,000 files totaling 128 MiB. Text is limited to 48 KB.
           </p>
         </details>
         <details>

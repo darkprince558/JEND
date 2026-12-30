@@ -14,7 +14,7 @@ import {
 import { QRCodeSVG } from 'qrcode.react'
 import { CopyButton, Shell } from '../Shell'
 
-import { receiveOne, saveIncoming, type Incoming } from '../lib/incomingTransfer'
+import { receiveOne, saveIncoming, transferWatch, type Incoming } from '../lib/incomingTransfer'
 import { JendWebRTC } from '../lib/webrtc'
 import { Capture, ReadPhoto, ReceivedItem } from './Media'
 import { Photo, isPhoto } from './Photo'
@@ -34,6 +34,7 @@ function usePhoneLink(host: boolean, code: string) {
   const [sent, setSent] = useState(0)
   const current = useRef<JendWebRTC | null>(null)
   const expected = useRef<number | undefined>(undefined)
+  const watch = useRef<ReturnType<typeof transferWatch> | undefined>(undefined)
   const timeout = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   useEffect(() => {
     let active = true
@@ -42,6 +43,8 @@ function usePhoneLink(host: boolean, code: string) {
       if (!active) return
       active = false
       clearTimeout(timeout.current)
+      watch.current?.stop()
+      watch.current = undefined
       current.current = null
       peer?.disconnect()
       setStatus('ended')
@@ -70,11 +73,19 @@ function usePhoneLink(host: boolean, code: string) {
             (item) => {
               if (!active) return
               setProgress(undefined)
+              watch.current?.stop()
+              watch.current = undefined
               setItems((list) => [item, ...list])
             },
             end,
             (n) => rtc.sendData(JSON.stringify({ type: 'received', size: n })),
             { remainingBytes: capacity, remainingItems: maxItems },
+            undefined,
+            () => {
+              if (!active) return
+              watch.current ??= transferWatch(end)
+              watch.current.activity()
+            },
           )
           await rtc.startAsSender()
           if (!active) return
@@ -84,8 +95,14 @@ function usePhoneLink(host: boolean, code: string) {
             if (!active || typeof data !== 'string' || expected.current === undefined) return
             try {
               const ack = JSON.parse(data)
-              if (ack.type !== 'received' || ack.size !== expected.current) return
-              clearTimeout(timeout.current)
+              if (
+                !watch.current?.waiting() ||
+                ack.type !== 'received' ||
+                ack.size !== expected.current
+              )
+                return
+              watch.current.stop()
+              watch.current = undefined
               expected.current = undefined
               setProgress(undefined)
               setSent((n) => n + 1)
@@ -112,6 +129,8 @@ function usePhoneLink(host: boolean, code: string) {
     return () => {
       active = false
       clearTimeout(timeout.current)
+      watch.current?.stop()
+      watch.current = undefined
       current.current = null
       peer?.disconnect()
     }
@@ -130,16 +149,20 @@ function usePhoneLink(host: boolean, code: string) {
     if (!rtc || status !== 'connected' || expected.current !== undefined) return
     setProgress(0)
     expected.current = typeof value === 'string' ? new Blob([value]).size : value.size
-    timeout.current = setTimeout(
-      () => rtc.onError?.('No confirmation. Check the other device.'),
-      120000,
-    )
+    const sending = transferWatch((message) => rtc.onError?.(message))
+    watch.current = sending
     try {
       if (typeof value === 'string') rtc.sendData(JSON.stringify({ type: 'text', payload: value }))
       else
-        await rtc.sendFile(value, (n) => {
-          if (current.current === rtc && expected.current !== undefined) setProgress(n)
-        })
+        await rtc.sendFile(
+          value,
+          (n) => {
+            if (current.current === rtc && expected.current !== undefined) setProgress(n)
+          },
+          undefined,
+          sending.activity,
+        )
+      if (watch.current === sending) sending.awaitReceipt()
     } catch {
       rtc.onError?.('Transfer interrupted. Check the other device.')
     }

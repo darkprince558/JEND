@@ -677,6 +677,8 @@ func handleConnection(
 		bytesRemaining = byteLimit
 	}
 
+	// Cancellation tests may throttle a stream. Read the hook once per stream.
+	testDelay, _ := time.ParseDuration(os.Getenv("JEND_TEST_DELAY"))
 	for bytesRemaining > 0 {
 		select {
 		case <-ctx.Done():
@@ -685,10 +687,8 @@ func handleConnection(
 		default:
 		}
 
-		// TEST HOOK: Slow down transfer for cancellation testing
-		if delay := os.Getenv("JEND_TEST_DELAY"); delay != "" {
-			d, _ := time.ParseDuration(delay)
-			time.Sleep(d)
+		if testDelay > 0 {
+			time.Sleep(testDelay)
 		}
 
 		readSize := config.ChunkSize

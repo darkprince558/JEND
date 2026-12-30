@@ -7,6 +7,7 @@ import (
 	"compress/gzip"
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -57,20 +58,36 @@ func TestUpdateRelease(t *testing.T) {
 	old, next := []byte("old"), []byte("new")
 	data := testArchive(t, runtime.GOOS == "windows", exe, next)
 	sums := fmt.Sprintf("%x  %s\n", sha256.Sum256(data), name)
+	asset := ghAsset{Name: name, Size: int64(len(data)), Digest: fmt.Sprintf("sha256:%x", sha256.Sum256(data))}
+	valid := []ghAsset{asset}
+	changedSize := func(size int64) []ghAsset {
+		other := asset
+		other.Size = size
+		return []ghAsset{other}
+	}
 	for _, tc := range []struct {
-		title, version, checksums             string
-		checkOnly, badReceipt, fail, upgraded bool
-		calls                                 int
+		title, version, checksums                      string
+		assets                                         []ghAsset
+		checkOnly, badReceipt, fail, upgraded, corrupt bool
+		calls                                          int
 	}{
-		{"upgrade", "1.0.0", sums, false, false, false, true, 3},
-		{"check", "1.0.0", sums, true, false, false, false, 1},
-		{"newer", "3.0.0", sums, false, false, false, false, 1},
-		{"current", "v2.0.0", sums, false, false, false, false, 1},
-		{"dev", "dev", sums, false, false, false, false, 1},
-		{"bad receipt", "1.0.0", sums, false, true, true, false, 3},
-		{"bad checksum", "1.0.0", strings.Repeat("0", 64) + sums[64:], false, false, true, false, 3},
-		{"duplicate checksum", "1.0.0", sums + sums, false, false, true, false, 2},
-		{"missing checksum", "1.0.0", "", false, false, true, false, 2},
+		{title: "upgrade", assets: valid, checksums: sums, upgraded: true, calls: 3},
+		{title: "check", checkOnly: true, calls: 1},
+		{title: "newer", version: "3.0.0", calls: 1},
+		{title: "current", version: "v2.0.0", calls: 1},
+		{title: "dev", version: "dev", calls: 1},
+		{title: "bad receipt", assets: valid, checksums: sums, badReceipt: true, fail: true, calls: 3},
+		{title: "digest mismatch", assets: valid, checksums: strings.Repeat("0", 64) + sums[64:], fail: true, calls: 2},
+		{title: "duplicate checksum", assets: valid, checksums: sums + sums, fail: true, calls: 2},
+		{title: "missing checksum", assets: valid, fail: true, calls: 2},
+		{title: "missing archive", fail: true, calls: 1},
+		{title: "duplicate archive", assets: []ghAsset{asset, asset}, fail: true, calls: 1},
+		{title: "missing digest", assets: []ghAsset{{Name: name, Size: asset.Size}}, fail: true, calls: 1},
+		{title: "empty archive", assets: changedSize(0), fail: true, calls: 1},
+		{title: "oversize archive", assets: changedSize(archiveLimit + 1), fail: true, calls: 1},
+		{title: "truncated archive", assets: changedSize(asset.Size + 1), checksums: sums, fail: true, calls: 3},
+		{title: "excess bytes", assets: changedSize(asset.Size - 1), checksums: sums, fail: true, calls: 3},
+		{title: "changed archive", assets: valid, checksums: sums, corrupt: true, fail: true, calls: 3},
 	} {
 		t.Run(tc.title, func(t *testing.T) {
 			dir := t.TempDir()
@@ -92,17 +109,29 @@ func TestUpdateRelease(t *testing.T) {
 				var body []byte
 				switch req.URL.String() {
 				case githubAPIURL:
-					body = []byte(`{"tag_name":"v2.0.0","assets":[{"browser_download_url":"https://unexpected.invalid"}]}`)
+					var err error
+					body, err = json.Marshal(ghRelease{TagName: "v2.0.0", Assets: tc.assets})
+					if err != nil {
+						t.Fatal(err)
+					}
 				case base + "checksums.txt":
 					body = []byte(tc.checksums)
 				case base + name:
 					body = data
+					if tc.corrupt {
+						body = bytes.Clone(data)
+						body[0] ^= 1
+					}
 				default:
 					t.Fatalf("unexpected URL %s", req.URL)
 				}
 				return &http.Response{StatusCode: 200, Body: io.NopCloser(bytes.NewReader(body))}, nil
 			})}
-			err := Run(context.Background(), client, path, tc.version, tc.checkOnly, io.Discard)
+			current := tc.version
+			if current == "" {
+				current = "1.0.0"
+			}
+			err := Run(context.Background(), client, path, current, tc.checkOnly, io.Discard)
 			if (err != nil) != tc.fail || calls != tc.calls {
 				t.Fatalf("calls %d, err %v", calls, err)
 			}
@@ -125,6 +154,7 @@ func TestUpdateRelease(t *testing.T) {
 		})
 	}
 }
+
 func TestUpdateManager(t *testing.T) {
 	for path, cmd := range map[string]string{
 		"/opt/homebrew/Cellar/jend/1.0.0/bin/jend":      "brew upgrade jend",
@@ -136,6 +166,7 @@ func TestUpdateManager(t *testing.T) {
 		}
 	}
 }
+
 func TestExtractOnlyExactMember(t *testing.T) {
 	for _, windows := range []bool{true, false} {
 		name := "jend"
@@ -151,11 +182,30 @@ func TestExtractOnlyExactMember(t *testing.T) {
 		}
 	}
 }
+
 func TestUpdateRedirects(t *testing.T) {
 	client := Client(0)
-	for _, url := range []string{"https://evil.invalid/jend", "http://github.com/jend", "https://github.com.invalid/"} {
+	for _, url := range []string{
+		"https://evil.invalid/jend",
+		"http://github.com/jend",
+		"https://github.com.invalid/",
+		"https://raw.githubusercontent.com/file",
+		"https://github.com:8443/jend",
+		"https://user@github.com/",
+		"https://release-assets.githubusercontent.com:80/",
+	} {
 		req, err := http.NewRequest(http.MethodGet, url, nil)
 		if err != nil || client.CheckRedirect(req, nil) == nil {
+			t.Fatal(url, err)
+		}
+	}
+	for _, url := range []string{
+		"https://github.com/a",
+		"https://api.github.com:443/repos",
+		"https://release-assets.githubusercontent.com/a",
+	} {
+		req, err := http.NewRequest(http.MethodGet, url, nil)
+		if err != nil || client.CheckRedirect(req, nil) != nil {
 			t.Fatal(url, err)
 		}
 	}

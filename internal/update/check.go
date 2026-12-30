@@ -18,10 +18,17 @@ const (
 	githubAPIURL = "https://api.github.com/repos/" + githubRepo + "/releases/latest"
 )
 
+type ghAsset struct {
+	Name   string `json:"name"`
+	Digest string `json:"digest"`
+	Size   int64  `json:"size"`
+}
+
 type ghRelease struct {
-	TagName    string `json:"tag_name"`
-	Draft      bool   `json:"draft"`
-	Prerelease bool   `json:"prerelease"`
+	Assets     []ghAsset `json:"assets"`
+	TagName    string    `json:"tag_name"`
+	Draft      bool      `json:"draft"`
+	Prerelease bool      `json:"prerelease"`
 }
 
 // Keep update metadata separate from settings. A slow check must never

@@ -46,3 +46,9 @@ To advertise TURN over TLS, configure the credential service with `TURN_TLS_URI=
 - On physical iOS Safari scan local QR links from send and receive, accept, save, return the sample, and compare bytes. Verify cancel and retry.
 - Use a dedicated test bucket and configured identity pool. Review access, retention and cleanup before opting in to `JEND_LIVE_S3=1 go test -count=1 -tags=e2e -run '^TestAWSS3Transfer$' ./e2e`. The local SDK fixture covers a simulated service. The receipt establishes possession of the shared code. It does not identify a person.
 - Review the signaler deployment, origin and room limits, TURN credentials, S3 protocol and compatibility, package signing and installer checks before tagging. Keep the experimental offline ledger and native host adapter isolated.
+
+## Publishing a stable CLI
+
+Tag the tested main commit with an annotated stable version. The release workflow checks the installer copies, runs tests, builds the packages, verifies twelve SHA-256 entries, attests the packages, publishes the GitHub release and updates Homebrew and Scoop in one tap commit. The tap credential is scoped to that final step. Winget and AUR submissions are outside this workflow.
+
+Download the published release into an empty directory and run `python3 scripts/verify_release.py DIRECTORY v2.9.0` from the repository. Verify the build provenance of each package with `gh attestation verify FILE --repo darkprince558/JEND`. After both package manifests are public, run `gh workflow run verify-release.yml -f tag=v2.9.0` for isolated Windows, Linux and macOS checks. Use the actual release tag in all commands. The fixture starts from v2.8.1 and tests the new built-in updater separately using an older version label.

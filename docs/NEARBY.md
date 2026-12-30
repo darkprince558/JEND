@@ -1,4 +1,4 @@
-# JEND Nearby preview
+# JEND Nearby
 
 On each computer run `jend nearby --name "My laptop"`. Open the private dashboard URL on that same computer. Leave the command running. Press Ctrl+C to stop receiving. The name persists. The URL grants control of the inbox, so keep it private. If a refresh loses the session, reopen the original URL. Use `--dir` for a separate download directory or `--profile` for an independent private identity.
 
@@ -23,9 +23,9 @@ For continuous text sync, first verify fingerprints and save each other as favor
 
 ## Browser sharing
 
-The public website can share without the CLI through WebRTC. It cannot enumerate your local network by itself. Open **Nearby devices** for CLI instructions. Never give a website your private dashboard URL. Browser room codes are bearer secrets. The sender sees confirmation when the other browser has received the data in memory. Saving is separate. Supported browsers offer a system share sheet after receipt.
+The public website can share without the CLI through WebRTC. It cannot enumerate your local network by itself. Open **Nearby devices** for CLI instructions. Never give a website your private dashboard URL. Browser room codes are bearer secrets. Up to 512 MiB, confirmation means receipt in memory. Saving is separate. Larger files require direct disk streaming in a compatible desktop browser. Supported browsers offer a system share sheet after receipt.
 
-The hosted web app uses `/api/ws` for signaling. A function instance holds two-party rooms in memory for at most 270 seconds. The UI expires new offers after four minutes. Users routed to different instances may have to create a new room. No shared room backend or public TURN credentials are provisioned by this release. A deployed service shared by all instances is needed for dependable rendezvous at scale. See [Vercel WebSockets](https://vercel.com/docs/functions/websockets).
+The public website uses Redis for shared room coordination across signaling instances. Unclaimed offers expire after four minutes. Browser peers can use short-lived Cloudflare TURN credentials after matching. Direct-only disk transfers require a reachable peer. For self-hosted configuration see [deployment](DEPLOYMENT.md).
 
 Use `jend send --web FILE` for a browser code and QR link. For offline local QR, supply `--qr-cert` and `--qr-key` on either send or receive, with a certificate trusted by the phone and covering the advertised address. Use `--qr-host` for a DNS name on that certificate. A missing or mismatched pair fails. Without certificate options, local QR uses HTTP. Use that mode only on trusted networks.
 

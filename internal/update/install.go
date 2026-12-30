@@ -29,9 +29,10 @@ const (
 
 func Client(timeout time.Duration) *http.Client {
 	return &http.Client{Timeout: timeout, CheckRedirect: func(req *http.Request, via []*http.Request) error {
-		host := req.URL.Hostname()
+		host, port := req.URL.Hostname(), req.URL.Port()
 		if len(via) > 5 || req.URL.Scheme != "https" || req.URL.User != nil ||
-			(host != "github.com" && host != "api.github.com" && !strings.HasSuffix(host, ".githubusercontent.com")) {
+			(host != "github.com" && host != "api.github.com" && host != "release-assets.githubusercontent.com") ||
+			(port != "" && port != "443") {
 			return errors.New("unexpected release redirect")
 		}
 		return nil
@@ -91,6 +92,31 @@ func fetch(ctx context.Context, client *http.Client, url string, limit int64) ([
 	return b, nil
 }
 
+// Require one exact archive with a bounded size before making further requests.
+// GitHub's digest and the publisher's checksum must agree before downloading.
+func (rel ghRelease) archive(name string) (ghAsset, error) {
+	var target ghAsset
+	for _, asset := range rel.Assets {
+		if asset.Name != name {
+			continue
+		}
+		if target.Name != "" {
+			return ghAsset{}, errors.New("duplicate release archive")
+		}
+		target = asset
+	}
+	if target.Name == "" {
+		return ghAsset{}, errors.New("release archive missing")
+	}
+	if target.Size <= 0 || target.Size > archiveLimit {
+		return ghAsset{}, errors.New("invalid release archive size")
+	}
+	if !strings.HasPrefix(target.Digest, "sha256:") || len(target.Digest) != len("sha256:")+sha256.Size*2 {
+		return ghAsset{}, errors.New("missing or invalid release archive digest")
+	}
+	return target, nil
+}
+
 // Run checks the published stable tag and only updates a known, older version.
 // Download paths are derived from the tag rather than trusting arbitrary asset URLs.
 func Run(ctx context.Context, client *http.Client, path, current string, checkOnly bool, out io.Writer) error {
@@ -125,6 +151,10 @@ func Run(ctx context.Context, client *http.Client, path, current string, checkOn
 	if err != nil {
 		return err
 	}
+	asset, err := rel.archive(name)
+	if err != nil {
+		return err
+	}
 	base := "https://github.com/" + githubRepo + "/releases/download/" + latest + "/"
 	sums, err := fetch(ctx, client, base+"checksums.txt", 128<<10)
 	if err != nil {
@@ -134,9 +164,15 @@ func Run(ctx context.Context, client *http.Client, path, current string, checkOn
 	if err != nil {
 		return err
 	}
-	data, err := fetch(ctx, client, base+name, archiveLimit)
+	if asset.Digest != "sha256:"+hex.EncodeToString(expected) {
+		return errors.New("release metadata and checksum disagree. JEND was left unchanged")
+	}
+	data, err := fetch(ctx, client, base+name, asset.Size)
 	if err != nil {
 		return fmt.Errorf("get release archive: %w", err)
+	}
+	if int64(len(data)) != asset.Size {
+		return errors.New("release archive size mismatch. JEND was left unchanged")
 	}
 	hash := sha256.Sum256(data)
 	if !bytes.Equal(expected, hash[:]) {

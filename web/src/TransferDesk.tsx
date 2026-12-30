@@ -31,7 +31,7 @@ import { Shell, CodeField, Pair } from './Shell'
 import { Parcel } from './Parcel'
 import { JendWebRTC } from './lib/webrtc'
 import { makeWebCode, roomInput } from './lib/transferCode'
-import { receiveOne, type Incoming } from './lib/incomingTransfer'
+import { receiveOne, transferWatch, type Incoming } from './lib/incomingTransfer'
 import {
   bundle,
   chooseFolder,
@@ -219,6 +219,7 @@ export function TransferDesk({ embedded }: { embedded?: 'send' | 'receive' }) {
     }
     const large = file && file.size > memoryLimit ? file : undefined
     if (large) peer.directOnly = true
+    let watch: ReturnType<typeof transferWatch> | undefined
     let stopDisk: (() => void) | undefined
     let stopWatching: (() => void) | undefined
     rtc.current = peer
@@ -258,6 +259,7 @@ export function TransferDesk({ embedded }: { embedded?: 'send' | 'receive' }) {
     }, 1000)
     stop.current = () => {
       rtc.current = null
+      watch?.stop()
       stopWatching?.()
       stopDisk?.()
       clearInterval(countdown)
@@ -285,13 +287,15 @@ export function TransferDesk({ embedded }: { embedded?: 'send' | 'receive' }) {
       setProgress(Math.min(99, Math.floor((100 * written) / total)))
       setPhase('moving')
     }
+    const waitForPicker = () => {
+      watch?.stop()
+      deadline = setTimeout(() => fail('File selection timed out. Try again.'), 600000)
+    }
     const opened = () => {
       clearInterval(countdown)
       clearTimeout(deadline)
-      deadline = setTimeout(
-        () => fail('The peer did not confirm receipt. Check the other device before retrying.'),
-        600000,
-      )
+      if (large) waitForPicker()
+      else watch = transferWatch(fail)
       setPhase('moving')
     }
     if (sending) {
@@ -302,7 +306,7 @@ export function TransferDesk({ embedded }: { embedded?: 'send' | 'receive' }) {
         if (!active() || typeof data !== 'string') return
         try {
           const ack = JSON.parse(data)
-          if (ack.type === 'received' && ack.size === size) {
+          if (watch?.waiting() && ack.type === 'received' && ack.size === size) {
             stop.current()
             setPhase('sent')
           }
@@ -331,10 +335,17 @@ export function TransferDesk({ embedded }: { embedded?: 'send' | 'receive' }) {
               },
               fail,
             )
-          } else if (file)
-            await peer.sendFile(file, (n) => {
-              if (active()) setProgress(n)
-            })
+          } else if (file) {
+            await peer.sendFile(
+              file,
+              (n) => {
+                if (active()) setProgress(n)
+              },
+              undefined,
+              watch?.activity,
+            )
+          }
+          if (active()) watch?.awaitReceipt()
         } catch {
           fail('Sending stopped. Check both devices and try again.')
         }
@@ -358,6 +369,7 @@ export function TransferDesk({ embedded }: { embedded?: 'send' | 'receive' }) {
         (n) => peer.sendData(JSON.stringify({ type: 'received', size: n })),
         undefined,
         (offer) => {
+          waitForPicker()
           peer.onError = fail
           peer.onDataChannelClose = () =>
             fail('Connection lost. Start a new transfer or use the JEND CLI.')
@@ -392,6 +404,7 @@ export function TransferDesk({ embedded }: { embedded?: 'send' | 'receive' }) {
             })
             .catch(() => fail(directHelp))
         },
+        () => watch?.activity(),
       )
     }
     try {

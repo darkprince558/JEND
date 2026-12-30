@@ -1,0 +1,68 @@
+name: Published CLI lifecycle
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Published stable tag
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  lifecycle:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    env:
+      TAG: ${{ inputs.tag }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+        with:
+          go-version: stable
+      - name: Install, upgrade, compare and uninstall release binaries
+        shell: bash
+        run: python3 scripts/test_release.py "$TAG"
+      - name: Test Scoop lifecycle
+        if: runner.os == 'Windows' && !cancelled()
+        shell: pwsh
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: ./scripts/test_scoop.ps1 -Version ($env:TAG.TrimStart('v'))
+      - name: Test Homebrew lifecycle
+        if: runner.os == 'macOS' && !cancelled()
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: '1'
+          HOMEBREW_NO_INSTALL_CLEANUP: '1'
+        run: |
+          brew tap darkprince558/tap https://github.com/darkprince558/homebrew-tap
+          repo=$(brew --repo darkprince558/tap)
+          latest=$(git -C "$repo" rev-parse HEAD)
+          previous=8011960397707142eacc4fcf84e23b965be017a3
+          git -C "$repo" fetch origin "$previous"
+          git -C "$repo" checkout --detach "$previous"
+          brew install darkprince558/tap/jend
+          jend version | grep -Fx 'JEND v2.8.1'
+          git -C "$repo" checkout --detach "$latest"
+          brew upgrade darkprince558/tap/jend
+          jend version | grep -Fx "JEND $TAG"
+          brew uninstall jend
+          ! command -v jend
+      - name: Test Debian package lifecycle
+        if: runner.os == 'Linux' && !cancelled()
+        run: |
+          for version in 2.8.1 "${TAG#v}"; do
+            pkg="jend_${version}_linux_amd64.deb"
+            base="https://github.com/darkprince558/JEND/releases/download/v$version"
+            curl -fsSL --proto '=https' --proto-redir '=https' "$base/$pkg" -o "$pkg"
+            curl -fsSL --proto '=https' --proto-redir '=https' "$base/checksums.txt" | awk -v n="$pkg" '$2 == n' | sha256sum -c -
+            sudo dpkg -i "$pkg"
+            jend version | grep -Fx "JEND v$version"
+          done
+          sudo dpkg -r jend
+          test ! -e /usr/bin/jend

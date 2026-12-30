@@ -98,3 +98,11 @@ test('late and truncated reads cannot enqueue a frame', async () => {
     assert.equal(frames.length, 0)
   }
 })
+
+test('sender reports activity at block boundaries independently of UI progress', async () => {
+  const { peer, input, progress } = fixture(blockSize * 2 + 1)
+  let blocks = 0
+  await peer.sendFile(input, (n) => progress.push(n), undefined, () => blocks++)
+  assert.equal(blocks, 3)
+  assert.equal(progress.at(-1), 99)
+})

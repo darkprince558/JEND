@@ -71,22 +71,15 @@ export default function Nearby() {
           <Radar /> Nearby devices
         </h1>
         <p>
-          Run the <b>preview CLI on both computers</b> on the same Wi-Fi.
+          Connect to the same Wi-Fi and run the CLI on <b>both computers</b>.
         </p>
         <Command value="jend nearby" />
         <p>Open each computer’s private link and leave both terminals running.</p>
-        <details>
-          <summary>
-            Don’t have the preview? <ChevronDown />
-          </summary>
-          <p>
-            Nearby isn’t in v2.8.1. If you have the preview source and Go 1.24.2 or later, run this
-            from the project folder instead.
-          </p>
-          <Command value="go run ./cmd/jend nearby" />
-        </details>
-        <a className="primary" href="/">
-          Share without installing <ArrowRight />
+        <a className="primary" href="/install?for=nearby">
+          Install or update the CLI <ArrowRight />
+        </a>
+        <a className="plain" href="/">
+          Share without installing
         </a>
       </section>
     </Shell>

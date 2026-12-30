@@ -44,21 +44,18 @@ Run send or receive without arguments for the interactive menus.`,
 		if loopbackOnly || directBind != "" || recHost != "" {
 			return
 		}
-		// Launch update checker in the background (debounced to 24h).
-		update.CheckBackgroundAsync()
-
-		themeName := themeFlag // default "auto"
-
-		// If flag is still "auto", check config file for a saved theme
-		if themeName == "auto" {
-			if cfg, err := config.Load(); err == nil && cfg.Theme != "" {
+		if cmd.Name() == "version" {
+			return
+		}
+		if !sendIncognito && !recIncognito {
+			update.CheckBackgroundAsync()
+		}
+		themeName := themeFlag
+		var overrides map[string]string
+		if cfg, err := config.Load(); err == nil {
+			if themeName == "auto" && cfg.Theme != "" {
 				themeName = cfg.Theme
 			}
-		}
-
-		// Load per-color overrides from config
-		var overrides map[string]string
-		if cfg, err := config.Load(); err == nil && cfg.ThemeColors != nil {
 			overrides = cfg.ThemeColors
 		}
 
@@ -68,6 +65,9 @@ Run send or receive without arguments for the interactive menus.`,
 	// It prints an update notice if one is cached from a previous background check.
 	PersistentPostRun: func(cmd *cobra.Command, args []string) {
 		if loopbackOnly || directBind != "" || recHost != "" {
+			return
+		}
+		if cmd.Name() == "version" || sendIncognito || recIncognito {
 			return
 		}
 		if notice := update.GetUpdateNotice(version); notice != "" {

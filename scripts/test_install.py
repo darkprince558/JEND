@@ -26,7 +26,7 @@ class InstallerTest(unittest.TestCase):
         for folder in (self.dest, self.tmp, self.tools):
             folder.mkdir()
 
-        for name in ("awk", "cp", "mkdir", "mktemp", "mv", "rm", "tar", "gzip", "unzip", "sha256sum", "shasum"):
+        for name in ("awk", "cp", "mkdir", "mktemp", "mv", "wc", "rm", "tar", "gzip", "unzip", "sha256sum", "shasum"):
             path = shutil.which(name)
             if path:
                 (self.tools / name).symlink_to(path)
@@ -50,7 +50,7 @@ class InstallerTest(unittest.TestCase):
         path.write_text("#!/bin/sh\nset -eu\n" + body + "\n")
         path.chmod(0o700)
 
-    def run_installer(self, os="Linux", arch="x86_64", success=False, args=(), default=False):
+    def run_installer(self, os="Linux", arch="x86_64", success=False, args=(), default=False, staged=False):
         marker = self.root / "install-called"
         marker.unlink(missing_ok=True)
         env = dict(PATH=str(self.tools), TMPDIR=str(self.tmp), OS=os, ARCH=arch,
@@ -62,7 +62,7 @@ class InstallerTest(unittest.TestCase):
             env=env, input=INSTALLER.read_text(), capture_output=True, text=True,
         )
         self.assertEqual(result.returncode == 0, success, result.stderr)
-        self.assertEqual(marker.exists(), success and not args)
+        self.assertEqual(marker.exists(), staged or (success and not args))
         self.assertEqual(list(self.tmp.iterdir()), [])
         target = self.root / ".local/bin" if default else self.dest
         self.assertFalse(any(f.is_dir() for f in target.glob(".jend.*")))
@@ -156,6 +156,36 @@ class InstallerTest(unittest.TestCase):
                 (self.root / "checksums.txt").write_text(manifest)
                 self.run_installer()
                 self.assertEqual((self.dest / "jend").read_bytes(), PAYLOAD)
+
+    def fail_receipt_move(self):
+        (self.tools / "mv").rename(self.tools / "real-mv")
+        self.stub("mv", """
+            case "$2" in */receipt) exit 1 ;; esac
+            exec real-mv "$@"
+        """)
+
+    def test_first_install_receipt_failure_removes_binary(self):
+        self.release()
+        self.fail_receipt_move()
+        self.run_installer(staged=True)
+        self.assertEqual(list(self.dest.iterdir()), [])
+
+    def test_update_receipt_failure_restores_usable_managed_pair(self):
+        self.release()
+        self.run_installer(success=True)
+        before = {p.name: p.read_bytes() for p in self.dest.iterdir()}
+        self.release(data=b"new")
+        self.fail_receipt_move()
+        self.run_installer(staged=True)
+        self.assertEqual({p.name: p.read_bytes() for p in self.dest.iterdir()}, before)
+        self.run_installer(args=("--uninstall",), success=True)
+        self.assertEqual(list(self.dest.iterdir()), [])
+
+    def test_oversized_manifest_rejected_even_if_download_tool_ignores_limit(self):
+        line = self.release()
+        (self.root / "checksums.txt").write_text(line + " " * 131072)
+        self.run_installer()
+        self.assertEqual(list(self.dest.iterdir()), [])
 
     def test_missing_download(self):
         self.release()

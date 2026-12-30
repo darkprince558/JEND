@@ -1,35 +1,61 @@
 name: Release
-
 on:
   push:
-    tags:
-      - 'v*'
+    tags: ['v*']
 
 permissions:
-  contents: write
+  contents: read
+
+concurrency: jend-stable-release
 
 jobs:
   goreleaser:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
     steps:
-      - name: Checkout
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           fetch-depth: 0
           persist-credentials: false
-
-      - name: Set up Go
-        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+      - name: Verify stable tag and installer copies
+        run: |
+          [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          test "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)"
+          cmp scripts/install.sh web/public/install.sh
+          cmp scripts/install.sh internal/web/dist/install.sh
+          python3 scripts/test_install.py
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
         with:
-          go-version: 'stable' # Test and release with patched Go. Lint and loopback cover the module minimum.
-
-      - name: Run GoReleaser
-        uses: goreleaser/goreleaser-action@e435ccd777264be153ace6237001ef4d979d3a7a # v6.4.0
+          go-version: stable
+      - name: Test before packaging
+        run: |
+          go mod verify
+          go test -mod=readonly ./...
+      - uses: goreleaser/goreleaser-action@e435ccd777264be153ace6237001ef4d979d3a7a
         with:
           distribution: goreleaser
           version: v2.20.7
-          args: release --clean
+          args: release --clean --skip=publish
+      - name: Verify inventory, package manifests and checksums
+        run: python3 scripts/verify_release.py dist "$GITHUB_REF_NAME"
+      - name: Attest all twelve packages and archives
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
+        with:
+          subject-checksums: dist/checksums.txt
+          create-storage-record: false
+      - name: Publish checked files only
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAP_GITHUB_TOKEN: ${{ secrets.TAP_GITHUB_TOKEN }} # Needed for Homebrew Tap and Winget
-          AUR_KEY: ${{ secrets.AUR_KEY }} # Needed for AUR publishing
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          notes=docs/releases/"$GITHUB_REF_NAME".md
+          if [[ ! -s "$notes" ]]; then notes=dist/CHANGELOG.md; fi
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "JEND $GITHUB_REF_NAME" \
+            --notes-file "$notes" --latest dist/checksums.txt dist/jend_*.{zip,tar.gz,deb,rpm,apk}
+      - name: Update Homebrew and Scoop together
+        env:
+          GH_TOKEN: ${{ secrets.TAP_GITHUB_TOKEN }}
+        run: bash scripts/publish_tap.sh "$GITHUB_REF_NAME"

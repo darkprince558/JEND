@@ -77,6 +77,7 @@ function Setup({
   action: Action
   onAction: (action: Action) => void
 }) {
+  const nearby = new URLSearchParams(location.search).get('for') === 'nearby'
   const remove = action === 'Uninstall'
   const windows = system === 'Windows'
   const mac = system === 'macOS'
@@ -122,6 +123,12 @@ function Setup({
     <>
       {action !== 'Install' ? (
         <>
+          {!remove && (
+            <p>
+              Use your original install method. On v2.9 or later, <b>jend update --check</b> checks
+              for updates without installing.
+            </p>
+          )}
           {!windows && (
             <>
               <div className="setup-step">
@@ -181,12 +188,20 @@ function Setup({
           <div className="setup-step">
             <h2>
               <span>2</span>
-              {direct ? 'Open ' + terminal + ' in the extracted folder' : 'Send your first file'}
+              {direct
+                ? 'Open ' + terminal + ' in the extracted folder'
+                : nearby
+                  ? 'Start Nearby'
+                  : 'Send your first file'}
             </h2>
-            <Command value={executable + ' send'} />
-            <p>
-              Select <b>File</b> and press <b>Enter</b> to browse.
-            </p>
+            <Command value={executable + (nearby ? ' nearby' : ' send')} />
+            {nearby ? (
+              <p>Open the private link and keep the terminal running on both computers.</p>
+            ) : (
+              <p>
+                Select <b>File</b> and press <b>Enter</b> to browse.
+              </p>
+            )}
           </div>
         </>
       )}

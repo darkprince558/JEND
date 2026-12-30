@@ -9,7 +9,25 @@ fail() {
 
 download() {
     curl -q --proto '=https' --proto-redir '=https' -fsSL \
-        --connect-timeout 15 --max-time 300 -o "$work/$1" "$base/$1"
+        --connect-timeout 15 --max-time 300 --max-filesize "$2" -o "$work/$1" "$base/$1"
+    # Older curl versions only enforce the limit when Content-Length is present.
+    [ "$(wc -c < "$work/$1")" -le "$2" ] || fail "$1 exceeds the download limit"
+}
+
+cleanup() {
+    trap '' HUP INT TERM
+    # The two staged names tell us which renames completed, even after a signal.
+    if [ "$pending" = yes ] && [ ! -e "$work/executable" ] && [ -f "$work/receipt" ]; then
+        if [ -f "$work/previous" ]; then
+            if ! mv -f "$work/previous" "$target"; then
+                echo "Restore the previous JEND from $work/previous." >&2
+                return 1
+            fi
+        else
+            rm -f -- "$target"
+        fi
+    fi
+    rm -rf -- "$work"
 }
 
 digest() {
@@ -81,11 +99,12 @@ main() {
     [ -w "$dest" ] || fail "Cannot write to $dest. Choose a writable JEND_INSTALL_DIR."
     # Stage on the destination filesystem so a partial download never replaces JEND.
     work=$(mktemp -d "$dest/.jend.XXXXXXXXXX")
-    trap 'rm -rf -- "$work"' EXIT
+    pending=no
+    trap cleanup EXIT
     trap 'exit 1' HUP INT TERM
 
     echo "Downloading $asset and checksums.txt..."
-    download checksums.txt
+    download checksums.txt 131072
     expected=$(awk -v asset="$asset" '
         $2 == asset {
             if (++count != 1 || NF != 2 || length($1) != 64 || $1 ~ /[^[:xdigit:]]/) exit 1
@@ -94,7 +113,7 @@ main() {
         END { if (count != 1) exit 1 }
     ' "$work/checksums.txt") || fail "Missing, invalid or duplicate checksum for $asset"
 
-    download "$asset"
+    download "$asset" 67108864
     actual=$(digest "$work/$asset") || fail "Could not verify $asset"
     [ "$actual" = "$expected" ] || fail "SHA-256 mismatch for $asset"
 
@@ -105,10 +124,16 @@ main() {
         tar -xzOf "$work/$asset" "$binary" > "$work/$binary"
     fi
     [ -s "$work/$binary" ] || fail "Empty binary in $asset"
+    [ "$(wc -c < "$work/$binary")" -le 134217728 ] || fail "Oversized binary in $asset"
     install -m 0755 "$work/$binary" "$work/executable"
     digest "$work/executable" > "$work/receipt"
+    if [ -f "$target" ]; then
+        cp -p "$target" "$work/previous"
+    fi
+    pending=yes
     mv -f "$work/executable" "$target"
-    mv -f "$work/receipt" "$receipt"
+    mv -f "$work/receipt" "$receipt" || fail "Cannot save the JEND installer receipt."
+    pending=no
     echo "Installed $target."
     if [ "$(command -v "$binary" || true)" = "$target" ]; then
         echo "Run $binary send to send your first file."

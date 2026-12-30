@@ -3,6 +3,36 @@ import type { JendWebRTC } from './webrtc'
 
 export type Incoming = { name: string; blob: Blob; text?: string }
 
+// Keep a single timer while bytes flow, independent of percentage redraws.
+// After the final frame only a receipt can complete a send.
+export function transferWatch(fail: (reason: string) => void) {
+  const idle = 120000
+  let deadline = Date.now() + idle
+  let waiting = false
+  let timer = setTimeout(check, idle)
+  function check() {
+    const left = deadline - Date.now()
+    if (left > 0) timer = setTimeout(check, left)
+    else
+      fail(
+        waiting
+          ? 'No confirmation. Check the other device before retrying.'
+          : 'Transfer stalled. Check both devices and try again.',
+      )
+  }
+  return {
+    activity() {
+      if (!waiting) deadline = Date.now() + idle
+    },
+    awaitReceipt() {
+      waiting = true
+      deadline = Date.now() + idle
+    },
+    waiting: () => waiting,
+    stop: () => clearTimeout(timer),
+  }
+}
+
 // Web senders stream immediately after joining. Buffer one complete item in
 // memory. Only the recipient's separate Save action may trigger a download.
 export function receiveOne(
@@ -13,10 +43,12 @@ export function receiveOne(
   acknowledge?: (bytes: number) => void,
   session?: { remainingBytes: number; remainingItems: number },
   diskOffer?: (offer: DiskOffer) => void,
+  activity?: () => void,
 ) {
   let meta: { name: string; size: number; totalChunks: number } | undefined
   let chunks: ArrayBuffer[] = []
   let received = 0
+  let lastPercent = -1
   let ended = false
   const stop = () => {
     ended = true
@@ -38,6 +70,7 @@ export function receiveOne(
       meta = undefined
       chunks = []
       received = 0
+      lastPercent = -1
     }
     acknowledge?.(item.blob.size)
     if (!session) stop()
@@ -70,12 +103,10 @@ export function receiveOne(
           meta ||
           m.type !== 'file-meta' ||
           typeof m.name !== 'string' ||
-          !m.name ||
-          /[\\/]/.test(m.name) ||
-          Array.from(String(m.name)).some((c) => c.charCodeAt(0) < 32) ||
+          m.name.length > 255 ||
+          // In-memory transfers also support empty files.
+          !validOffer({ name: m.name, size: m.size === 0 ? 1 : m.size }) ||
           m.size > memoryLimit ||
-          !Number.isSafeInteger(m.size) ||
-          m.size < 0 ||
           m.totalChunks !== Math.ceil(m.size / 16384)
         )
           return fail('Invalid file details.')
@@ -95,7 +126,12 @@ export function receiveOne(
       }
       if (!meta) return
       if (received === meta.size) return finish({ name: meta.name, blob: new Blob(chunks) })
-      progress(meta.name, Math.floor((100 * received) / meta.size))
+      activity?.()
+      const percent = Math.floor((100 * received) / meta.size)
+      if (percent !== lastPercent) {
+        lastPercent = percent
+        progress(meta.name, percent)
+      }
     } catch {
       fail('Could not read this transfer.')
     }

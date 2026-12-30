@@ -26,6 +26,7 @@ export class JendWebRTC {
   public onDataChannelClose?: () => void
   public onSignalDebug?: (msg: string) => void // For printing logic to the terminal UI
 
+  private relayRequest?: AbortController
   private closed = false
   constructor() {
     // A relay-only build never starts with direct ICE enabled.
@@ -113,12 +114,9 @@ export class JendWebRTC {
       (!env?.VITE_SIGNAL_URL && !local && !preview && window.location.protocol === 'https:'
         ? '/api/turn'
         : '')
-    if (this.directOnly && env?.VITE_RELAY_ONLY === 'true')
-      throw Error('Large files require a direct connection.')
-    if (endpoint && !this.directOnly) {
-      const config = await iceConfiguration(endpoint, env?.VITE_RELAY_ONLY === 'true')
-      if (!this.closed) applyIceConfiguration(this.peerConnection, config)
-    } else if (env?.VITE_RELAY_ONLY === 'true') throw Error('Relay unavailable.')
+    const relayOnly = env?.VITE_RELAY_ONLY === 'true'
+    if (this.directOnly && relayOnly) throw Error('Large files require a direct connection.')
+    if (!endpoint && relayOnly) throw Error('Relay unavailable.')
     if (this.closed) throw Error('Cancelled')
     return new Promise((resolve, reject) => {
       // With process-local rooms a second connection can reach another worker.
@@ -155,6 +153,7 @@ export class JendWebRTC {
           }
 
           let matched = false
+          let ended = false
           let signals = Promise.resolve()
           this.signalingSocket.onmessage = (event) => {
             // Older signalers could send several newline-separated objects.
@@ -163,26 +162,41 @@ export class JendWebRTC {
                 for (const line of String(event.data).split('\n')) {
                   if (!line.trim()) continue
                   const message = JSON.parse(line)
-                  if (
-                    message.type === 'peer-joined' &&
-                    message.directOnly === true &&
-                    !isSender &&
-                    mode === 'transfer'
-                  ) {
-                    if (env?.VITE_RELAY_ONLY === 'true') {
-                      this.onError?.('Large files require a direct connection.')
-                      return
-                    }
-                    this.directOnly = true
-                    this.peerConnection.setConfiguration({
-                      iceServers: [{ urls: 'stun:stun.l.google.com:19302' }],
-                    })
-                  }
+                  if (this.closed || ended) return
                   if (message.type === 'room-ready') {
                     resolve()
                     continue
                   }
-                  if (message.type === 'peer-joined' || message.type === 'offer') matched = true
+                  // A pending or stale invite needs no credentials. Both peers
+                  // configure ICE in parallel on match, before any SDP. Older
+                  // signalers may deliver an offer without a peer notification.
+                  if (!matched && (message.type === 'peer-joined' || message.type === 'offer')) {
+                    matched = true
+                    if (
+                      message.type === 'peer-joined' &&
+                      message.directOnly === true &&
+                      !isSender &&
+                      mode === 'transfer'
+                    ) this.directOnly = true
+                    this.onPeerFound?.()
+                    if (this.closed) return
+                    try {
+                      if (this.directOnly && relayOnly)
+                        throw Error('Large files require a direct connection.')
+                      if (endpoint && !this.directOnly) {
+                        this.relayRequest = new AbortController()
+                        const config = await iceConfiguration(endpoint, relayOnly, this.relayRequest)
+                        if (this.closed || ended) return
+                        applyIceConfiguration(this.peerConnection, config)
+                      }
+                    } catch (error) {
+                      if (this.closed || ended) return
+                      this.disconnect()
+                      this.onError?.(error instanceof Error ? error.message : 'Relay unavailable.')
+                      reject(error)
+                      return
+                    }
+                  }
                   await this.handleSignalingMessage(message)
                 }
               })
@@ -196,6 +210,8 @@ export class JendWebRTC {
           }
 
           this.signalingSocket.onclose = (event) => {
+            ended = true
+            this.relayRequest?.abort()
             if (!this.closed && this.dataChannel?.readyState !== 'open') {
               if (
                 !isSender &&
@@ -250,7 +266,6 @@ export class JendWebRTC {
           return
         }
       }
-      if (msg.type === 'peer-joined' || msg.type === 'offer') this.onPeerFound?.()
       if (msg.type === 'peer-joined' && this.isInitiator) {
         this.onSignalDebug?.('Receiver joined! Creating SDP Offer...')
         const offer = await this.peerConnection.createOffer()
@@ -334,6 +349,7 @@ export class JendWebRTC {
     file: File,
     progress: (n: number) => void,
     disk?: { permit(end: number): Promise<void>; queued(end: number): void },
+    activity?: () => void,
   ) {
     if (!this.dataChannel) throw Error('Peer disconnected.')
     const channel = this.dataChannel
@@ -399,6 +415,7 @@ export class JendWebRTC {
         if (n !== last) progress((last = n))
       }
       disk?.queued(end)
+      activity?.()
     }
   }
 
@@ -421,6 +438,7 @@ export class JendWebRTC {
 
   public disconnect() {
     this.closed = true
+    this.relayRequest?.abort()
     this.pendingCandidates = []
     this.dataChannel?.close()
     this.peerConnection.close()
@@ -470,9 +488,12 @@ function relayServers(body: unknown): RTCIceServer[] {
   return servers
 }
 
-export async function iceConfiguration(endpoint: string, only = false): Promise<RTCConfiguration> {
+export async function iceConfiguration(
+  endpoint: string,
+  only = false,
+  controller = new AbortController(),
+): Promise<RTCConfiguration> {
   const direct = [{ urls: 'stun:stun.l.google.com:19302' }]
-  const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), 4500)
   try {
     const response = await fetch(endpoint, { cache: 'no-store', signal: controller.signal })

@@ -675,11 +675,6 @@
 .stage:has(> .window.install, .conversation, .guide, .nearby-setup) {
   padding-bottom: clamp(28px, 12svh, 120px);
 }
-@media (max-width: 416px), (min-width: 781px) and (max-width: 880px) {
-  .cli-tag span {
-    display: none;
-  }
-}
 @media (max-width: 540px) {
   .jend .stage:has(> .window.install, .conversation, .guide, .nearby-setup) {
     padding-bottom: 30px;

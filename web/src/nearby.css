@@ -8,22 +8,15 @@
   height: 26px;
   color: var(--accent);
 }
-.jend :is(.nearby, .nearby-setup) summary {
+.jend .nearby summary {
   display: flex;
   justify-content: space-between;
   color: var(--muted);
   font-size: 15px;
   border-radius: 10px;
 }
-.jend :is(.nearby, .nearby-setup) details[open] > summary svg {
+.jend .nearby details[open] > summary svg {
   transform: rotate(180deg);
-}
-.nearby-setup details {
-  border-top: 1px solid var(--line);
-  padding-top: 6px;
-}
-.nearby-setup details p {
-  margin: 8px 0 12px;
 }
 .jend .window.nearby {
   width: min(100%, 920px);
