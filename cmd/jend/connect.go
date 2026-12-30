@@ -27,11 +27,13 @@ var (
 
 var connectCmd = &cobra.Command{
 	Use:   "connect [code]",
-	Short: "Establish a persistent, bidirectional connection",
+	Short: "Connect two terminals directly (legacy mode, peers may see your IP)",
 	Long: `Establish a persistent connection to chat and share files freely.
 If no code is provided, JEND generates one and waits for a peer.
 If a code is provided, JEND connects to the peer.
-For browser chat, open /connect on both devices in the JEND web app.
+This legacy connection may expose your IP address to the other device.
+For new browser and terminal rooms, use jend chat for relay-only messaging
+or jend tunnel for direct file exchange. Their room codes are separate.
 
 Example:
   jend connect

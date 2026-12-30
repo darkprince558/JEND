@@ -145,3 +145,8 @@ func (c mqttICEResult) peer(ctx context.Context) (*webrtc.PeerConnection, error)
 	}
 	return webrtc.NewPeerConnection(c.cfg)
 }
+
+// TunnelConfiguration shares the browser transfer TURN policy with the CLI.
+func TunnelConfiguration(ctx context.Context, hosted bool) (webrtc.Configuration, error) {
+	return webRTCConfiguration(ctx, hosted, nil)
+}
