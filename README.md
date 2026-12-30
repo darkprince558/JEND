@@ -73,7 +73,7 @@ Scan once and keep sending. To start on your phone without pairing, open [Send](
 - Imported PDFs become image-only documents. Text selection, working links, interactive forms and digital signatures are lost. Use up to 32 pages and 32 MiB. Fonts and annotations may look different.
 - Visible faces, handwriting, addresses and other identifying content remain. The option applies to file contents and names. It does not hide network traffic or destination details.
 
-**Checking your network?** Open **… → Check connection** to test browser support and time the connection to JEND’s signaling server. A peer connection still needs both devices. Longer transfers show a speed graph and the route when available. Wait for the receipt before closing the tab.
+**Checking your network?** Open **… → Check connection** on both devices. The first check measures the connection to JEND’s server. Choose **Test relay** to check whether this device can reach a TURN relay without joining a room or sending a file. Chat and Tunnel need both checks to pass on both devices. Longer transfers show a speed graph and the route when available. Wait for the receipt before closing the tab.
 
 **If a tab reloads**, phone pairing tries to reconnect for 25 seconds. Chat and Tunnel can rejoin within 30 seconds while the invite is open and a previous participant remains. Recovery uses temporary connection details in that tab. Save received items before reloading. Unsent drafts and received files in the reloaded tab are cleared. For a one-off transfer, select the content again and share a fresh code.
 
@@ -100,7 +100,7 @@ Switch between **Transfer**, **Tunnel**, **Chat** and **Nearby** without losing 
 - **Larger single files** need a direct connection and a desktop Chrome or Edge receiver. Choose where to save first. JEND streams to disk and confirms the completed write. An interrupted browser transfer restarts from the beginning. For resumable or terabyte-scale transfers, see [large files](docs/LARGE_TRANSFERS.md).
 - **Folders and batches** support up to 2,000 files and 128 MiB total. ZIPs preserve paths and omit empty folders.
 - **Transfer → Text** supports up to 48,000 UTF-8 bytes. New Chat and Tunnel rooms stream attachments to disk or browser storage, with no cumulative attachment cap.
-- **School or work Wi-Fi** can block direct connections. For eligible transfers, JEND can relay encrypted WebRTC traffic through Cloudflare TURN over TLS on port 443. If both routes are blocked, use another approved network or ask your administrator.
+- **School or work Wi-Fi** can block direct connections. For eligible transfers, JEND can relay encrypted WebRTC traffic through Cloudflare TURN over TLS on port 443. Some networks allow web pages but block WebSockets or TURN. A relay check can confirm access from one device, but only a completed transfer confirms the whole route. If both routes are blocked, use another approved network or ask your administrator.
 
 </details>
 

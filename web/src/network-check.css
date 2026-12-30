@@ -87,3 +87,10 @@
     }
   }
 }
+.network-check .probe-relay {
+  color: var(--accent);
+  font-weight: 600;
+  min-height: 44px;
+  padding: 0 6px;
+  border-radius: 12px;
+}

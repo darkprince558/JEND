@@ -73,3 +73,55 @@ test(
     assert.deepEqual(calls, [])
   },
 )
+
+test(
+  'optional relay test distinguishes a successful allocation, a blocked path and a credential failure',
+  { skip: !base, timeout: 55000 },
+  async (t) => {
+    const browser = await chromium.launch({
+      executablePath: process.env.CHROMIUM_PATH || undefined,
+    })
+    t.after(() => browser.close())
+    const p = await browser.newPage({ viewport: { width: 320, height: 568 } })
+    p.setDefaultTimeout(15000)
+    await p.addInitScript(() => {
+      window.probes = []
+      window.RTCPeerConnection = class extends window.RTCPeerConnection {
+        constructor(config) {
+          super(config)
+          window.probes.push(this)
+        }
+        setConfiguration(config) {
+          super.setConfiguration(window.denyRelay ? { ...config, iceServers: [] } : config)
+        }
+      }
+    })
+    await p.goto(base)
+    const button = (name) => p.getByRole('button', { name, exact: true })
+    await p.getByLabel('More options').click()
+    await button('Check connection').click()
+    const dialog = p.getByRole('dialog', { name: 'Connection check' })
+    await button('Test relay').waitFor()
+    assert.equal(await p.evaluate(() => window.probes.length), 0)
+    await button('Test relay').click()
+    await dialog.getByText('Reachable', { exact: true }).waitFor()
+    assert.ok(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth))
+    assert.deepEqual(
+      await p.evaluate(() =>
+        window.probes.map((pc) => [pc.getConfiguration().iceTransportPolicy, pc.signalingState]),
+      ),
+      [['relay', 'closed']],
+    )
+    await p.evaluate(() => {
+      window.denyRelay = true
+    })
+    await button('Check again').click()
+    await button('Test relay').click()
+    await dialog.getByText('No route', { exact: true }).waitFor()
+    await p.route(/\/(api\/turn|turn-auth)$/, (r) => r.abort())
+    await button('Check again').click()
+    await button('Test relay').click()
+    await dialog.getByText('Unavailable', { exact: true }).waitFor()
+    assert.equal(await p.evaluate(() => window.probes.length), 2)
+  },
+)

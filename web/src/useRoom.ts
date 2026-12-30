@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { gatherRelay, roomEndpoints } from './lib/relayCheck'
 import { Pipe, type Entry } from './lib/pipe'
 import { iceConfiguration, applyIceConfiguration } from './lib/webrtc'
 
@@ -7,6 +8,7 @@ type Member = { id: string; name: string; route: string }
 type Link = { pc: RTCPeerConnection; pipe?: Pipe; timer: ReturnType<typeof setTimeout> }
 type Signal = {
   approval?: boolean
+  open?: boolean
   hostToken?: string
   expiresInMs: number
   type: string
@@ -41,33 +43,6 @@ export function parseInvite(input: string, chat: boolean) {
   }
 }
 
-function endpoint() {
-  const local = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname)
-  const signal =
-    import.meta.env.VITE_TUNNEL_URL ||
-    (local ? 'ws://127.0.0.1:8789/api/ws' : 'wss://' + location.host + '/api/ws')
-  const turn =
-    import.meta.env.VITE_TURN_AUTH_URL ||
-    (local || import.meta.env.VITE_TUNNEL_URL ? '' : '/api/turn')
-  return { signal, turn }
-}
-
-async function gather(pc: RTCPeerConnection, offer: boolean) {
-  await pc.setLocalDescription(offer ? await pc.createOffer() : await pc.createAnswer())
-  if (pc.iceGatheringState !== 'complete')
-    await new Promise<void>((resolve) => {
-      const finish = () => {
-        clearTimeout(timer)
-        pc.onicegatheringstatechange = null
-        resolve()
-      }
-      const timer = setTimeout(finish, 7000)
-      pc.onicegatheringstatechange = () => {
-        if (pc.iceGatheringState === 'complete') finish()
-      }
-    })
-  return pc.localDescription?.sdp || ''
-}
 export function useRoom(invite: Invite | undefined, chat: boolean) {
   const [requests, setRequests] = useState<string[]>([])
   const [pending, setPending] = useState(false)
@@ -80,6 +55,7 @@ export function useRoom(invite: Invite | undefined, chat: boolean) {
   const [status, setStatus] = useState('Opening room…')
   const [error, setError] = useState('')
   const [open, setOpen] = useState(false)
+  const [hostAway, setHostAway] = useState(false)
   const generation = useRef({ number: 0 })
   const pipes = useRef(new Map<string, Pipe>())
   const code = invite?.code,
@@ -137,7 +113,7 @@ export function useRoom(invite: Invite | undefined, chat: boolean) {
     const saved = new Set<Pipe>()
     const currentRoom = generation.current
     const active = pipes.current
-    const { turn, signal } = endpoint()
+    const { turn, signal } = roomEndpoints()
     const controller = new AbortController()
     const fail = (reason: string) => {
       if (!live) return
@@ -281,7 +257,7 @@ export function useRoom(invite: Invite | undefined, chat: boolean) {
             pc.ondatachannel = (e) => attach(e.channel)
             await pc.setRemoteDescription({ type: 'offer', sdp: offer })
           } else attach(pc.createDataChannel('jend-tunnel', { ordered: true }))
-          const sdp = await gather(pc, !offer)
+          const sdp = await gatherRelay(pc, !offer, controller.signal)
           if (!live || links.get(id) !== link) return
           // No SDP has left this link. A simultaneous burst can briefly exhaust
           // a relay allocation. Retry once and preserve the relay-only policy.
@@ -318,6 +294,10 @@ export function useRoom(invite: Invite | undefined, chat: boolean) {
             setStatus('Waiting for host approval…')
             return
           }
+          if (admitted && !create && m.type === 'invites' && typeof m.open === 'boolean') {
+            setHostAway(!m.open)
+            return
+          }
           if (admitted && create && /^[a-f0-9-]{36}$/.test(m.id)) {
             if (m.type === 'request') {
               setRequests((list) =>
@@ -344,6 +324,7 @@ export function useRoom(invite: Invite | undefined, chat: boolean) {
             setExpiresAt(Date.now() + m.expiresInMs)
             clearTimeout(deadline)
             self = m.id
+            setHostAway(false)
             setOpen(true)
             setAlias('Guest-' + self.slice(0, 6))
             setStatus(m.peers.length ? 'Connecting…' : 'Waiting for people…')
@@ -444,9 +425,10 @@ export function useRoom(invite: Invite | undefined, chat: boolean) {
     alias,
     peers,
     entries,
-    status,
+    status: open && hostAway ? 'Invites closed · Host offline' : status,
     error,
     open,
+    canInvite: open && !hostAway,
     send,
     offer,
   }

@@ -133,8 +133,10 @@ export function usePhoneLink(host: boolean) {
         const interrupted = expected.current !== undefined
         const recovering = !!until
         if (!recovering && (!next || !connected)) return end(expired)
-        // Only retry an unmatched lookup. A matched code has already been spent.
-        if (recovering && (matched || host || Date.now() >= until)) return end(expired)
+        // A host may retry only before its socket ever opened. Once it opens,
+        // the registration might have reached the server even without a reply.
+        if (recovering && (matched || (host && rtc.signalingOpened) || Date.now() >= until))
+          return end(expired)
         release()
         setProgress(undefined)
         if (interrupted)
@@ -147,12 +149,12 @@ export function usePhoneLink(host: boolean) {
         const token = recovering ? code : next
         // Both pages can reload together. Keep the unused token until a
         // match and give pagehide a chance to run before registering it.
-        const delay = host ? 180 : Math.min(2200, 450 * ++attempts)
+        const delay = host && !recovering ? 180 : Math.min(2200, 450 * ++attempts)
         retry = setTimeout(() => void connect(token), delay)
       }
       function fail(message: string) {
         if (!live()) return
-        if (until && !matched && !host) return lost()
+        if (until && !matched && (!host || !rtc.signalingOpened)) return lost()
         end(message)
       }
       timeout = setTimeout(

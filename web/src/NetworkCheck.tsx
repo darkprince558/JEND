@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { CircleCheck, CircleAlert, LoaderCircle, RefreshCw, X } from 'lucide-react'
 import { signalingURL } from './lib/webrtc'
+import { probeRelay, roomEndpoints, type RelayResult } from './lib/relayCheck'
 import './network-check.css'
 
 type Result = 'checking' | 'failed' | number
@@ -20,6 +21,24 @@ function CheckRow({ label, value, good }: { label: string; value: string; good?:
 
 export function NetworkCheck({ onClose }: { onClose: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null)
+  const [relay, setRelay] = useState<RelayResult | 'checking' | null>(null)
+  const probe = useRef<AbortController | null>(null)
+  const { turn } = roomEndpoints()
+  function cancelProbe() {
+    probe.current?.abort()
+    probe.current = null
+  }
+  async function checkRelay() {
+    cancelProbe()
+    const controller = new AbortController()
+    probe.current = controller
+    setRelay('checking')
+    const result = await probeRelay(turn, controller)
+    if (probe.current === controller) {
+      probe.current = null
+      setRelay(result)
+    }
+  }
   const [online, setOnline] = useState(navigator.onLine)
   const [attempt, setAttempt] = useState(0)
   const [result, setResult] = useState<Result>('checking')
@@ -29,12 +48,15 @@ export function NetworkCheck({ onClose }: { onClose: () => void }) {
   }, [])
   useEffect(() => {
     function change() {
+      cancelProbe()
+      setRelay(null)
       setOnline(navigator.onLine)
       setResult('checking')
     }
     window.addEventListener('online', change)
     window.addEventListener('offline', change)
     return () => {
+      cancelProbe()
       window.removeEventListener('online', change)
       window.removeEventListener('offline', change)
     }
@@ -42,7 +64,7 @@ export function NetworkCheck({ onClose }: { onClose: () => void }) {
   useEffect(() => {
     if (!online) return
     // The signaler supports a WebSocket handshake, not an application ping.
-    // Measure opening time only. No room, join message or TURN credentials.
+    // No room or join message. TURN is tested separately on explicit request.
     let socket: WebSocket | undefined
     let stopped = false
     const timer = window.setTimeout(() => finish('failed'), 8000)
@@ -105,6 +127,34 @@ export function NetworkCheck({ onClose }: { onClose: () => void }) {
             }
             good={waiting ? undefined : reached}
           />
+          {turn &&
+            supported &&
+            reached &&
+            online &&
+            (relay ? (
+              <CheckRow
+                label="Relay"
+                value={
+                  relay === 'checking'
+                    ? 'Checking…'
+                    : relay === 'available'
+                      ? 'Reachable'
+                      : relay === 'unreachable'
+                        ? 'No route'
+                        : 'Unavailable'
+                }
+                good={relay === 'checking' ? undefined : relay === 'available'}
+              />
+            ) : (
+              <div>
+                <dt>Relay</dt>
+                <dd>
+                  <button className="probe-relay" type="button" onClick={checkRelay}>
+                    Test relay
+                  </button>
+                </dd>
+              </div>
+            ))}
         </dl>
         <p role="status">
           {!online
@@ -115,12 +165,21 @@ export function NetworkCheck({ onClose }: { onClose: () => void }) {
                 ? 'Try another permitted network or ask your administrator about WebSockets.'
                 : !supported
                   ? 'Try a browser with WebRTC enabled to send or receive.'
-                  : 'Server connection time only. The transfer route depends on both devices.'}
+                  : relay === 'checking'
+                    ? 'Checking for a relay route…'
+                    : relay === 'available'
+                      ? 'This device reached a relay. The other device needs a route too.'
+                      : relay === 'unreachable'
+                        ? 'No relay route found. Chat and Tunnel need one. Try another permitted network.'
+                        : relay === 'unavailable'
+                          ? 'Could not start the relay test. Try again later.'
+                          : 'Server connection time only. The transfer route depends on both devices.'}
         </p>
         <button
           type="button"
-          disabled={waiting || !online}
+          disabled={waiting || !online || relay === 'checking'}
           onClick={() => {
+            setRelay(null)
             setResult('checking')
             setAttempt((n) => n + 1)
           }}

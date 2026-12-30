@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/gorilla/websocket"
@@ -113,15 +114,18 @@ func (s *WebRTCWebSender) Run(ctx context.Context) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
+	// Signaling only establishes the channel. A proxy or the room expiry
+	// can close the WebSocket while the data path remains healthy.
+	var opened atomic.Bool
 	s.pc.OnICECandidate(func(c *webrtc.ICECandidate) {
-		if c == nil {
+		if c == nil || opened.Load() {
 			return
 		}
 		if err := s.writeSignal(wsPayload{
 			Room:    s.token,
 			Type:    "candidate",
 			Payload: c.ToJSON(),
-		}); err != nil {
+		}); err != nil && !opened.Load() {
 			select {
 			case done <- err:
 			default:
@@ -159,7 +163,14 @@ func (s *WebRTCWebSender) Run(ctx context.Context) error {
 		}
 	})
 	dc.OnOpen(func() {
+		opened.Store(true)
 		go s.sendMetaAndWait(ctx, dc, done, sentAll)
+	})
+	dc.OnClose(func() {
+		select {
+		case done <- fmt.Errorf("transfer channel closed before receipt. Ask the receiver to reconnect with a new code"):
+		default:
+		}
 	})
 
 	// 3. Listen for WebSocket messages (wait for peer-joined)
@@ -168,6 +179,9 @@ func (s *WebRTCWebSender) Run(ctx context.Context) error {
 		for {
 			var msg wsPayload
 			if err := s.ws.ReadJSON(&msg); err != nil {
+				if opened.Load() {
+					return
+				}
 				done <- err
 				return
 			}

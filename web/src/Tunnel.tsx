@@ -254,6 +254,7 @@ export default function Tunnel({ chat = false, embedded = false, initialCode }: 
     status,
     error,
     open,
+    canInvite,
     expiresAt,
     send,
     offer,
@@ -285,7 +286,7 @@ export default function Tunnel({ chat = false, embedded = false, initialCode }: 
         ['Queued', 'Waiting for approval', 'Transferring'].includes(e.state ?? ''),
     )
   const waiting = !!invite && !entries.length && !peers.length
-  const inviteVisible = !!invite && open && (sharing || (waiting && invite.create))
+  const inviteVisible = !!invite && canInvite && (sharing || (waiting && invite.create))
   const title = chat ? 'Chat' : 'Tunnel'
 
   useEffect(() => {
@@ -489,7 +490,7 @@ export default function Tunnel({ chat = false, embedded = false, initialCode }: 
             <h1>{chat ? 'Private chat' : 'Tunnel'}</h1>
             {!error && <small role="status">{status}</small>}
           </div>
-          {open && !(waiting && invite.create) && (
+          {canInvite && !(waiting && invite.create) && (
             <button
               className="secondary"
               aria-expanded={sharing}

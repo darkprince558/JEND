@@ -99,6 +99,11 @@ export function attachTunnel(groups, socket, msg) {
   room ??= { peers: new Map(), waiting: new Map(), until: now + admissionMs }
   const { peers, waiting, until } = room
   const host = msg.intent === 'create' || !!msg.hostToken
+  // The guests' own signaling sockets remain open for host recovery. Let only
+  // admitted peers know when sharing a link would lead to a dead invitation.
+  const invitations = (open) => {
+    for (const peer of peers.values()) notify(peer, { type: 'invites', open })
+  }
   const dismiss = () => {
     for (const guest of waiting.values()) guest.close(Date.now() >= until ? 1000 : 4004)
     waiting.clear()
@@ -132,6 +137,7 @@ export function attachTunnel(groups, socket, msg) {
       room.host = undefined
       room.resumeUntil = Date.now() + resumeMs
       dismiss()
+      invitations(false)
     }
     if (!peers.size && groups.get(key) === room) groups.delete(key)
   })
@@ -139,6 +145,7 @@ export function attachTunnel(groups, socket, msg) {
     const token = randomBytes(32).toString('hex')
     room.token = digest(token)
     room.host = id
+    if (msg.hostToken) invitations(true)
     members(socket, id, [...peers.keys()], until - now, token)
     peers.set(id, socket)
   } else {
@@ -204,6 +211,12 @@ local function dismiss()
     publish(uid,'ended')
   end
 end
+local function invitations(open)
+  local frame = cjson.encode({type='invites',open=open})
+  for _,uid in ipairs(peers) do
+    if uid~=id then publish(uid,frame) end
+  end
+end
 if op=='leave' then
   if not role then return 0 end
   redis.call('HDEL',key,id)
@@ -214,6 +227,7 @@ if op=='leave' then
     redis.call('DEL',key)
   elseif role=='host' then
     dismiss()
+    invitations(false)
     -- Compare remaining TTL instead of relying on synchronized worker clocks.
     redis.call('HSET',key,'resumeUntil',ttl-tonumber(ARGV[3]))
   end
@@ -231,6 +245,7 @@ if op=='resume' then
   dismiss()
   redis.call('HSET',key,id,'host','token',ARGV[4])
   redis.call('HDEL',key,'resumeUntil')
+  invitations(true)
   return {ttl,peers}
 end
 if op=='join' then

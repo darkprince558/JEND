@@ -39,6 +39,8 @@ export class JendWebRTC {
   private roomCode: string = ''
   public isInitiator: boolean = false
   public directOnly = false
+  // A socket that never opened could not have registered a one-use invite.
+  public signalingOpened = false
 
   // Callbacks
   public onConnectionStateChange?: (state: RTCIceConnectionState) => void
@@ -152,6 +154,7 @@ export class JendWebRTC {
           this.signalingSocket = new WebSocket(wsUrl)
 
           this.signalingSocket.onopen = () => {
+            this.signalingOpened = true
             this.onSignalDebug?.(`Connected to Signaling Server at ${wsUrl}`)
 
             // Join the specific room code
