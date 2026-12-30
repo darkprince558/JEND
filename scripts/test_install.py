@@ -39,12 +39,11 @@ class InstallerTest(unittest.TestCase):
             [ "$3" = "https://github.com/darkprince558/JEND/releases/latest/download/${3##*/}" ]
             cp "./${3##*/}" "$2"
         """)
-        (self.tools / "real-install").symlink_to(shutil.which("install"))
         self.stub("install", """
             echo called > install-called
             [ "$1 $2" = "-m 0755" ]
             [ "$4" = "${3%/*}/executable" ]
-            exec real-install "$@"
+            exec "$TEST_INSTALL" "$@"
         """)
 
     def stub(self, name, body):
@@ -56,7 +55,10 @@ class InstallerTest(unittest.TestCase):
         marker = self.root / "install-called"
         marker.unlink(missing_ok=True)
         env = dict(PATH=str(self.tools), TMPDIR=str(self.tmp), OS=os, ARCH=arch,
-                   HOME=str(self.root))
+                   HOME=str(self.root),
+                   # Multicall coreutils dispatches by basename. Preserve the
+                   # real tool names while intercepting the installer calls.
+                   TEST_INSTALL=shutil.which("install"), TEST_MV=shutil.which("mv"))
         if not default:
             env["JEND_INSTALL_DIR"] = str(self.dest)
         result = subprocess.run(
@@ -187,10 +189,10 @@ class InstallerTest(unittest.TestCase):
                 self.assertEqual({p.name: p.read_bytes() for p in self.dest.iterdir()}, before)
 
     def fail_receipt_move(self):
-        (self.tools / "mv").rename(self.tools / "real-mv")
+        (self.tools / "mv").unlink()
         self.stub("mv", """
             case "$2" in */receipt) exit 1 ;; esac
-            exec real-mv "$@"
+            exec "$TEST_MV" "$@"
         """)
 
     def test_first_install_receipt_failure_removes_binary(self):
