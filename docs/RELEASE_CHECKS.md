@@ -13,13 +13,14 @@ node --test web/test/*.mjs web/tests/*.mjs e2e/offline/ice.test.mjs e2e/offline/
 
 ## Local browser pair
 
-Run these in separate terminals. CHROMIUM_PATH can point to a system browser.
+Run each long-lived command in its own terminal. The loopback fixture provides the transfer signaler and relay credentials for the exact browser origin below. Start the separate Tunnel and Chat signaler on port 8789 as well. Private Chat requires a working relay even when Transfer and Tunnel can connect directly. Set CHROMIUM_PATH to use a system browser.
 
 ```sh
-JEND_BIND=127.0.0.1 PORT=8080 go run ./cmd/signaler
-(cd web && npm run dev -- --host 127.0.0.1 --port 5173 --strictPort)
-JEND_TEST_URL=http://127.0.0.1:5173 node --test e2e/offline/browser.test.cjs e2e/offline/console.test.cjs e2e/offline/navigation.test.cjs e2e/offline/drop.test.cjs
-JEND_SIGNAL_URL=ws://127.0.0.1:8080/ws go run ./cmd/jend send --web --text 'Sample'
+go run e2e/offline/turn-loopback.go
+node web/server/dev-tunnel.js
+(cd web && VITE_SIGNAL_URL=ws://127.0.0.1:18747/ws VITE_TURN_AUTH_URL=http://127.0.0.1:18747/turn-auth npm run dev -- --host 127.0.0.1 --port 18745 --strictPort)
+JEND_TEST_URL=http://127.0.0.1:18745 node --test e2e/offline/browser.test.cjs e2e/offline/console.test.cjs e2e/offline/navigation.test.cjs e2e/offline/drop.test.cjs
+JEND_SIGNAL_URL=ws://127.0.0.1:18747/ws go run ./cmd/jend send --web --text 'Sample'
 ```
 
 Open Receive and enter the printed code. Save the result separately. Verify timeout by starting a second transfer with `--timeout 2s` and leaving it unclaimed. It must exit unsuccessfully.
@@ -28,10 +29,11 @@ Set VITE_SIGNAL_URL at web build time to use a different signaler. For a relay t
 
 ## Restricted network tests
 
-For a repeatable relay test, run these commands in three terminals. The fixture binds only to loopback, generates new credentials at startup, and stops after ten minutes. Its only advertised browser transport is TURN over TCP.
+For a repeatable relay test, stop any previous local test servers and run these commands in four terminals. The fixture binds only to loopback, generates new credentials at startup, and stops after ten minutes. Its only advertised browser transport is TURN over TCP.
 
 ```sh
 go run e2e/offline/turn-loopback.go
+node web/server/dev-tunnel.js
 (cd web && VITE_SIGNAL_URL=ws://127.0.0.1:18747/ws VITE_TURN_AUTH_URL=http://127.0.0.1:18747/turn-auth VITE_RELAY_ONLY=true npm run dev -- --host 127.0.0.1 --port 18745 --strictPort)
 JEND_EXPECT_RELAY=1 JEND_TEST_URL=http://127.0.0.1:18745 node --test e2e/offline/browser.test.cjs e2e/offline/console.test.cjs e2e/offline/navigation.test.cjs e2e/offline/drop.test.cjs e2e/offline/phone-link.test.cjs
 ```

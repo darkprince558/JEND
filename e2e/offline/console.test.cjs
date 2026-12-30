@@ -217,7 +217,12 @@ test('console and browser chat share messages, file receipts and disconnects', {
   await openTab(device, 'Chat')
   const chat = pane(device).locator('.retro-chat')
   await button(chat, 'Start chat').click()
-  const code = await chat.locator('.pair strong').innerText()
+  const code = await chat.locator('.tn-invite strong').innerText()
+  assert.match(code, /^[0-9a-f]{20}$/)
+  // Exercise browser storage and download without an OS file picker.
+  await peer.addInitScript(() => {
+    delete window.showSaveFilePicker
+  })
   const invite = await copy(device, 'Copy link')
   assert.equal(invite, base + '/connect#code=' + code)
   await peer.goto(invite)
@@ -228,6 +233,7 @@ test('console and browser chat share messages, file receipts and disconnects', {
   await chat.getByPlaceholder('Message').fill('Hello phone')
   await chat.getByPlaceholder('Message').press('Enter')
   await peer.getByRole('log').getByText('Hello phone').waitFor()
+  await chat.getByRole('log').getByText('Delivered').waitFor()
   await openTab(device, 'Terminal')
   await peer.getByPlaceholder('Message').fill('Hello console')
   await button(peer, 'Send message').tap()
@@ -238,18 +244,20 @@ test('console and browser chat share messages, file receipts and disconnects', {
   const buffer = Buffer.alloc(65541, 83)
   const [chooser] = await Promise.all([
     device.waitForEvent('filechooser'),
-    button(chat, 'Attach file').click(),
+    button(chat, 'Attach files').click(),
   ])
   await chooser.setFiles({ name, buffer, mimeType: 'application/octet-stream' })
+  await button(peer, 'Accept').tap()
   const [download] = await Promise.all([
     peer.waitForEvent('download'),
     peer.locator('a[download="' + name + '"]').tap(),
   ])
   assert.deepEqual(await readFile(await download.path()), buffer)
-  await chat.locator('.feed .mine').filter({ hasText: name }).getByText(/Received/i).waitFor()
-  await button(peer, 'Leave chat').tap()
-  await chat.getByText('Peer disconnected.').waitFor()
-  await button(chat, 'Back to chat').click()
+  await chat.locator('.tn-own .j-attachment').filter({ hasText: name }).getByText(/Received/i).waitFor()
+  await button(peer, 'Discard local copy').tap()
+  await button(peer, 'Leave').tap()
+  await chat.getByText('No one else is connected.').waitFor()
+  await button(chat, 'Leave').click()
   await button(chat, 'Start chat').waitFor()
 })
 

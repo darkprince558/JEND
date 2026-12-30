@@ -93,13 +93,18 @@ test('two-way chat, file save and disconnect', { skip: !base, timeout: 70000 }, 
   t.after(() => browser.close())
   const a = await browser.newPage()
   const b = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true })
+  // Exercise real OPFS storage and downloads without invoking the native save dialog.
+  await a.addInitScript(() => {
+    delete window.showSaveFilePicker
+  })
   for (const p of [a, b]) {
     p.setDefaultTimeout(12000)
     await p.goto(base + '/connect')
     await p.getByText('Start chat').waitFor()
   }
   await a.getByText('Start chat').click()
-  const code = await a.locator('.pair strong').innerText()
+  const code = await a.locator('.tn-invite strong').innerText()
+  assert.match(code, /^[0-9a-f]{20}$/)
   await a.getByRole('button', { name: 'Copy link' }).waitFor()
   await b.getByLabel('Chat code').fill(base + '/connect#code=' + code)
   await b.getByRole('button', { name: 'Join' }).click()
@@ -110,7 +115,14 @@ test('two-way chat, file save and disconnect', { skip: !base, timeout: 70000 }, 
   ]) {
     await from.getByPlaceholder('Message').fill(note)
     await from.getByPlaceholder('Message').press('Enter')
-    await to.getByText(note, { exact: false }).waitFor()
+    await to.getByRole('log').getByText(note, { exact: true }).waitFor()
+    await from.getByRole('log').getByText('Delivered', { exact: true }).waitFor()
+  }
+  const aliases = await Promise.all([a, b].map((p) => p.locator('.tn-self bdi').innerText()))
+  assert.notEqual(aliases[0], aliases[1])
+  for (const [index, p] of [a, b].entries()) {
+    const peer = p.locator('.tn-recipients').getByRole('button', { name: aliases[1 - index] })
+    await peer.getByText('Relayed').waitFor()
   }
   for (const size of [0, 64003]) {
     const name = 'test-' + size + '.bin',
@@ -118,14 +130,21 @@ test('two-way chat, file save and disconnect', { skip: !base, timeout: 70000 }, 
     await b
       .locator('input[type=file]')
       .setInputFiles({ name, buffer, mimeType: 'application/octet-stream' })
+    const incoming = a.locator('.j-attachment').filter({ hasText: name })
+    await incoming.getByRole('button', { name: 'Accept' }).click()
+    await b
+      .locator('.j-attachment')
+      .filter({ hasText: name })
+      .getByText(/Received/)
+      .waitFor()
     const [download] = await Promise.all([
       a.waitForEvent('download'),
       a.locator('a[download="' + name + '"]').click(),
     ])
     assert.deepEqual(await readFile(await download.path()), buffer)
   }
-  await b.getByRole('button', { name: 'Leave chat' }).first().click()
-  await a.getByText('Peer disconnected.', { exact: false }).waitFor()
+  await b.getByRole('button', { name: 'Leave', exact: true }).click()
+  await a.getByText('No one else is connected.', { exact: false }).waitFor()
 })
 
 test(
